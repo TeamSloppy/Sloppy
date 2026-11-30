@@ -244,10 +244,6 @@ extension ChatScreenViewModel {
     }
 
     func applyComposerTextMutation(_ mutation: PendingComposerTextMutation) {
-        if activeComposerDraftKey == nil {
-            pendingComposerTextMutation = mutation
-        }
-
         switch mutation {
         case .append(let text):
             composerDraft.text = composerDraft.text.isEmpty

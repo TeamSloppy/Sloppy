@@ -90,11 +90,14 @@ struct ChatTextField: View {
             .onChange(of: viewModel.composerFocusResetToken) { _, _ in
                 isTextFieldFocused = false
             }
-            .task(id: viewModel.composerFocusRequestToken) {
-                guard allowsAutomaticComposerFocus, viewModel.composerFocusRequestToken > 0 else {
-                    return
-                }
+            .onChange(of: allowsAutomaticComposerFocus) { _, allowed in
+                if !allowed { isTextFieldFocused = false }
+            }
+            .task(id: allowsAutomaticComposerFocus ? viewModel.composerFocusRequestToken : 0) {
+                guard allowsAutomaticComposerFocus else { return }
+                let request = viewModel.composerFocusRequestToken
                 await Task.yield()
+                guard !Task.isCancelled, viewModel.consumeComposerFocusRequest(request) else { return }
                 isTextFieldFocused = true
             }
             .onChange(of: isTextFieldFocused) { _, isFocused in

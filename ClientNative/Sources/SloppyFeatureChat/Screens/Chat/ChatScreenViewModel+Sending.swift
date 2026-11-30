@@ -64,6 +64,13 @@ extension ChatScreenViewModel {
         queuedMessages = messageQueue.messages
     }
 
+    func steerQueuedMessage(id: UUID) {
+        Task { @MainActor in
+            guard nextSteerableQueuedMessageID == id else { return }
+            await sendNextQueuedMessageIfReady()
+        }
+    }
+
     private func enqueueMessage(
         content: String,
         attachments: [ChatComposerAttachment],
@@ -160,18 +167,14 @@ extension ChatScreenViewModel {
                     rememberCurrentModelSelection(agentId: agent.id, sessionId: summary.id)
                     beginStreamingAssistantTurn(for: summary.id)
                     settings.lastSessionId = summary.id
-                    if !clearsComposer {
-                        composerDraftsByKey["session:\(summary.id)"] = StoredComposerDraft(
-                            text: composerDraft.text, attachments: composerAttachments,
-                            quotes: composerQuotes, references: composerDraft.references
-                        )
-                    }
+                    storeComposerDraft(currentComposerDraft, for: "session:\(summary.id)")
                     syncComposerDraft(
                         toSessionId: summary.id,
                         projectId: activeProjectId,
                         taskId: activeTaskId,
                         agentId: agent.id
                     )
+                    if let originDraftKey { storeComposerDraft(nil, for: originDraftKey) }
                     await connectToSession(agentId: agent.id, sessionId: summary.id)
                     await postMessage(
                         content: messageContent,
@@ -188,7 +191,9 @@ extension ChatScreenViewModel {
                           activeComposerDraftKey == originDraftKey else {
                         if let originDraftKey {
                             if restoresComposerOnFailure {
-                                composerDraftsByKey[originDraftKey] = StoredComposerDraft(text: content, attachments: attachments, quotes: quotes, references: references)
+                                let failed = StoredComposerDraft(text: content, attachments: attachments, quotes: quotes, references: references)
+                                let recovered = storedComposerDraft(for: originDraftKey).map { failed.followed(by: $0) } ?? failed
+                                storeComposerDraft(recovered, for: originDraftKey)
                             }
                             let key = deliveryKey(agentId: agent.id, sessionId: originDraftKey)
                             suspendedDeliveries[key]?.isSending = false
@@ -202,7 +207,10 @@ extension ChatScreenViewModel {
                     activeRunStatus = nil
                     transcript.removeAll { $0.id == optimistic.id }
                     if restoresComposerOnFailure {
-                        restoreComposerDraft(content: content, attachments: attachments, quotes: quotes, references: references)
+                        let failed = StoredComposerDraft(text: content, attachments: attachments, quotes: quotes, references: references)
+                        let recovered = failed.followed(by: currentComposerDraft)
+                        restoreComposerDraft(content: recovered.text, attachments: recovered.attachments,
+                                             quotes: recovered.quotes, references: recovered.references)
                     }
                     sendErrorMessage = "Could not create session: \(error.localizedDescription)"
                 }
@@ -355,16 +363,8 @@ extension ChatScreenViewModel {
             let draftKey = "session:\(sessionId)"
             var draft = StoredComposerDraft(text: draftContent, attachments: attachments, quotes: quotes, references: references)
             if restoresComposerOnFailure {
-                let laterDraft = isCurrent
-                    ? StoredComposerDraft(text: composerDraft.text, attachments: composerAttachments,
-                                          quotes: composerQuotes, references: composerDraft.references)
-                    : composerDraftsByKey[draftKey]
-                if let laterDraft {
-                    draft.text = [draft.text, laterDraft.text].filter { !$0.isEmpty }.joined(separator: "\n\n")
-                    draft.attachments += laterDraft.attachments
-                    draft.quotes += laterDraft.quotes
-                    draft.references += laterDraft.references
-                }
+                let laterDraft = isCurrent ? currentComposerDraft : storedComposerDraft(for: draftKey)
+                if let laterDraft { draft = draft.followed(by: laterDraft) }
             }
             if isCurrent {
                 transcript.removeAll { $0.id == optimistic.id }
@@ -381,7 +381,7 @@ extension ChatScreenViewModel {
                 if !steering { suspendedDeliveries[key]?.isAwaitingResponse = false }
                 suspendedDeliveries[key]?.errorMessage = errorMessage
                 if restoresComposerOnFailure {
-                    composerDraftsByKey[draftKey] = draft
+                    storeComposerDraft(draft, for: draftKey)
                 }
             }
         }

@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 
 extension ChatScreenViewModel {
     func disconnectCurrentSession() {
+        dismissComposerFocus()
         dismissPromptSuggestion()
         promptSuggestionRunID = nil
         cancelDictationIfNeeded()

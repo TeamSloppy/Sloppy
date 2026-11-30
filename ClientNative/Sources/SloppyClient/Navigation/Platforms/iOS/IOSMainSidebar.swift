@@ -21,7 +21,6 @@ struct PlatformMainSidebar: View {
     @State private var textSearchPresentation: IOSInboxSearchPresentation?
     @State private var presentedProject: IOSProjectPresentation?
     @State private var inboxNavigationPath = NavigationPath()
-    @AppStorage("client_chat_sidebar_layout_mode") private var layoutMode = SidebarLayoutMode.list
 
     var body: some View {
         mainTabs
@@ -62,7 +61,7 @@ struct PlatformMainSidebar: View {
                         }
                         .searchable(
                             text: $searchText,
-                            placement: .toolbar,
+                            placement: .navigationBarDrawer(displayMode: .always),
                             prompt: "Search all messages and projects"
                         )
                         .toolbar {
@@ -70,11 +69,7 @@ struct PlatformMainSidebar: View {
                                 settingsButton
                             }
 
-                            ToolbarItemGroup(placement: .topBarTrailing) {
-                                Button { presentTextSearch() } label: { Image(systemName: "text.magnifyingglass") }
-                                    .accessibilityLabel("Search all conversation text")
-                                    .accessibilityIdentifier("inbox.search-all-text")
-                                sidebarViewOptionsMenu
+                            ToolbarItem(placement: .topBarTrailing) {
                                 newChatToolbarButton
                             }
                         }
@@ -220,46 +215,6 @@ struct PlatformMainSidebar: View {
                 )
             }
         }
-    }
-
-    private var sidebarViewOptionsMenu: some View {
-        Menu {
-            Section("Filter") {
-                ForEach(ChatSidebarListMode.allCases, id: \.self) { mode in
-                    Button {
-                        viewModel.chatSidebarMode = mode
-                    } label: {
-                        if viewModel.chatSidebarMode == mode {
-                            Label(mode.title, systemImage: "checkmark")
-                        } else {
-                            Text(mode.title)
-                        }
-                    }
-                }
-            }
-
-            Section("View") {
-                Button {
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        layoutMode = .list
-                    }
-                } label: {
-                    Label("List", systemImage: layoutMode == .list ? "checkmark" : "list.bullet")
-                }
-
-                Button {
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        layoutMode = .cards
-                    }
-                } label: {
-                    Label("Cards", systemImage: layoutMode == .cards ? "checkmark" : "rectangle.grid.2x2")
-                }
-            }
-        } label: {
-            Image(systemName: "slider.horizontal.3")
-        }
-        .accessibilityLabel("Chat filters and view")
-        .accessibilityIdentifier("inbox.view-options")
     }
 
     private var newChatToolbarButton: some View {
@@ -457,7 +412,6 @@ private struct IOSInboxHome: View {
     private var chatsSection: some View {
         SidebarRecentsList(
             viewModel: viewModel,
-            showsHeaderControls: false,
             sectionTitle: "Chats"
         )
             .padding(.horizontal, -theme.spacing.xs)

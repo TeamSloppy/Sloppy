@@ -205,6 +205,9 @@ private final class SloppyAppDelegate: NSObject, UIApplicationDelegate, UNUserNo
 struct SloppyClientApp: App {
     @State private var viewModel: RootShellViewModel
     @Environment(\.scenePhase) private var scenePhase
+    #if os(iOS)
+    private let watchChatRelay: WatchChatRelay
+    #endif
     #if os(macOS)
     @NSApplicationDelegateAdaptor(SloppyAppDelegate.self) private var appDelegate
     #elseif os(iOS) || os(visionOS)
@@ -213,7 +216,11 @@ struct SloppyClientApp: App {
 
     init() {
         ClientLogging.bootstrap()
-        _viewModel = State(initialValue: RootShellViewModel())
+        let root = RootShellViewModel()
+        _viewModel = State(initialValue: root)
+        #if os(iOS)
+        watchChatRelay = WatchChatRelay(root: root)
+        #endif
     }
 
     private var rootContent: some View {

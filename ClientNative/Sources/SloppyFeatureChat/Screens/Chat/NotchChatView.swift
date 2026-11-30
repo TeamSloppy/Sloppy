@@ -48,7 +48,10 @@ public struct NotchChatView: View {
                 )
             }
             if !viewModel.queuedMessages.isEmpty {
-                ChatQueuedMessagesCard(messages: viewModel.queuedMessages, cancel: viewModel.cancelQueuedMessage)
+                ChatQueuedMessagesCard(
+                    messages: viewModel.queuedMessages, steerableMessageID: viewModel.nextSteerableQueuedMessageID,
+                    steer: viewModel.steerQueuedMessage, cancel: viewModel.cancelQueuedMessage
+                )
             }
             if let error = viewModel.sendErrorMessage {
                 Text(error)

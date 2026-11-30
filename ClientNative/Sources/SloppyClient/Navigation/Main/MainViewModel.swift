@@ -1641,6 +1641,8 @@ final class MainViewModel {
     func showBlankChatInSelectedTab(endpoint: SloppyInstanceEndpoint? = nil) {
         let sourceEndpoint = endpoint ?? self.endpoint
         let chatState = makeChatTabState(endpoint: sourceEndpoint)
+        chatNavigationSerial += 1
+        chatState.viewModel.applyNavigationRequest(.init(id: chatNavigationSerial, context: .blank))
         let draftID = "draft-\(UUID().uuidString)"
         let tab = WorkspaceTab(
             key: .chatSession(draftID),

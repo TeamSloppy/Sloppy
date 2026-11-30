@@ -79,9 +79,10 @@ struct ChatPersonalContextTests {
             projectId: project.id
         ))
         #expect(model.selectedSessionId == "project-session")
-        #expect(model.composerFocusRequestToken == focusToken + 2)
+        #expect(model.composerFocusRequestToken == focusToken + 1)
+        #expect(!model.consumeComposerFocusRequest(focusToken + 1))
         model.pickPersonal()
-        #expect(model.composerFocusRequestToken == focusToken + 3)
+        #expect(model.composerFocusRequestToken == focusToken + 2)
         #expect(model.activeProjectIdForWorkspacePanel == nil)
     }
 

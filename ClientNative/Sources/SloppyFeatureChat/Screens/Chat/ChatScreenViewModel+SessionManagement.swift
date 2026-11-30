@@ -75,6 +75,7 @@ extension ChatScreenViewModel {
         if agents.isEmpty {
             isResolvingInitialConversation = true
             pendingSessionSummary = session
+            syncComposerDraft(toSessionId: session.id, projectId: session.projectId, taskId: session.taskId, agentId: session.agentId)
             loadInitialData()
             return
         }

@@ -6,21 +6,30 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 extension ChatScreenViewModel {
-    public func startDictation() {
-        guard dictationPhase == .idle, !shouldShowStopButton, !isSending else {
-            return
-        }
+    var canStartDictation: Bool {
+        dictationPhase == .idle && !shouldShowStopButton && !isSending
+    }
 
+    public func startDictation() {
+        guard canStartDictation else { return }
+
+        dismissComposerFocus()
         voiceReplyPlayer.stop()
-        Task { @MainActor in
-            _ = await resolvedVoiceConfig()
+        dictationPhase = .starting
+        let cleanup = dictationTask
+        dictationTask = Task { @MainActor in
             do {
+                await cleanup?.value
+                try Task.checkCancellation()
                 try await dictationRecorder.start()
+                guard !Task.isCancelled else { return }
                 dictationPhase = .recording
                 dictationDuration = 0
                 dictationLevels = Array(repeating: 0.12, count: 48)
+                dictationTask = nil
                 beginDictationMetering()
             } catch {
+                guard !Task.isCancelled else { return }
                 resetDictationState()
                 showSessionStatus(error.localizedDescription)
             }
@@ -36,16 +45,18 @@ extension ChatScreenViewModel {
         dictationMeterTask?.cancel()
         dictationMeterTask = nil
 
-        Task { @MainActor in
+        dictationTask = Task { @MainActor in
             do {
                 let capture = try await dictationRecorder.stop()
+                defer { try? FileManager.default.removeItem(at: capture.fileURL) }
+                try Task.checkCancellation()
                 dictationDuration = capture.duration
                 let transcript = try await transcribeDictationCapture(capture)
-                composerDraft.text = transcript
-                saveActiveComposerDraft()
+                try Task.checkCancellation()
+                composerDraft.text = [composerDraft.text, transcript].filter { !$0.isEmpty }.joined(separator: "\n")
                 resetDictationState()
             } catch {
-                await dictationRecorder.cancel()
+                guard !Task.isCancelled else { return }
                 resetDictationState()
                 showSessionStatus(error.localizedDescription)
             }
@@ -57,6 +68,7 @@ extension ChatScreenViewModel {
         dictationMeterTask = Task { @MainActor in
             while !Task.isCancelled, dictationPhase == .recording {
                 let snapshot = await dictationRecorder.snapshot()
+                guard !Task.isCancelled, dictationPhase == .recording else { return }
                 dictationDuration = snapshot.elapsed
                 appendDictationLevel(snapshot.level)
                 try? await Task.sleep(nanoseconds: 80_000_000)
@@ -70,10 +82,6 @@ extension ChatScreenViewModel {
     }
 
     private func transcribeDictationCapture(_ capture: DictationCapture) async throws -> String {
-        defer {
-            try? FileManager.default.removeItem(at: capture.fileURL)
-        }
-
         let audioData = try Data(contentsOf: capture.fileURL)
         guard !audioData.isEmpty else {
             throw DictationRecorderError.noCapture
@@ -93,6 +101,7 @@ extension ChatScreenViewModel {
             }
             return text
         } catch {
+            try Task.checkCancellation()
             guard VoiceTranscriptionFallback.allowsOnDeviceRecognition(after: error) else {
                 throw error
             }
@@ -160,6 +169,7 @@ extension ChatScreenViewModel {
     }
 
     private func resetDictationState() {
+        dictationTask = nil
         dictationMeterTask?.cancel()
         dictationMeterTask = nil
         dictationPhase = .idle
@@ -171,9 +181,17 @@ extension ChatScreenViewModel {
         guard dictationPhase != .idle else {
             return
         }
-        resetDictationState()
-        Task {
+        dictationTask?.cancel()
+        let cleanup = Task {
             await dictationRecorder.cancel()
+        }
+        resetDictationState()
+        dictationTask = cleanup
+    }
+
+    func cancelRecordingIfNeeded() {
+        if dictationPhase == .starting || dictationPhase == .recording {
+            cancelDictationIfNeeded()
         }
     }
 }

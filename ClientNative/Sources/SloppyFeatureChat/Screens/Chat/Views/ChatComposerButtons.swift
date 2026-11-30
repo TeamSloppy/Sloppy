@@ -70,6 +70,8 @@ struct ComposerAddMenu: View {
                 }
             }
             Section("Voice") {
+                Button("Dictate", systemImage: "mic", action: viewModel.startDictation)
+                    .disabled(!viewModel.canStartDictation)
                 Button { viewModel.toggleReadAloud() } label: {
                     Label(
                         viewModel.isReadAloudEnabled ? "Read replies aloud ✓" : "Read replies aloud",

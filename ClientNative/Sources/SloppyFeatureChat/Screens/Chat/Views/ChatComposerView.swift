@@ -13,7 +13,10 @@ import UIKit
 @Observable
 @MainActor
 public final class ChatComposerDraft {
-    public var references: [ChatComposerReference] = []
+    @ObservationIgnored var onChange: (() -> Void)?
+    public var references: [ChatComposerReference] = [] {
+        didSet { if references != oldValue { onChange?() } }
+    }
 
     public func registerReferences(_ references: [ChatComposerReference]) {
         for reference in references {
@@ -26,6 +29,7 @@ public final class ChatComposerDraft {
         didSet {
             if text != oldValue {
                 selection = nil
+                onChange?()
             }
         }
     }
@@ -139,6 +143,7 @@ public struct ChatComposerView: View {
                         phase: viewModel.dictationPhase,
                         levels: viewModel.dictationLevels,
                         elapsed: viewModel.dictationDuration,
+                        height: Self.panelHeight(for: idiom),
                         stop: viewModel.stopDictation
                     )
                 } else {
@@ -190,7 +195,7 @@ public struct ChatComposerView: View {
         .frame(maxWidth: maximumPanelWidth)
 #if !os(macOS)
         .overlay(alignment: .top) {
-            if !viewModel.composerSuggestions.isEmpty {
+            if !viewModel.isShowingDictationComposer, !viewModel.composerSuggestions.isEmpty {
                 ComposerSuggestionsView(
                     suggestions: viewModel.composerSuggestions,
                     selectedSuggestionID: viewModel.composerSuggestionSelection.selectedID,
@@ -206,7 +211,10 @@ public struct ChatComposerView: View {
                 ? ""
                 : "Answer the agent’s question before sending another message."
         )
-        .onDisappear { viewModel.updateMobileComposerExpansion(false) }
+        .onDisappear {
+            viewModel.updateMobileComposerExpansion(false)
+            viewModel.cancelRecordingIfNeeded()
+        }
         .animation(
             reduceMotion ? nil : .spring(duration: 0.32, bounce: 0.08),
             value: viewModel.isMobileComposerExpanded
@@ -342,11 +350,20 @@ public struct ChatComposerView: View {
         let isPrimary = !trimmedDraftText.isEmpty || !viewModel.composerAttachments.isEmpty
             || !viewModel.composerQuotes.isEmpty || viewModel.shouldShowStopButton
         return Button(action: handleTrailingAction) {
-            Icons.symbol(trailingActionSymbol, size: 18)
-                .foregroundStyle(isPrimary ? theme.colors.background : theme.colors.textSecondary)
-                .frame(width: 36, height: 36)
-                .background(isPrimary ? theme.colors.textPrimary : .clear, in: Circle())
-                .contentShape(Circle())
+            Group {
+                if isSteeringAction {
+                    Text("Steer")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 10)
+                        .frame(height: 36)
+                } else {
+                    Icons.symbol(trailingActionSymbol, size: 18)
+                        .frame(width: 36, height: 36)
+                }
+            }
+            .foregroundStyle(isPrimary ? theme.colors.background : theme.colors.textSecondary)
+            .background(isPrimary ? theme.colors.textPrimary : .clear, in: Capsule())
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(trailingActionLabel)
@@ -500,14 +517,30 @@ public struct ChatComposerView: View {
     }
 
     private var trailingActionButton: some View {
-        MobileComposerCircleButton(
-            symbol: trailingActionSymbol,
-            foregroundColor: trailingActionForegroundColor,
-            fillColor: theme.colors.surfaceRaised,
-            action: handleTrailingAction
-        )
-        .accessibilityLabel(trailingActionLabel)
-        .help(trailingActionLabel)
+        Group {
+            if isSteeringAction {
+                Button(action: handleTrailingAction) {
+                    Text("Steer")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: 44)
+                        .background(.tint.opacity(0.18), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.tint)
+                .accessibilityLabel("Steer agent")
+                .accessibilityIdentifier("chat.composer.steer")
+            } else {
+                MobileComposerCircleButton(
+                    symbol: trailingActionSymbol,
+                    foregroundColor: trailingActionForegroundColor,
+                    fillColor: theme.colors.surfaceRaised,
+                    action: handleTrailingAction
+                )
+                .accessibilityLabel(trailingActionLabel)
+                .help(trailingActionLabel)
+            }
+        }
     }
     #endif
 
@@ -526,6 +559,7 @@ public struct ChatComposerView: View {
     }
 
     private var currentPanelHeight: CGFloat {
+        if viewModel.isShowingDictationComposer { return Self.panelHeight(for: idiom) }
         if isExpandedPhoneLayout {
             return viewModel.isMobileComposerFullscreen
                 ? max(Self.expandedPhonePanelHeight, mobileComposerAvailableHeight)
@@ -545,6 +579,11 @@ public struct ChatComposerView: View {
 
     private var trimmedDraftText: String {
         draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var isSteeringAction: Bool {
+        viewModel.canSteerActiveRun && !viewModel.willQueueMessage
+            && (!trimmedDraftText.isEmpty || !viewModel.composerAttachments.isEmpty || !viewModel.composerQuotes.isEmpty)
     }
 
     private var trailingActionSymbol: MaterialSymbol {
@@ -667,19 +706,22 @@ public struct ChatComposerView: View {
 }
 
 #Preview {
-    let viewModel = ChatScreenViewModel(
-        apiClient: .init(),
-        settings: .init(),
-        connectionMonitor: .init(baseURL: URL.debugURL),
-        onOpenSettings: { _ in }
-    )
-    viewModel.sessions = [
-        .init(id: "1", agentId: "sloppy", title: "SLOPPY"),
-        .init(id: "2", agentId: "sloppy", title: "SLOPPY"),
-        .init(id: "3", agentId: "sloppy", title: "SLOPPY"),
-    ]
+    let viewModel = {
+        let model = ChatScreenViewModel(
+            apiClient: .init(),
+            settings: .init(),
+            connectionMonitor: .init(baseURL: URL.debugURL),
+            onOpenSettings: { _ in }
+        )
+        model.sessions = [
+            .init(id: "1", agentId: "sloppy", title: "SLOPPY"),
+            .init(id: "2", agentId: "sloppy", title: "SLOPPY"),
+            .init(id: "3", agentId: "sloppy", title: "SLOPPY"),
+        ]
+        return model
+    }()
 
-    return VStack(spacing: 16) {
+    VStack(spacing: 16) {
         Section("Phone") {
             ChatComposerView(draft: .init(), tabs: [
                 .init(
@@ -711,8 +753,9 @@ public struct ChatComposerView: View {
         Section("Dictation") {
             DictationComposerBar(
                 phase: .recording,
-                levels: Array(0..<900).map { _ in CGFloat.random(in: 0...1) },
-                elapsed: 0.2,
+                levels: Array(0..<48).map { _ in CGFloat.random(in: 0...1) },
+                elapsed: 2,
+                height: ChatComposerView.phonePanelHeight,
                 stop: {}
             )
         }

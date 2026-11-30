@@ -121,6 +121,7 @@ extension MainView {
                     eventLimit: 1
                 ) {
                     viewModel.openSessionChatTab(detail.summary)
+                    viewModel.sessionDeepLinkNavigationSerial += 1
                     await Task.yield()
                     if let chatViewModel = activeChatViewModel {
                         switch chatViewModel.dictationPhase {
@@ -128,7 +129,7 @@ extension MainView {
                             chatViewModel.startDictation()
                         case .recording:
                             chatViewModel.stopDictation()
-                        case .transcribing:
+                        case .starting, .transcribing:
                             break
                         }
                     }

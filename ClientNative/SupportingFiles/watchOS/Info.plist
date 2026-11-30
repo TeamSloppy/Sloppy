@@ -22,6 +22,8 @@
 	<string>1</string>
 	<key>WKApplication</key>
 	<true/>
+	<key>WKCompanionAppBundleIdentifier</key>
+	<string>team.sloppy.client</string>
 	<key>WKSupportsAlwaysOnDisplay</key>
 	<true/>
 </dict>

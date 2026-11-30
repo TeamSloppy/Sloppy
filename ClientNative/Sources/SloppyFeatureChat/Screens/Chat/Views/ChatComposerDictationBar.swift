@@ -1,117 +1,82 @@
 import Foundation
-import Observation
 import SwiftUI
 import SloppyClientUI
-import SloppyClientCore
-import UniformTypeIdentifiers
-#if os(macOS)
-import AppKit
-#elseif canImport(UIKit)
-import UIKit
-#endif
-
 
 struct DictationComposerBar: View {
     let phase: ChatComposerDictationPhase
     let levels: [CGFloat]
     let elapsed: TimeInterval
+    let height: CGFloat
     let stop: @MainActor () -> Void
 
     @Environment(\.theme) private var theme
 
-    private let elapsedTextWidth: CGFloat = 64
-    private let stopButtonSize: CGFloat = 32
-
-    private var trailingControlsWidth: CGFloat {
-        elapsedTextWidth + theme.spacing.s + stopButtonSize
-    }
-
-    private var isRecording: Bool {
-        phase == .recording
-    }
-
-    private var elapsedText: String {
-        let totalSeconds = Int(elapsed.rounded(.down))
-        let minutes = totalSeconds / 60
-        let seconds = totalSeconds % 60
-        return String(format: "%d:%02d", minutes, seconds)
-    }
-
     var body: some View {
         HStack(spacing: theme.spacing.s) {
-            if isRecording {
-                waveformViewport
-                    .scaleEffect(x: -1)
-            } else {
-                Spacer(minLength: 0)
-            }
-            trailingControls
-        }
-        .padding(.trailing, theme.spacing.s)
-        .padding(.leading, theme.spacing.m)
-        .frame(
-            maxWidth: .infinity,
-            minHeight: ChatComposerView.panelHeight,
-            maxHeight: ChatComposerView.panelHeight
-        )
-        .backportGlassEffect(
-            .regular.tint(Color.fromHex(0x1C1C1E)),
-            in: .capsule
-        )
-    }
-
-    private var waveformViewport: some View {
-        Color.clear
-            .frame(maxWidth: .infinity, alignment: .trailing)
-            .overlay(alignment: .trailing) {
-                waveformView
-                    .allowsHitTesting(false)
-            }
-            .clipped()
-    }
-
-    @ViewBuilder
-    private var trailingControls: some View {
-        if isRecording {
-            HStack(spacing: theme.spacing.s) {
-                Text(elapsedText)
-                    .font(.system(size: theme.typography.body, weight: .semibold, design: .rounded))
-                    .foregroundColor(Color.fromHex(0xFF5A64))
-                    .monospacedDigit()
-                    .frame(width: elapsedTextWidth, alignment: .trailing)
-
+            switch phase {
+            case .idle:
+                EmptyView()
+            case .starting:
+                progress("Starting microphone…")
+            case .transcribing:
+                progress("Transcribing…")
+            case .recording:
+                Image(systemName: "mic.fill")
+                    .foregroundStyle(.red)
+                    .accessibilityLabel("Recording dictation")
+                waveform
+                Text(Duration.seconds(max(0, Int(elapsed))).formatted(.time(pattern: .minuteSecond)))
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(theme.colors.textPrimary)
+                    .fixedSize()
                 Button(action: stop) {
-                    ZStack {
-                        Circle()
-                            .fill(Color.fromHex(0x8E2F35))
-                        Icons.symbol(.stop, size: theme.typography.body)
-                            .foregroundColor(Color.fromHex(0xFF7078))
-                    }
-                    .frame(
-                        width: stopButtonSize,
-                        height: stopButtonSize
-                    )
+                    Image(systemName: "stop.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(theme.colors.textPrimary)
+                        .frame(width: 34, height: 34)
+                        .background(theme.colors.textPrimary.opacity(0.12), in: Circle())
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                
+                .accessibilityLabel("Stop recording and transcribe")
+                .accessibilityIdentifier("chat.dictation.stop")
             }
-            .frame(width: trailingControlsWidth, alignment: .trailing)
-        } else {
-            Text("Transcribing…")
-                .font(.system(size: theme.typography.body, weight: .semibold))
-                .foregroundColor(Color.fromHex(0xFF5A64))
         }
+        .padding(.leading, theme.spacing.m)
+        .padding(.trailing, theme.spacing.s)
+        .frame(maxWidth: .infinity, minHeight: height, maxHeight: height)
+        .background(theme.colors.surfaceRaised.opacity(0.65), in: Capsule())
+        .backportGlassEffect(.regular, in: .capsule)
+        .accessibilityIdentifier("chat.dictation")
     }
 
-    private var waveformView: some View {
-        HStack(spacing: 3) {
-            ForEach(levels.indices, id: \.self) { index in
-                Capsule()
-                    .fill(Color.fromHex(0xFF4D57).opacity(isRecording ? 0.92 : 0.38))
-                    .frame(width: 3, height: 6 + levels[index] * 14)
-            }
+    private func progress(_ title: LocalizedStringKey) -> some View {
+        HStack(spacing: theme.spacing.s) {
+            ProgressView().controlSize(.small)
+            Text(title).font(.subheadline)
         }
-        .animation(.easeOut(duration: 0.12), value: levels)
+        .foregroundStyle(theme.colors.textPrimary)
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var waveform: some View {
+        Color.clear
+            .frame(maxWidth: .infinity)
+            .overlay(alignment: .trailing) {
+                HStack(spacing: 3) {
+                    ForEach(levels.indices, id: \.self) { index in
+                        Capsule()
+                            .fill(.red.opacity(0.85))
+                            .frame(width: 3, height: 4 + levels[index] * 18)
+                    }
+                }
+                .fixedSize()
+            }
+            .clipped()
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 

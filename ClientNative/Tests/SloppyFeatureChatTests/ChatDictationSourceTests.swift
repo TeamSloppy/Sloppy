@@ -42,7 +42,7 @@ struct ChatDictationSourceTests {
         #expect(source.contains("public func stopDictation()"))
         #expect(source.contains("private func beginDictationMetering()"))
         #expect(source.contains("private func appendDictationLevel("))
-        #expect(source.contains("composerDraft.text = transcript"))
+        #expect(source.contains("[composerDraft.text, transcript]"))
     }
 
     @Test("api client exposes voice transcription endpoint for dictation")

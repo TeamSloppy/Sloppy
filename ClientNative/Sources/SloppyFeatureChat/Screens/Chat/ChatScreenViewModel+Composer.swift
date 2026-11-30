@@ -25,11 +25,18 @@ extension ChatScreenViewModel {
 
     public func dismissComposerFocus() {
         updateMobileComposerExpansion(false)
+        consumedComposerFocusRequest = composerFocusRequestToken
         composerFocusResetToken += 1
     }
 
     public func requestComposerFocus() {
         composerFocusRequestToken += 1
+    }
+
+    func consumeComposerFocusRequest(_ request: Int) -> Bool {
+        guard request == composerFocusRequestToken, request > consumedComposerFocusRequest else { return false }
+        consumedComposerFocusRequest = request
+        return true
     }
 
     public func requestTranscriptScrollToEnd() {

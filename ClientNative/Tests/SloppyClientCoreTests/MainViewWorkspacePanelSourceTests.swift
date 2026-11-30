@@ -102,8 +102,8 @@ struct MainViewWorkspacePanelSourceTests {
         #expect(mainViewModel.contains("openWorkspaceDockTab(.sideChat)"))
         #expect(mainViewModel.contains("dock.select(existing)"))
         #expect(chatBubble.contains("TextSelectionAction(\"Ask in side chat\""))
-        #expect(chatViewModel.contains("pendingComposerTextMutation"))
-        #expect(chatViewModel.contains("applyComposerTextMutation(pendingComposerTextMutation)"))
+        #expect(chatViewModel.contains("let incoming = unboundDraft"))
+        #expect(chatViewModel.contains("storedDraft?.followed(by: incoming)"))
     }
 
     @Test("main macOS composer uses the 800 point desktop width without changing iOS")

@@ -8,6 +8,7 @@ import UniformTypeIdentifiers
 
 public enum ChatComposerDictationPhase: Sendable, Equatable {
     case idle
+    case starting
     case recording
     case transcribing
 }
@@ -143,6 +144,12 @@ struct StoredComposerDraft {
     var attachments: [ChatComposerAttachment]
     var quotes: [ChatComposerQuote]
     var references: [ChatComposerReference] = []
+
+    func followed(by later: Self) -> Self {
+        Self(text: [text, later.text].filter { !$0.isEmpty }.joined(separator: "\n\n"),
+             attachments: attachments + later.attachments, quotes: quotes + later.quotes,
+             references: references + later.references)
+    }
 }
 
 enum PendingComposerTextMutation {

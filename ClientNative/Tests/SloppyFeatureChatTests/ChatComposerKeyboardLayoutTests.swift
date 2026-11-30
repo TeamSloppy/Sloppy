@@ -46,16 +46,79 @@ struct ChatComposerKeyboardLayoutTests {
 @Suite("Mobile composer presentation")
 @MainActor
 struct MobileComposerPresentationTests {
+    @Test func draftsSurviveARecreatedComposerAndStayScopedToTheirChatAndServer() throws {
+        let baseURL = try #require(URL(string: "https://draft-\(UUID().uuidString).invalid"))
+        let otherURL = try #require(URL(string: "https://draft-\(UUID().uuidString).invalid"))
+        let writer = makeModel(baseURL: baseURL)
+        let reference = ChatComposerReference(rawText: "@src", title: "src",
+                                               target: .file(projectId: "project", path: "src"))
+        writer.syncComposerDraft(toSessionId: "first", projectId: "project", taskId: nil, agentId: "agent")
+        writer.composerDraft.text = "Keep @src\n"
+        writer.composerDraft.registerReferences([reference])
+
+        let reopened = makeModel(baseURL: baseURL)
+        reopened.syncComposerDraft(toSessionId: "other", projectId: "project", taskId: nil, agentId: "agent")
+        #expect(reopened.composerDraft.text.isEmpty)
+        reopened.syncComposerDraft(toSessionId: "first", projectId: "project", taskId: nil, agentId: "agent")
+        #expect(reopened.composerDraft.text == "Keep @src\n")
+        #expect(reopened.composerDraft.references == [reference])
+
+        let otherServer = makeModel(baseURL: otherURL)
+        otherServer.syncComposerDraft(toSessionId: "first", projectId: "project", taskId: nil, agentId: "agent")
+        #expect(otherServer.composerDraft.text.isEmpty)
+
+        reopened.clearActiveComposerDraft()
+        let afterSending = makeModel(baseURL: baseURL)
+        afterSending.syncComposerDraft(toSessionId: "first", projectId: "project", taskId: nil, agentId: "agent")
+        #expect(afterSending.composerDraft.text.isEmpty)
+        #expect(afterSending.composerDraft.references.isEmpty)
+    }
+
+    @Test func composerFocusRequestsAreConsumedOnceAndCancelledOnContextSwitch() {
+        let model = makeModel(baseURL: URL(string: "http://localhost:9")!)
+        model.requestComposerFocus()
+        let request = model.composerFocusRequestToken
+        #expect(model.consumeComposerFocusRequest(request))
+        #expect(!model.consumeComposerFocusRequest(request))
+
+        model.requestComposerFocus()
+        let pendingRequest = model.composerFocusRequestToken
+        model.disconnectCurrentSession()
+        #expect(!model.consumeComposerFocusRequest(pendingRequest))
+    }
+
+    @Test func projectDraftSurvivesAgentBootstrapAndProjectSwitching() throws {
+        let baseURL = try #require(URL(string: "https://draft-\(UUID().uuidString).invalid"))
+        let first = makeModel(baseURL: baseURL)
+        first.syncComposerDraft(toSessionId: nil, projectId: "one", taskId: nil, agentId: nil)
+        first.composerDraft.text = "Draft before the agent loads"
+
+        let reopened = makeModel(baseURL: baseURL)
+        reopened.syncComposerDraft(toSessionId: nil, projectId: "one", taskId: nil, agentId: "agent")
+        #expect(reopened.composerDraft.text == "Draft before the agent loads")
+        reopened.syncComposerDraft(toSessionId: nil, projectId: "two", taskId: nil, agentId: "agent")
+        #expect(reopened.composerDraft.text.isEmpty)
+        reopened.composerDraft.text = "Another project"
+        reopened.syncComposerDraft(toSessionId: nil, projectId: "one", taskId: nil, agentId: "agent")
+        #expect(reopened.composerDraft.text == "Draft before the agent loads")
+        reopened.clearActiveComposerDraft()
+        reopened.syncComposerDraft(toSessionId: nil, projectId: "two", taskId: nil, agentId: "agent")
+        #expect(reopened.composerDraft.text == "Another project")
+        reopened.clearActiveComposerDraft()
+    }
+
+    @Test func selectingTranscriptTextBeforeTheComposerIsBoundKeepsItOnce() throws {
+        let baseURL = try #require(URL(string: "https://draft-\(UUID().uuidString).invalid"))
+        let model = makeModel(baseURL: baseURL)
+        model.composerDraft.text = "Existing draft"
+        model.addTextSelectionToComposer("Selected transcript")
+        model.syncComposerDraft(toSessionId: nil, projectId: "project", taskId: nil, agentId: "agent")
+        #expect(model.composerDraft.text == "Existing draft\nSelected transcript")
+        model.clearActiveComposerDraft()
+    }
+
     @Test func fullScreenExpansionRequiresFocusAndCollapsePreservesTheDraft() {
-        let api = SloppyAPIClient(baseURL: URL(string: "http://localhost:9")!)
-        let model = ChatScreenViewModel(
-            apiClient: api,
-            cacheStore: ClientCacheStore(path: ":memory:"),
-            settings: ClientSettings(),
-            connectionMonitor: ConnectionMonitor(baseURL: api.baseURL),
-            responseNotificationScheduler: MobileComposerNotifications(),
-            onOpenSettings: { _ in }
-        )
+        let model = makeModel(baseURL: URL(string: "http://localhost:9")!)
         model.composerDraft.text = "Keep this draft"
         model.expandMobileComposerFullscreen()
         #expect(!model.isMobileComposerFullscreen)
@@ -75,6 +138,17 @@ struct MobileComposerPresentationTests {
         model.updateMobileComposerExpansion(true)
         #expect(model.isMobileComposerExpanded)
         #expect(!model.isMobileComposerFullscreen)
+    }
+
+    private func makeModel(baseURL: URL) -> ChatScreenViewModel {
+        ChatScreenViewModel(
+            apiClient: SloppyAPIClient(baseURL: baseURL),
+            cacheStore: ClientCacheStore(path: ":memory:"),
+            settings: ClientSettings(),
+            connectionMonitor: ConnectionMonitor(baseURL: baseURL),
+            responseNotificationScheduler: MobileComposerNotifications(),
+            onOpenSettings: { _ in }
+        )
     }
 }
 

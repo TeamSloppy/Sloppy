@@ -135,7 +135,8 @@ struct MainNavigationShellTests {
 
         #expect(!iosSource.contains(".tabViewBottomAccessory"))
         #expect(iosSource.contains("IOSComposerContainer(composer: mobileComposer"))
-        #expect(iosSource.contains("ToolbarItemGroup(placement: .topBarTrailing)"))
+        #expect(iosSource.contains("ToolbarItem(placement: .topBarTrailing)"))
+        #expect(iosSource.contains("Button(action: openNewChatComposer)"))
         #expect(!iosSource.contains(".safeAreaInset(edge: .bottom"))
     }
 

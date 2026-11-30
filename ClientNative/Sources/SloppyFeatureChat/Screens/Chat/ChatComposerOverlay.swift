@@ -70,9 +70,6 @@ public struct ChatComposerOverlay: View {
             return true
         }
         .modifier(ChatAttachmentDropZone(viewModel: viewModel))
-        .task(id: ObjectIdentifier(viewModel)) {
-            viewModel.requestComposerFocus()
-        }
         .task(id: viewModel.composerCatalogScope) {
             await viewModel.preloadComposerCatalog()
         }
@@ -125,6 +122,8 @@ public struct ChatComposerOverlay: View {
             if !viewModel.isWorkerSession, !viewModel.queuedMessages.isEmpty {
                 ChatQueuedMessagesCard(
                     messages: viewModel.queuedMessages,
+                    steerableMessageID: viewModel.nextSteerableQueuedMessageID,
+                    steer: viewModel.steerQueuedMessage,
                     cancel: viewModel.cancelQueuedMessage
                 )
                 .frame(maxWidth: maximumComposerWidth)
@@ -149,6 +148,7 @@ public struct ChatComposerOverlay: View {
                     viewModel: viewModel,
                     tabActions: tabActions
                 )
+                .id(ObjectIdentifier(viewModel))
                 .frame(maxWidth: maximumComposerWidth)
             }
 

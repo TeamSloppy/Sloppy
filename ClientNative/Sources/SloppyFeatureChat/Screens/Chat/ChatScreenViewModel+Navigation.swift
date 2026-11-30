@@ -73,6 +73,7 @@ extension ChatScreenViewModel {
         activeProjectId = projectId
         activeTaskId = taskId
         syncComposerDraft(toSessionId: nil, projectId: projectId, taskId: taskId, agentId: agent.id)
+        requestComposerFocus()
         Task { @MainActor in
             let sessionTitle = taskId.map(taskSessionTitle(for:))
             guard let summary = try? await apiClient.createAgentSession(
@@ -83,6 +84,12 @@ extension ChatScreenViewModel {
                 separateChat: true
             ) else { return }
             upsertSessionSummary(summary)
+            guard selectedSessionId == nil, selectedAgent?.id == agent.id,
+                  activeProjectId == projectId, activeTaskId == taskId else { return }
+            let draftKey = activeComposerDraftKey
+            storeComposerDraft(currentComposerDraft, for: "session:\(summary.id)")
+            syncComposerDraft(toSessionId: summary.id, projectId: projectId, taskId: taskId, agentId: agent.id)
+            if let draftKey { storeComposerDraft(nil, for: draftKey) }
             selectedSessionId = summary.id
             rememberCurrentModelSelection(agentId: agent.id, sessionId: summary.id)
             settings.lastSessionId = summary.id
@@ -142,7 +149,6 @@ extension ChatScreenViewModel {
             agentId: agent.id
         )
         requestTranscriptScrollToEnd()
-        requestComposerFocus()
         Task { @MainActor in
             await connectToSession(agentId: agent.id, sessionId: sessionId)
         }
@@ -157,6 +163,7 @@ extension ChatScreenViewModel {
             activeContextTitle = nil
             activeProjectId = nil
             activeTaskId = nil
+            syncComposerDraft(toSessionId: nil, projectId: nil, taskId: nil, agentId: nil)
             requestComposerFocus()
             return
         }
@@ -181,7 +188,8 @@ extension ChatScreenViewModel {
             activeContextTitle = title
             activeProjectId = projectId
             activeTaskId = preferredTaskId
-            requestComposerFocus()
+            syncComposerDraft(toSessionId: nil, projectId: projectId, taskId: preferredTaskId, agentId: request.preferredAgentId)
+            if !opensPreferredSession { requestComposerFocus() }
             return
         }
 
@@ -227,11 +235,12 @@ extension ChatScreenViewModel {
         // Preserve text entered while the project chat was opening.
         saveActiveComposerDraft()
         let draftKey = activeComposerDraftKey
-        if let draftKey, let draft = composerDraftsByKey[draftKey] {
-            composerDraftsByKey["session:\(session.id)"] = draft
+        let sessionKey = "session:\(session.id)"
+        if let draftKey, draftKey != sessionKey, let draft = storedComposerDraft(for: draftKey) {
+            storeComposerDraft(storedComposerDraft(for: sessionKey)?.followed(by: draft) ?? draft, for: sessionKey)
         }
         selectSession(session.id, contextTitle: contextTitle, projectId: session.projectId)
-        if let draftKey { composerDraftsByKey.removeValue(forKey: draftKey) }
+        if let draftKey, draftKey != sessionKey { storeComposerDraft(nil, for: draftKey) }
     }
 
     func activateProjectContext(
@@ -264,7 +273,7 @@ extension ChatScreenViewModel {
 
         isResolvingProjectConversation = opensPreferredSession
         let contextGeneration = hydrationGeneration
-        requestComposerFocus()
+        if !opensPreferredSession { requestComposerFocus() }
         Task { @MainActor in
             defer {
                 if contextGeneration == hydrationGeneration { isResolvingProjectConversation = false }

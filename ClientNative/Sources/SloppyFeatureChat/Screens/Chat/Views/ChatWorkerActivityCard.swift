@@ -35,45 +35,84 @@ struct ChatWorkerSessionCard: View {
 @MainActor
 struct ChatWorkerActivityCard: View {
     let viewModel: ChatScreenViewModel
-    @Environment(\.theme) private var theme
-    @State private var expanded = false
+    @State private var showsWorkers = false
 
     var body: some View {
         let workers = viewModel.parallelAgents.agents
-        let working = workers.filter(\.isWorking).count
-        let waiting = workers.filter { $0.state == .waitingInput }.count
-        let completed = workers.filter { $0.state == .completed }.count
-        VStack(alignment: .leading, spacing: theme.spacing.s) {
-            Button {
-                expanded.toggle()
-            } label: {
-                HStack(spacing: theme.spacing.s) {
-                    HStack(spacing: -8) {
-                        ForEach(workers.prefix(4)) { worker in
-                            AgentBotAvatar(agentID: worker.summary.agentId, size: 26)
-                        }
+        let active = workers.filter { $0.isWorking || $0.state == .waitingInput || $0.state == .paused }
+        let remaining = workers.filter { worker in !active.contains { $0.id == worker.id } }
+        Button {
+            showsWorkers = true
+        } label: {
+            Label(active.isEmpty ? "Workers · \(workers.count)" : "Workers · \(active.count) active",
+                  systemImage: "person.2")
+                .font(.footnote.weight(.semibold))
+                .padding(.horizontal, 12)
+                .frame(minHeight: 44)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .backportGlassEffect(.regular.interactive(), in: .capsule)
+        .accessibilityIdentifier("chat.worker-activity")
+        .sheet(isPresented: $showsWorkers) {
+            NavigationStack {
+                List {
+                    if !active.isEmpty {
+                        Section("Active") { rows(active) }
                     }
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Workers · \(workers.count)").font(.callout.weight(.semibold))
-                        Text("\(working) working · \(waiting) waiting · \(completed) completed")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }.frame(maxWidth: .infinity, alignment: .leading)
-                    Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.caption)
+                    if !remaining.isEmpty {
+                        Section("History") { rows(remaining) }
+                    }
                 }
-            }.buttonStyle(.plain)
-            if expanded {
-                ForEach(workers) { worker in
-                    ChatWorkerSessionCard(
-                        child: .init(childSessionId: worker.summary.id, title: worker.summary.title),
-                        viewModel: viewModel
-                    )
+                .navigationTitle("Workers")
+#if os(iOS)
+                .navigationBarTitleDisplayMode(.inline)
+#endif
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { showsWorkers = false }
+                    }
                 }
             }
         }
-        .padding(theme.spacing.m)
-        .background(theme.colors.surfaceRaised, in: RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).stroke(theme.colors.borderBold.opacity(0.6), lineWidth: 1))
-        .accessibilityIdentifier("chat.worker-activity")
+    }
+
+    private func rows(_ workers: [ChatParallelAgent]) -> some View {
+        ForEach(workers) { worker in
+            Button {
+                showsWorkers = false
+                viewModel.openLongChatWorker(worker.summary.id)
+            } label: {
+                HStack(spacing: 10) {
+                    AgentBotAvatar(agentID: worker.summary.agentId, size: 24,
+                                   emotion: worker.isWorking ? .working : .idle)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(worker.summary.displayTitle.isEmpty ? "Worker" : worker.summary.displayTitle)
+                            .font(.subheadline)
+                            .lineLimit(2)
+                        Text(worker.status)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                    if worker.isWorking {
+                        ProgressView().controlSize(.small).accessibilityHidden(true)
+                    } else {
+                        Text(worker.summary.updatedAt, style: .relative)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .foregroundStyle(.primary)
+                .frame(minHeight: 36)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("chat.worker.\(worker.summary.id)")
+        }
     }
 }
 

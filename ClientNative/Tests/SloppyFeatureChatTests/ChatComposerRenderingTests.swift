@@ -61,7 +61,7 @@ struct ChatComposerRenderingTests {
 
         #expect(nativeSource.contains("ChatComposerToken.parseAll(in: text)"))
         #expect(nativeSource.contains("case .command: style.commandColor"))
-        #expect(nativeSource.contains("case .mention: style.mentionColor"))
+        #expect(nativeSource.contains("case .mention, .machine: style.mentionColor"))
         #expect(nativeSource.contains("case .tag: style.tagColor"))
         #expect(source.contains("commandColor: c.accentCyan"))
         #expect(source.contains("mentionColor: c.accent"))
@@ -383,8 +383,8 @@ struct ChatComposerRenderingTests {
 
         #expect(source.contains("struct DictationComposerBar"))
         #expect(source.contains("ForEach(levels.indices, id: \\.self)"))
-        #expect(source.contains("Text(elapsedText)"))
-        #expect(source.contains("Icons.symbol(.stop"))
+        #expect(source.contains("Text(Duration.seconds"))
+        #expect(source.contains("Image(systemName: \"stop.fill\")"))
         #expect(!source.contains("draft.requestDictation()"))
     }
 
@@ -395,17 +395,12 @@ struct ChatComposerRenderingTests {
         let customTabStart = try #require(source.range(of: "extension BinaryFloatingPoint"))
         let dictationSource = source[dictationStart.lowerBound..<customTabStart.lowerBound]
 
-        #expect(source.contains("private let elapsedTextWidth: CGFloat = 64"))
-        #expect(source.contains("private let stopButtonSize: CGFloat = 32"))
-        #expect(source.contains("private var trailingControlsWidth: CGFloat {"))
-        #expect(source.contains("elapsedTextWidth + theme.spacing.s + stopButtonSize"))
-        #expect(source.contains("waveformViewport"))
-        #expect(source.contains("waveformView"))
-        #expect(source.contains("trailingControls"))
-        #expect(source.contains(".frame(maxWidth: .infinity, alignment: .trailing)"))
-        #expect(source.contains(".overlay(alignment: .trailing)"))
-        #expect(source.contains("Color.clear"))
-        #expect(source.contains(".allowsHitTesting(false)"))
+        #expect(dictationSource.contains(".frame(width: 44, height: 44)"))
+        #expect(dictationSource.contains(".frame(maxWidth: .infinity, minHeight: height, maxHeight: height)"))
+        #expect(dictationSource.contains("private var waveform: some View"))
+        #expect(dictationSource.contains(".overlay(alignment: .trailing)"))
+        #expect(dictationSource.contains("Color.clear"))
+        #expect(dictationSource.contains(".clipped()"))
         #expect(!dictationSource.contains(".containerRelativeFrame(.horizontal)"))
     }
 

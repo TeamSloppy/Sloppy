@@ -186,6 +186,7 @@ public actor DictationRecorder {
         guard await requestMicrophonePermission() else {
             throw DictationRecorderError.microphonePermissionDenied
         }
+        try Task.checkCancellation()
 
         #if os(iOS) || os(visionOS)
         let audioSession = AVAudioSession.sharedInstance()

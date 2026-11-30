@@ -187,6 +187,8 @@ struct ChatToolApprovalCard: View {
 @MainActor
 struct ChatQueuedMessagesCard: View {
     let messages: [ChatQueuedMessage]
+    var steerableMessageID: UUID? = nil
+    var steer: @MainActor (UUID) -> Void = { _ in }
     let cancel: @MainActor (UUID) -> Void
 
     @Environment(\.theme) private var theme
@@ -201,8 +203,8 @@ struct ChatQueuedMessagesCard: View {
                 )
                 .font(.system(size: theme.typography.caption))
                 .foregroundStyle(theme.colors.textSecondary)
-                .help("Sent in order after the current turn finishes")
-                .accessibilityHint("Sent in order after the current turn finishes")
+                .help("Sent in order when the agent can accept them")
+                .accessibilityHint("Sent in order when the agent can accept them")
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
@@ -225,6 +227,18 @@ struct ChatQueuedMessagesCard: View {
                                         .foregroundStyle(theme.colors.textSecondary)
                                         .fixedSize()
                                         .accessibilityLabel("\(message.attachments.count) attachments")
+                                }
+                                if steerableMessageID == message.id {
+                                    Button { steer(message.id) } label: {
+                                        Text("Steer")
+                                            .fontWeight(.semibold)
+                                            .frame(minHeight: 44)
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .foregroundStyle(.tint)
+                                    .accessibilityLabel("Steer agent with queued message")
+                                    .accessibilityIdentifier("chat.message-queue.steer.\(message.id)")
                                 }
                                 Button {
                                     cancel(message.id)

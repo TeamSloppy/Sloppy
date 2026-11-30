@@ -76,6 +76,7 @@ public final class ChatScreenViewModel {
     internal(set) var providerSettingsRecoveryMessageIDs: Set<String> = []
     public internal(set) var composerFocusResetToken = 0
     public internal(set) var composerFocusRequestToken = 0
+    @ObservationIgnored var consumedComposerFocusRequest = 0
     public private(set) var isMobileComposerExpanded = false
     public internal(set) var isMobileComposerFullscreen = false
     public private(set) var composerPanelHeight: CGFloat?
@@ -286,6 +287,12 @@ public final class ChatScreenViewModel {
             && !isStopping && activeInputRequest == nil && pendingToolApproval == nil
     }
 
+    var nextSteerableQueuedMessageID: UUID? {
+        guard canSteerActiveRun, !hasSteeringSubmission, approvalModeAllowsSending,
+              approvalRefreshTask == nil else { return nil }
+        return queuedMessages.first?.id
+    }
+
     var hasSteeringSubmission: Bool {
         guard let agentId = selectedAgent?.id, let sessionId = selectedSessionId else { return false }
         return steeringSubmissions[deliveryKey(agentId: agentId, sessionId: sessionId)] != nil
@@ -380,7 +387,7 @@ public final class ChatScreenViewModel {
     @ObservationIgnored var pendingProjectDraft: StoredComposerDraft?
     @ObservationIgnored var composerDraftsByKey: [String: StoredComposerDraft] = [:]
     @ObservationIgnored var activeComposerDraftKey: String?
-    @ObservationIgnored var pendingComposerTextMutation: PendingComposerTextMutation?
+    @ObservationIgnored var isRestoringComposerDraft = false
     @ObservationIgnored var pendingComposerQuotes: [ChatComposerQuote] = []
     @ObservationIgnored let dictationRecorder = DictationRecorder()
     @ObservationIgnored let voiceReplyPlayer = VoiceReplyPlayer()
@@ -388,6 +395,7 @@ public final class ChatScreenViewModel {
     @ObservationIgnored var voiceConfigTask: Task<VoiceConfig?, Never>?
     @ObservationIgnored var spokenReplyIDs: Set<String> = []
     @ObservationIgnored var dictationMeterTask: Task<Void, Never>?
+    @ObservationIgnored var dictationTask: Task<Void, Never>?
     @ObservationIgnored var suggestionTask: Task<Void, Never>?
     @ObservationIgnored var workingTreeSourceControlTask: Task<Void, Never>?
     @ObservationIgnored var isForkingSession = false
@@ -430,6 +438,7 @@ public final class ChatScreenViewModel {
         self.onPlanArtifact = onPlanArtifact
         self.responseNotificationScheduler = responseNotificationScheduler
         self.onOpenSettings = onOpenSettings
+        self.composerDraft.onChange = { [weak self] in self?.persistActiveComposerText() }
         self.parallelAgents.onSessionSummaryChange = { [weak self] summary in self?.mergeSessionSummary(summary) }
     }
 
