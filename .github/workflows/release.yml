@@ -555,7 +555,8 @@ jobs:
     if: ${{ github.event_name != 'workflow_dispatch' || (inputs.build_platform == 'all' || inputs.build_platform == 'cli') }}
     needs: validate
     name: Build Sloppy and SloppyNode (Windows)
-    runs-on: windows-latest
+    # Swift 6.3.1 bundles Clang 21; the VS 2026 STL on windows-latest requires Clang 22+.
+    runs-on: windows-2022
     env:
       ADAENGINE_HEADLESS: "1"
       ADAENGINE_DISABLE_SWAN: "1"
