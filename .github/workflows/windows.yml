@@ -12,7 +12,8 @@ concurrency:
 
 jobs:
   windows:
-    runs-on: windows-latest
+    # Match the release runner: Swift 6.3.1 uses Clang 21, below the VS 2026 STL requirement.
+    runs-on: windows-2022
     # The release compiler can spend over 30 minutes in SwiftSyntax and Core.
     timeout-minutes: 90
     steps:
@@ -61,7 +62,7 @@ jobs:
 
   runtime-tests:
     name: Windows runtime regression tests
-    runs-on: windows-latest
+    runs-on: windows-2022
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
