@@ -87,7 +87,7 @@ struct RuntimeProcessTool: CoreTool {
             arguments: args,
             cwd: cwdPath,
             maxProcesses: context.policy.guardrails.maxProcessesPerSession,
-            environmentOverrides: context.environmentOverrides,
+            environmentOverrides: context.agentProcessEnvironmentOverrides(),
             captureOutput: arguments["captureOutput"]?.asBool == true && CodeMode.enabled(workspaceRoot: context.workspaceRootURL)
         )
         return toolSuccess(tool: name, data: payload)

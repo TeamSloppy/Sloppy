@@ -11,6 +11,54 @@ import Glibc
 #if !os(Windows)
 @Suite("Foreground command input and process state")
 struct ForegroundProcessTests {
+    @Test("An agent can create and reload its command environment without passing it to another agent")
+    func agentCommandEnvironment() async throws {
+        let fixture = try CodingHarnessFixture()
+        defer { fixture.cleanup() }
+        let context = fixture.context(environmentOverrides: ["SLOPPY_AGENT_ENV_PRIORITY_TEST": "session"])
+        let other = fixture.context(agentID: "other-agent")
+        for id in [context.agentID, other.agentID] {
+            _ = try context.agentCatalogStore.createAgent(
+                AgentCreateRequest(id: id, displayName: id, role: "Test"), availableModels: []
+            )
+        }
+
+        let exec = RuntimeExecTool()
+        let write = await exec.invoke(arguments: [
+            "command": .string("/bin/sh"),
+            "arguments": .array([.string("-c"), .string(#"""
+                umask 077
+                printf '%s\n' 'export SLOPPY_AGENT_ENV_TEST="first # value"' 'SLOPPY_AGENT_ENV_EMPTY_TEST=' \
+                    'SLOPPY_AGENT_ENV_PRIORITY_TEST=file' 'SLOPPY_AGENT_ENV_FILE=ignored' > "$SLOPPY_AGENT_ENV_FILE"
+                """#)])
+        ], context: context)
+        try #require(write.data?.asObject?["exitCode"]?.asInt == 0)
+        let read: [String: JSONValue] = [
+            "command": .string("/bin/sh"),
+            "arguments": .array([.string("-c"), .string(#"""
+                printf '%s|%s|%s|%s' "${SLOPPY_AGENT_ENV_TEST-unset}" "${SLOPPY_AGENT_ENV_EMPTY_TEST-unset}" \
+                    "${SLOPPY_AGENT_ENV_PRIORITY_TEST-unset}" "$SLOPPY_AGENT_ENV_FILE"
+                """#)])
+        ]
+        let file = try context.agentCatalogStore.directoryURL(agentID: context.agentID).appendingPathComponent(".env")
+        let otherFile = try other.agentCatalogStore.directoryURL(agentID: other.agentID).appendingPathComponent(".env")
+        let first = await exec.invoke(arguments: read, context: context)
+        #expect(first.data?.asObject?["stdout"]?.asString == "first # value||session|\(file.path)")
+        let separate = await exec.invoke(arguments: read, context: other)
+        #expect(separate.data?.asObject?["stdout"]?.asString == "unset|unset|unset|\(otherFile.path)")
+
+        try "SLOPPY_AGENT_ENV_TEST=updated\n".write(to: file, atomically: true, encoding: .utf8)
+        let output = fixture.root.appendingPathComponent("background-env")
+        let start = await RuntimeProcessTool().invoke(arguments: [
+            "action": .string("start"),
+            "command": .string("/bin/sh"),
+            "arguments": .array([.string("-c"), .string(#"printf '%s' "$SLOPPY_AGENT_ENV_TEST" > "$1""#), .string("sh"), .string(output.path)])
+        ], context: context)
+        let processID = try #require(start.data?.asObject?["processId"]?.asString)
+        _ = try await context.processRegistry.wait(sessionID: context.sessionID, processID: processID, timeoutMs: 5_000)
+        #expect(try String(contentsOf: output, encoding: .utf8) == "updated")
+    }
+
     @Test("commands without explicit stdin receive EOF")
     func defaultInputIsEOF() async throws {
         let result = try await runForegroundProcess(

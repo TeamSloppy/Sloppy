@@ -1,4 +1,5 @@
 import Foundation
+import Configuration
 
 /// Model credentials may come from the Sloppy data directory or the service's environment.
 enum ProviderEnvironment {
@@ -7,8 +8,11 @@ enum ProviderEnvironment {
         processLookup: @escaping @Sendable (String) -> String? = { ProcessInfo.processInfo.environment[$0] }
     ) -> @Sendable (String) -> String? {
         let url = workspaceRoot.appendingPathComponent(".env")
-        let values = (try? String(contentsOf: url, encoding: .utf8)).map(parse) ?? [:]
-        return { name in processLookup(name) ?? values[name] }
+        let fileProvider = EnvironmentVariablesProvider(
+            environmentVariables: (try? String(contentsOf: url, encoding: .utf8)).map(parse) ?? [:],
+            secretsSpecifier: .all
+        )
+        return { name in processLookup(name) ?? (try? fileProvider.environmentValue(forName: name)) }
     }
 
     static func parse(_ text: String) -> [String: String] {

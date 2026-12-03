@@ -78,6 +78,12 @@ When the server starts, `SLOPPY_TOKEN` is used as:
 
 This is useful for local runs, launch agents, CI, or container deployments where secrets should come from the environment instead of the checked-in config file.
 
+### Agent command environment
+
+`runtime.exec` and `runtime.process` start commands with `SLOPPY_AGENT_ENV_FILE` set to the current agent's `.env` path. With the default data directory, this is `~/.sloppy/agents/<agent-id>/.env` for user agents. An agent can create or update this file from a command. New commands load the current file, so edits take effect without restarting Sloppy.
+
+Use a UTF-8 file up to 64 KiB with `KEY=value` entries. The file supports comments, quoted values, empty values, and an optional `export` prefix. Sloppy reads it as data without shell expansion. Values override the service environment for these commands, and explicit session overrides take precedence. Keep credential files private (`0600` on Unix) and write credentials directly from their source without including them in tool arguments or output.
+
 ### Experimental tool flags
 
 Add this top-level section to `sloppy.json` to disable both the Tool Budget and Tool Loop Guard for agent and channel tool calls:

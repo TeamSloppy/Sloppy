@@ -150,6 +150,32 @@ func isCommandAllowed(_ command: String, deniedPrefixes: [String]) -> Bool {
 
 // MARK: - Process environment
 
+extension ToolContext {
+    /// Read the agent's file for each new process so edits take effect during the session.
+    func agentProcessEnvironmentOverrides() -> [String: String] {
+        guard let directory = try? agentCatalogStore.directoryURL(agentID: agentID) else {
+            return environmentOverrides
+        }
+        let file = directory.appendingPathComponent(".env", isDirectory: false)
+        var overrides = agentEnvironmentFileValues(at: file)
+        overrides.merge(environmentOverrides) { _, sessionValue in sessionValue }
+        overrides["SLOPPY_AGENT_ENV_FILE"] = file.path
+        return overrides
+    }
+}
+
+private func agentEnvironmentFileValues(at file: URL) -> [String: String] {
+    guard let attributes = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+          attributes.isRegularFile == true, attributes.isSymbolicLink != true,
+          let handle = try? FileHandle(forReadingFrom: file) else { return [:] }
+    defer { try? handle.close() }
+
+    let maxBytes = 64 * 1024
+    guard let data = try? handle.read(upToCount: maxBytes + 1), data.count <= maxBytes,
+          !data.contains(0), let text = String(data: data, encoding: .utf8) else { return [:] }
+    return ProviderEnvironment.parse(text)
+}
+
 /// Full environment for spawned processes: the current process environment (shell, launchd `EnvironmentVariables`, CI, etc.) plus optional per-spawn overrides. Overrides replace or add keys; the base dict is never dropped.
 func childProcessEnvironment(
     overrides: [String: String] = [:],

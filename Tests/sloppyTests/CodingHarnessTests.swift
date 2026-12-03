@@ -17,11 +17,18 @@ struct CodingHarnessFixture {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     }
 
-    func context(session: String = "session-test", lsp: LSPServerManager? = nil, maxOutputBytes: Int? = nil) -> ToolContext {
+    func context(
+        session: String = "session-test",
+        lsp: LSPServerManager? = nil,
+        maxOutputBytes: Int? = nil,
+        agentID: String = "test-agent",
+        environmentOverrides: [String: String] = [:]
+    ) -> ToolContext {
         var policy = AgentToolsPolicy()
         if let maxOutputBytes { policy.guardrails.maxExecOutputBytes = maxOutputBytes }
         return ToolContext(
-            agentID: "test-agent", sessionID: session, policy: policy, workspaceRootURL: root,
+            agentID: agentID, sessionID: session, policy: policy, workspaceRootURL: root,
+            environmentOverrides: environmentOverrides,
             runtime: RuntimeSystem(), memoryStore: InMemoryMemoryStore(),
             sessionStore: AgentSessionFileStore(agentsRootURL: root),
             agentCatalogStore: AgentCatalogFileStore(agentsRootURL: root), agentSkillsStore: nil,
