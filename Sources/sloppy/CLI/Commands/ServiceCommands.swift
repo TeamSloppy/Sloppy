@@ -362,7 +362,10 @@ struct ServiceInstallCommand: AsyncParsableCommand {
 
         switch ServicePlatform.current {
         case .macOS:
-            try installMacOS(executablePath: executablePath)
+            let runtime = MacOSServiceRuntime()
+            try runtime.withRegistrationLock {
+                try installMacOS(executablePath: executablePath, runtime: runtime)
+            }
         case .linux:
             try installLinux(executablePath: executablePath)
         case .windows:
@@ -373,34 +376,55 @@ struct ServiceInstallCommand: AsyncParsableCommand {
         }
     }
 
-    private func installMacOS(executablePath: String) throws {
+    private func installMacOS(executablePath: String, runtime: MacOSServiceRuntime) throws {
         let plistURL = ServiceManager.launchAgentsPlistURL
+        let fileManager = FileManager.default
+        let previousPlist = fileManager.fileExists(atPath: plistURL.path) ? try Data(contentsOf: plistURL) : nil
+        let executable = try runtime.prepare(executable: URL(fileURLWithPath: executablePath))
+        let copiedRuntime = executable.path != executablePath
+        let plist = ServiceManager.makePlist(executablePath: executable.path, configPath: configPath)
+        var stoppedPreviousService = false
 
-        // Ensure log directory exists
-        try FileManager.default.createDirectory(
-            at: ServiceManager.serviceLogURL.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
-
-        // Unload existing agent if present
-        if FileManager.default.fileExists(atPath: plistURL.path) {
-            print(CLIStyle.dim("  Unloading existing agent…"))
-            ServiceManager.shellStatus(["launchctl", "unload", "-w", plistURL.path])
+        do {
+            try fileManager.createDirectory(
+                at: ServiceManager.serviceLogURL.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            try fileManager.createDirectory(at: plistURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if previousPlist != nil {
+                print(CLIStyle.dim("  Unloading existing agent…"))
+                let status = ServiceManager.stopMacOS()
+                guard status == 0 else {
+                    CLIStyle.error("Could not unload the existing Sloppy service (exit \(status)).")
+                    throw ExitCode.failure
+                }
+                stoppedPreviousService = true
+            }
+            try plist.write(to: plistURL, atomically: true, encoding: .utf8)
+        } catch {
+            if stoppedPreviousService {
+                ServiceManager.shellStatus(["launchctl", "load", "-w", plistURL.path])
+            }
+            if copiedRuntime { runtime.remove(executable: executable) }
+            throw error
         }
 
-        try FileManager.default.createDirectory(
-            at: plistURL.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
-
-        let plist = ServiceManager.makePlist(executablePath: executablePath, configPath: configPath)
-        try plist.write(to: plistURL, atomically: true, encoding: .utf8)
         print(CLIStyle.dim("  Written: \(plistURL.path)"))
 
         let status = ServiceManager.shellStatus(["launchctl", "load", "-w", plistURL.path])
         guard status == 0 else {
+            if let previousPlist {
+                try previousPlist.write(to: plistURL, options: .atomic)
+                ServiceManager.shellStatus(["launchctl", "load", "-w", plistURL.path])
+            } else {
+                try fileManager.removeItem(at: plistURL)
+            }
+            if copiedRuntime { runtime.remove(executable: executable) }
             CLIStyle.error("launchctl load failed (exit \(status)). Check: launchctl list \(ServiceManager.label)")
             throw ExitCode.failure
+        }
+        if let previousExecutable = MacOSServiceRuntime.executable(in: previousPlist), previousExecutable != executable {
+            runtime.remove(executable: previousExecutable)
         }
 
         CLIStyle.success("Sloppy service installed; startup requested.")
@@ -455,7 +479,7 @@ struct ServiceInstallCommand: AsyncParsableCommand {
 // MARK: - uninstall
 
 /// Unloads the service from the host service manager and removes the service
-/// file. On macOS calls `launchctl unload -w` before deleting the plist; on
+/// file. On macOS unloads the agent before deleting the plist; on
 /// Linux calls `systemctl --user disable --now` before deleting the unit.
 struct ServiceUninstallCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
@@ -466,7 +490,10 @@ struct ServiceUninstallCommand: AsyncParsableCommand {
     mutating func run() async throws {
         switch ServicePlatform.current {
         case .macOS:
-            try uninstallMacOS()
+            let runtime = MacOSServiceRuntime()
+            try runtime.withRegistrationLock {
+                try uninstallMacOS(runtime: runtime)
+            }
         case .linux:
             try uninstallLinux()
         case .windows:
@@ -477,15 +504,21 @@ struct ServiceUninstallCommand: AsyncParsableCommand {
         }
     }
 
-    private func uninstallMacOS() throws {
+    private func uninstallMacOS(runtime: MacOSServiceRuntime) throws {
         let plistURL = ServiceManager.launchAgentsPlistURL
         guard FileManager.default.fileExists(atPath: plistURL.path) else {
             CLIStyle.error("Service is not installed (no plist at \(plistURL.path)).")
             throw ExitCode.failure
         }
 
-        ServiceManager.shellStatus(["launchctl", "unload", "-w", plistURL.path])
+        let executable = MacOSServiceRuntime.executable(in: try? Data(contentsOf: plistURL))
+        let status = ServiceManager.stopMacOS()
+        guard status == 0 else {
+            CLIStyle.error("Could not unload the existing Sloppy service (exit \(status)).")
+            throw ExitCode.failure
+        }
         try FileManager.default.removeItem(at: plistURL)
+        if let executable { runtime.remove(executable: executable) }
         CLIStyle.success("Sloppy service removed.")
     }
 

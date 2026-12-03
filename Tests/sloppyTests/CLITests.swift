@@ -108,6 +108,64 @@ func serviceLaunchAgentPlistIncludesPathEnvironmentOnly() throws {
     #expect(!plist.contains("secret"))
 }
 
+#if os(macOS)
+@Test(arguments: [".build", "custom-scratch"])
+func serviceMacOSLaunchAgentSurvivesSwiftPMCleanup(scratchName: String) throws {
+    let fileManager = FileManager.default
+    let temporary = fileManager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let buildDirectory = temporary.appendingPathComponent("\(scratchName)/debug")
+    let coreBundle = buildDirectory.appendingPathComponent("Sloppy_sloppy.bundle")
+    let runtimeBundle = buildDirectory.appendingPathComponent("Sloppy_SloppyRuntime.bundle")
+    let executable = buildDirectory.appendingPathComponent("sloppy")
+    try fileManager.createDirectory(at: coreBundle, withIntermediateDirectories: true)
+    defer { try? fileManager.removeItem(at: temporary) }
+    try fileManager.createDirectory(at: runtimeBundle, withIntermediateDirectories: true)
+    if scratchName != ".build" {
+        try Data().write(to: buildDirectory.appendingPathComponent("description.json"))
+    }
+    try Data().write(to: coreBundle.appendingPathComponent("CodeModeBridge.js"))
+    try Data().write(to: runtimeBundle.appendingPathComponent("prompt.txt"))
+    try """
+        #!/bin/sh
+        bin="$(dirname "$0")"
+        [ "$1" = run ] && [ -f "$bin/Sloppy_sloppy.bundle/CodeModeBridge.js" ] && [ -f "$bin/Sloppy_SloppyRuntime.bundle/prompt.txt" ]
+        """.write(to: executable, atomically: true, encoding: .utf8)
+    try fileManager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
+
+    let runtime = MacOSServiceRuntime(root: temporary.appendingPathComponent("installed"))
+    let installed = try runtime.prepare(executable: executable)
+    #expect(installed != executable)
+    try fileManager.removeItem(at: buildDirectory)
+
+    let plist = ServiceManager.makePlist(executablePath: installed.path, configPath: nil)
+    let launchExecutable = try #require(MacOSServiceRuntime.executable(in: Data(plist.utf8)))
+    let process = Process()
+    process.executableURL = launchExecutable
+    process.arguments = ["run"]
+    try process.run()
+    process.waitUntilExit()
+    #expect(process.terminationStatus == 0)
+    #expect(try runtime.prepare(executable: installed) == installed)
+}
+
+@Test
+func serviceMacOSRejectsIncompleteSwiftPMRuntimeBeforeRegistration() throws {
+    let fileManager = FileManager.default
+    let temporary = fileManager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let buildDirectory = temporary.appendingPathComponent(".build/debug")
+    try fileManager.createDirectory(at: buildDirectory, withIntermediateDirectories: true)
+    defer { try? fileManager.removeItem(at: temporary) }
+    let executable = buildDirectory.appendingPathComponent("sloppy")
+    try Data().write(to: executable)
+    let runtime = MacOSServiceRuntime(root: temporary.appendingPathComponent("installed"))
+
+    #expect(throws: MacOSServiceRuntime.ValidationError.missingCoreResources) {
+        try runtime.prepare(executable: executable)
+    }
+    #expect(try fileManager.contentsOfDirectory(atPath: runtime.root.path).isEmpty)
+}
+#endif
+
 @Test
 func serviceMacOSRestartReloadsLaunchAgentPlist() {
     let commands = ServiceManager.macOSRestartCommands(
