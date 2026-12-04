@@ -48,6 +48,7 @@ final class WorkspaceWebViewModel {
     var canGoBack = false
     var canGoForward = false
     var lastError: String?
+    let navigationErrorBanner = BrowserNavigationErrorPresentation()
     weak var controller: WorkspaceWebViewControlling?
     var browserRuntime: WorkspaceBrowserToolRuntime?
     var contentBlocker: BrowserContentBlocker?
@@ -113,6 +114,10 @@ final class WorkspaceWebViewModel {
                 history.updateTitle(url: webView.url, title: webView.title)
             }
         }
+        runtime.onNavigationFailure = { [weak self] diagnostic in
+            if let diagnostic { self?.navigationErrorBanner.present(diagnostic) }
+            else { self?.navigationErrorBanner.clear() }
+        }
         runtime.onNavigationFinished = { [weak self] webView in
             self?.history.record(url: webView.url, title: webView.title)
         }
@@ -142,6 +147,7 @@ final class WorkspaceWebViewModel {
     }
 
     func releaseDiscardedPage() {
+        navigationErrorBanner.clear()
         textSelection.dismiss()
         textSelection.onAsk = nil
         textSelection.annotationTarget = nil

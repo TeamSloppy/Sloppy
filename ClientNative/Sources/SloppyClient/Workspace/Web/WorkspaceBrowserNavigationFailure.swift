@@ -49,3 +49,55 @@ enum BrowserConnectionSecurity: Equatable {
         }
     }
 }
+
+/// The UI receives only known messages and typed metadata, never NSError.userInfo
+/// or a localized description supplied by WebKit, a website, or a command payload.
+struct BrowserNavigationDiagnostic: Equatable {
+    let message: String
+    let domain: String?
+    let code: Int?
+
+    init(_ error: any Error) {
+        if let runtimeError = error as? WorkspaceBrowserRuntimeError {
+            switch runtimeError {
+            case .invalidURL:
+                message = "Use an HTTP or HTTPS URL. The address is invalid or uses an unsupported scheme."
+            case .permissionDenied:
+                message = "Browser permission for this navigation was not granted."
+            case .timeLimit:
+                message = "Navigation was blocked by Time & Focus."
+            case .evaluationFailed:
+                message = "The browser could not read the page after navigation."
+            default:
+                message = runtimeError.errorDescription ?? "The page could not be loaded."
+            }
+            domain = nil
+            code = nil
+            return
+        }
+
+        let native = error as NSError
+        code = native.code
+        switch native.domain {
+        case NSURLErrorDomain:
+            domain = NSURLErrorDomain
+            switch native.code {
+            case NSURLErrorBadURL, NSURLErrorUnsupportedURL:
+                message = "The address is invalid or uses an unsupported URL scheme."
+            case NSURLErrorCannotConnectToHost:
+                message = "The browser could not connect to the server."
+            case NSURLErrorHTTPTooManyRedirects:
+                message = "The server redirected the browser too many times."
+            default:
+                let cleanError = NSError(domain: NSURLErrorDomain, code: native.code, userInfo: nil)
+                message = WorkspaceBrowserNavigationFailure.message(for: cleanError) ?? cleanError.localizedDescription
+            }
+        case "WebKitErrorDomain", "WKErrorDomain", NSPOSIXErrorDomain, NSCocoaErrorDomain, NSOSStatusErrorDomain:
+            domain = native.domain
+            message = NSError(domain: native.domain, code: native.code, userInfo: nil).localizedDescription
+        default:
+            domain = nil
+            message = "The browser reported a navigation error."
+        }
+    }
+}

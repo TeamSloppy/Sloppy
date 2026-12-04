@@ -1,4 +1,5 @@
 import Foundation
+import SloppyClientCore
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -31,6 +32,8 @@ struct UIKitChatComposerTextEditor: UIViewRepresentable {
     let applySelectedSuggestion: @MainActor () -> Bool
     let submit: @MainActor () -> Void
     let pasteItemProviders: @MainActor ([NSItemProvider]) -> Bool
+    var references: [ChatComposerReference] = []
+    var synchronizeReferences: (@MainActor ([ChatComposerReference]) -> Void)? = nil
     var onCommittedText: (@MainActor (String) -> Void)? = nil
     var acceptPromptSuggestion: (@MainActor () -> Bool)? = nil
 
@@ -60,11 +63,11 @@ struct UIKitChatComposerTextEditor: UIViewRepresentable {
         }
 
         configure(textView, style: nativeStyle)
-        textView.setStyledText(text, style: nativeStyle)
-        textView.selectedRange = ChatComposerNativeSelection.nativeRange(
-            from: selection,
-            in: text
-        ) ?? NSRange(location: (text as NSString).length, length: 0)
+        textView.setStyledText(text, style: nativeStyle, references: references)
+        textView.selectedRange = textView.projection.displayRange(
+            ChatComposerNativeSelection.nativeRange(from: selection, in: text)
+                ?? NSRange(location: text.utf16.count, length: 0)
+        )
         context.coordinator.updateHeight(textView)
         return textView
     }
@@ -80,19 +83,22 @@ struct UIKitChatComposerTextEditor: UIViewRepresentable {
 
         let canReplaceText = textView.markedTextRange == nil || text.isEmpty
         if canReplaceText {
-            let didReplaceText = textView.text != text
+            let projection = textView.projection
+            let expectedReferences = references.filter { $0.isMessageReference && $0.range(in: text) != nil }
+                .sorted { ($0.location ?? 0) < ($1.location ?? 0) }
+            let didReplaceText = projection.rawText != text || projection.references != expectedReferences
+                || !textView.matchesStyle(style)
             if didReplaceText {
-                textView.setStyledText(text, style: style)
-            } else {
-                textView.applyStyle(style)
+                textView.setStyledText(text, style: style, references: expectedReferences)
             }
 
-            let targetSelection = ChatComposerNativeSelection.nativeRange(
+            let rawSelection = ChatComposerNativeSelection.nativeRange(
                 from: selection,
                 in: text
             ) ?? (didReplaceText
                 ? NSRange(location: (text as NSString).length, length: 0)
-                : textView.selectedRange)
+                : projection.rawRange(textView.selectedRange))
+            let targetSelection = textView.projection.displayRange(rawSelection)
             if textView.selectedRange != targetSelection {
                 textView.selectedRange = targetSelection
             }
@@ -169,8 +175,9 @@ struct UIKitChatComposerTextEditor: UIViewRepresentable {
             if textView.markedTextRange == nil {
                 textView.applyStyle(parent.nativeStyle, force: true)
             }
-            let updatedText = textView.text ?? ""
-            let updatedRange = textView.selectedRange
+            let projection = textView.projection
+            let updatedText = projection.rawText
+            let updatedRange = projection.rawRange(textView.selectedRange)
             parent.cursorOffsetChanged(
                 ChatComposerNativeSelection.characterOffset(
                     forUTF16Location: updatedRange.location,
@@ -178,6 +185,7 @@ struct UIKitChatComposerTextEditor: UIViewRepresentable {
                 )
             )
             parent.text = updatedText
+            parent.synchronizeReferences?(projection.references)
             parent.selection = ChatComposerNativeSelection.textSelection(
                 from: updatedRange,
                 in: updatedText
@@ -187,15 +195,17 @@ struct UIKitChatComposerTextEditor: UIViewRepresentable {
         }
 
         func textViewDidChangeSelection(_ textView: UITextView) {
-            guard !isApplyingUpdate else { return }
-            let updatedText = textView.text ?? ""
+            guard !isApplyingUpdate, let textView = textView as? ComposerUITextView else { return }
+            let projection = textView.projection
+            let updatedText = projection.rawText
+            let range = projection.rawRange(textView.selectedRange)
             parent.selection = ChatComposerNativeSelection.textSelection(
-                from: textView.selectedRange,
+                from: range,
                 in: updatedText
             )
             parent.cursorOffsetChanged(
                 ChatComposerNativeSelection.characterOffset(
-                    forUTF16Location: textView.selectedRange.location,
+                    forUTF16Location: range.location,
                     in: updatedText
                 )
             )
@@ -393,12 +403,26 @@ final class ComposerUITextView: UITextView {
         return super.canPerformAction(action, withSender: sender)
     }
 
-    func setStyledText(_ text: String, style: UIKitComposerTextStyle) {
-        let selectedRange = selectedRange
-        attributedText = styledText(text, style: style)
-        appliedStyle = style
-        typingAttributes = style.baseAttributes
-        self.selectedRange = clamped(selectedRange, for: text)
+    var projection: ComposerReferenceProjection { ComposerReferenceProjection(textStorage) }
+
+    func matchesStyle(_ style: UIKitComposerTextStyle) -> Bool { appliedStyle == style }
+
+    func setStyledText(_ text: String, style: UIKitComposerTextStyle, references: [ChatComposerReference] = []) {
+        let rawSelection = projection.rawRange(selectedRange)
+        let result = NSMutableAttributedString(string: text, attributes: style.baseAttributes)
+        let spans = references.compactMap { reference -> (NSRange, ChatComposerReference)? in
+            guard reference.isMessageReference, let span = reference.range(in: text) else { return nil }
+            return (NSRange(span, in: text), reference)
+        }
+        var upperBound = text.utf16.count
+        for (range, reference) in spans.sorted(by: { $0.0.location > $1.0.location }) {
+            guard NSMaxRange(range) <= upperBound else { continue }
+            result.replaceCharacters(in: range, with: NSAttributedString(attachment: ComposerReferenceAttachment(reference: reference, style: style)))
+            upperBound = range.location
+        }
+        attributedText = result
+        applyStyle(style, force: true)
+        selectedRange = projection.displayRange(clamped(rawSelection, for: text))
         updatePlaceholderVisibility()
     }
 
@@ -407,10 +431,12 @@ final class ComposerUITextView: UITextView {
         let selectedRange = selectedRange
         let text = self.text ?? ""
         textStorage.beginEditing()
-        textStorage.setAttributes(
-            style.baseAttributes,
-            range: NSRange(location: 0, length: textStorage.length)
-        )
+        let snapshot = NSAttributedString(attributedString: textStorage)
+        snapshot.enumerateAttribute(.attachment, in: NSRange(location: 0, length: snapshot.length)) { attachment, range, _ in
+            var attributes = style.baseAttributes
+            attributes[.attachment] = attachment
+            textStorage.setAttributes(attributes, range: range)
+        }
         applyTokenColors(to: textStorage, text: text, style: style)
         textStorage.endEditing()
         appliedStyle = style
@@ -462,15 +488,6 @@ final class ComposerUITextView: UITextView {
 
     private func updatePlaceholderVisibility() {
         placeholderLabel.isHidden = !(text ?? "").isEmpty
-    }
-
-    private func styledText(
-        _ text: String,
-        style: UIKitComposerTextStyle
-    ) -> NSAttributedString {
-        let result = NSMutableAttributedString(string: text, attributes: style.baseAttributes)
-        applyTokenColors(to: result, text: text, style: style)
-        return result
     }
 
     private func applyTokenColors(

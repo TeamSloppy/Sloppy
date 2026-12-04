@@ -797,6 +797,90 @@ struct BrowserWorkspaceRenderingTests {
         #expect(AppKitTestAccessibility.element(in: host, identifier: "browser-reload") != nil)
     }
 
+    @Test func navigationErrorControlsLeaveTheLivePageAvailable() async throws {
+        AppKitTestAccessibility.enable()
+        let name = "BrowserNavigationErrorRendering.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let server = try BrowserHTTPFixture(responseDelay: 0)
+        let url = try await server.start()
+        let state = BrowserWorkspaceState(defaults: defaults, history: WorkspaceBrowserHistory(defaults: defaults))
+        try server.allowHTTP(in: state)
+        state.open(url, inNewTab: true)
+        let page = try #require(state.selectedPage)
+        let host = NSHostingView(rootView: BrowserWorkspaceView(state: state, onAskAgent: { _ in }, onCollect: { _ in })
+            .environment(\.theme, .sloppyDark).preferredColorScheme(.dark))
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 1200, height: 780),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        defer { window.orderOut(nil) }
+        try await waitForPage(page)
+        let webView = try #require(page.nativeWebView)
+        let runtime = page.ensureBrowserRuntime()
+
+        func element(_ id: String) async throws -> NSObject {
+            for _ in 0..<60 {
+                if let element = AppKitTestAccessibility.element(in: host, identifier: id) { return element }
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            throw URLError(.timedOut)
+        }
+
+        runtime.open("ftp://example.test/never-requested")
+        let retry = try await element("browser-navigation-retry")
+        let details = try await element("browser-navigation-details")
+        let dismiss = try await element("browser-navigation-dismiss")
+        if let retryFrame = AppKitTestAccessibility.frame(of: retry),
+           let dismissFrame = AppKitTestAccessibility.frame(of: dismiss) {
+            #expect(abs(retryFrame.midY - dismissFrame.midY) < 12)
+        }
+        try await save(host, name: "browser-navigation-error.png")
+        #expect(AppKitTestAccessibility.press(details))
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(page.navigationErrorBanner.showsDetails)
+        #expect(page.navigationErrorBanner.failure?.diagnostic.message.contains("unsupported scheme") == true)
+        try await save(host, name: "browser-navigation-details.png")
+        try await Task.sleep(for: .seconds(8))
+        #expect(page.navigationErrorBanner.isVisible && page.navigationErrorBanner.showsDetails)
+        let failure = try #require(page.navigationErrorBanner.failure)
+        page.navigationErrorBanner.setDetails(false, for: failure.id)
+        try await Task.sleep(for: .milliseconds(250))
+        #expect(AppKitTestAccessibility.press(dismiss))
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(!page.navigationErrorBanner.isVisible)
+        #expect(page.lastError == "Use an HTTP or HTTPS URL.")
+        #expect(webView.url == url)
+        #expect(page.navigationErrorBanner.failure?.id == failure.id)
+        try await save(host, name: "browser-navigation-dismissed.png")
+
+        runtime.open("ftp://example.test/never-requested")
+        let newRetry = try await element("browser-navigation-retry")
+        #expect(page.navigationErrorBanner.failure?.id != failure.id)
+        let onStarted = runtime.onNavigationStarted
+        var didReload = false
+        runtime.onNavigationStarted = { onStarted?(); didReload = true }
+        defer { runtime.onNavigationStarted = onStarted }
+        #expect(AppKitTestAccessibility.press(newRetry))
+        for _ in 0..<80 where !didReload { try await Task.sleep(for: .milliseconds(25)) }
+        #expect(didReload)
+        try await waitForPage(page)
+        #expect(page.nativeWebView === webView)
+        #expect(webView.url == url)
+        #expect(!page.navigationErrorBanner.isVisible)
+
+        runtime.open("ftp://example.test/never-requested")
+        _ = try await element("browser-navigation-details")
+        let automatic = try #require(page.navigationErrorBanner.failure)
+        let task = try #require(page.navigationErrorBanner.dismissalTask)
+        try await Task.sleep(for: .seconds(7))
+        #expect(page.navigationErrorBanner.isVisible)
+        await task.value
+        #expect(!page.navigationErrorBanner.isVisible)
+        #expect(page.navigationErrorBanner.failure?.id == automatic.id)
+        #expect(webView.url == url)
+    }
+
     private func waitForPage(_ page: WorkspaceWebViewModel) async throws {
         let deadline = ContinuousClock.now.advanced(by: .seconds(15))
         while page.pageTitle != "Loaded through HTTP" || page.isLoading {

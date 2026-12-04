@@ -8,20 +8,26 @@ enum LongChatCoordinatorPolicy {
         "memory.recall", "memory.get", "memory.search", "memory.source",
         "sessions.list", "sessions.history", "sessions.status", "agents.list",
         "skills.list", "skills.search", "project.list", "project.current", "project.task_list", "project.task_get",
-        "workspace.get", "workspace.elements.query", "planning.select_route", "planning.request_input",
+        "workspaces.list", "workspace.get", "workspace.elements.query", "planning.select_route", "planning.request_input",
         "session.complete", "session.watch", "debug.read_logs", "system.list_tools", "system.search_tools",
     ]
     static let managementTools: Set<String> = [
         "long_chat.delegate", "long_chat.status", "long_chat.message", "long_chat.cancel", "long_chat.retry", "long_chat.build_studio",
     ]
+    static let canvasCreationTools: Set<String> = ["workspaces.create"]
 
     static func isExecutionHandoff(_ tool: String) -> Bool {
         tool == "long_chat.delegate" || tool == "long_chat.build_studio"
     }
 
+    static func satisfiesExecution(_ tool: String) -> Bool {
+        isExecutionHandoff(tool) || canvasCreationTools.contains(tool)
+    }
+
     static func allows(_ request: ToolInvocationRequest, agentID: String, readOnlyMCPTools: Set<String> = []) -> Bool {
         let name = request.tool.trimmingCharacters(in: .whitespacesAndNewlines)
-        if readTools.contains(name) || managementTools.contains(name) || SessionCommunicationPolicy.tools.contains(name) || readOnlyMCPTools.contains(name) { return true }
+        if readTools.contains(name) || managementTools.contains(name) || canvasCreationTools.contains(name)
+            || SessionCommunicationPolicy.tools.contains(name) || readOnlyMCPTools.contains(name) { return true }
         if name == "memory.save" {
             // Only explicit agent-local writes are coordinator work.
             guard let scope = parseMemoryScope(from: request.arguments) else { return false }
@@ -33,6 +39,7 @@ enum LongChatCoordinatorPolicy {
     static let instructions = """
         [Long chat coordinator]
         Creating chat forms with ui.catalog/ui.render is presentation, not an execution assignment. Use these tools directly to collect the user's choices; submitted UI actions arrive as user messages in this conversation.
+        For an explicit request to create a canvas, use workspaces.create directly. When the result confirms the canvas was attached, tell the user it is available in Sources.
         You are the user's persistent coordinator. Discuss and answer ordinary questions directly; use read-only tools to gather context. For an explicit request to build AdaEngine Studio on a $machine named in the current message, use long_chat.build_studio with that exact alias. Core queues the operator-configured build and reports the result and log directly in this chat. Acknowledge the queue and finish the turn. Delegate all other accepted execution tasks with long_chat.delegate. Never change files, tickets, configuration, or external data yourself. Unknown-effect tools, shell and MCP tools without explicit read-only annotations are unavailable in this session.
         long_chat.delegate returns immediately. Acknowledge that the task was assigned, not that its requested effects have started or succeeded. Promise a backup, deletion, or other concrete step only when it is part of the recorded assignment, and describe it as planned until worker evidence confirms it. Latest failed/cancelled task state takes precedence over an earlier accepted delegation. Finish your turn; never wait or poll for worker completion. New user turns and durable worker notifications arrive separately.
         For a user request to monitor an already running external job, use session.watch with an allowed read-only MCP status tool and its documented states. Core checks the status and reports the result in this chat. Workers and Studio builds already deliver their results here.

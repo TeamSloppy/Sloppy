@@ -79,6 +79,7 @@ public struct ChatBubbleView: View {
     public let onForkFromMessage: (@MainActor (ChatMessage) -> Void)?
     private let segmentIndexOffset: Int
     private let userPresentation: ChatUserMessagePresentation
+    private let onOpenReference: (@MainActor (ChatComposerReference) -> Void)?
 
     public init(
         message: ChatMessage,
@@ -86,7 +87,8 @@ public struct ChatBubbleView: View {
         userBubbleTint: Color? = nil,
         onOpenProviderSettings: (@MainActor () -> Void)? = nil,
         onForkFromMessage: (@MainActor (ChatMessage) -> Void)? = nil,
-        segmentIndexOffset: Int = 0
+        segmentIndexOffset: Int = 0,
+        onOpenReference: (@MainActor (ChatComposerReference) -> Void)? = nil
     ) {
         self.message = message
         self.isActivelyWorking = isActivelyWorking
@@ -95,6 +97,7 @@ public struct ChatBubbleView: View {
         self.onForkFromMessage = onForkFromMessage
         self.segmentIndexOffset = segmentIndexOffset
         self.userPresentation = ChatUserMessagePresentation(message: message)
+        self.onOpenReference = onOpenReference
     }
 
     @Environment(\.userInterfaceIdiom) private var idiom
@@ -265,7 +268,9 @@ public struct ChatBubbleView: View {
                             || (isActivelyWorking && segment.kind == .thinking)
                     )
                 } else if message.role == .user {
-                    if let text = segment.text,
+                    if let text = segment.text, let references = userPresentation.referencesBySegment[index] {
+                        ChatReferencedMessageText(text: text, references: references, onOpen: onOpenReference)
+                    } else if let text = segment.text,
                        text.hasPrefix("> ") || !ChatComposerCodeFence.ranges(in: text).isEmpty
                         || !ChatSessionReference.parseLinks(in: text).isEmpty {
                         ChatMarkdownTextStack(text: text)
@@ -306,6 +311,80 @@ public struct ChatBubbleView: View {
 
     private func isSegmentRunning(_ segment: ChatMessageSegment) -> Bool {
         isActivelyWorking && segment.isExecutionRunning
+    }
+}
+
+private struct ChatReferencedMessageText: View {
+    let text: String
+    let references: [ChatComposerReference]
+    let onOpen: (@MainActor (ChatComposerReference) -> Void)?
+
+    @Environment(\.theme) private var theme
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        Group {
+            if text.hasPrefix("> ") || !ChatComposerCodeFence.ranges(in: text).isEmpty
+                || !ChatSessionReference.parseLinks(in: text).isEmpty {
+                ChatMarkdownTextStack(text: markdown)
+            } else {
+                Text(attributed)
+                    .font(.system(size: theme.typography.body))
+                    .foregroundStyle(theme.colors.textPrimary)
+                    .lineSpacing(4)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .environment(\.openURL, OpenURLAction { url in
+            guard url.scheme == "sloppy-message-reference",
+                  let index = Int(url.lastPathComponent), references.indices.contains(index) else {
+                openURL(url)
+                return .handled
+            }
+            onOpen?(references[index])
+            return .handled
+        })
+    }
+
+    private var attributed: AttributedString {
+        var result = AttributedString()
+        var cursor = text.startIndex
+        for (index, reference) in references.enumerated() {
+            guard let range = reference.range(in: text), range.lowerBound >= cursor else { continue }
+            result += AttributedString(text[cursor..<range.lowerBound])
+            var tag = AttributedString(label(for: reference))
+            tag.inlinePresentationIntent = .stronglyEmphasized
+            tag.foregroundColor = theme.colors.accentCyan
+            if onOpen != nil { tag.link = url(for: index) }
+            result += tag
+            cursor = range.upperBound
+        }
+        result += AttributedString(text[cursor...])
+        return result
+    }
+
+    private var markdown: String {
+        var result = text
+        for (index, reference) in references.enumerated().reversed() {
+            guard let range = reference.range(in: text), let url = url(for: index) else { continue }
+            let start = text.distance(from: text.startIndex, to: range.lowerBound)
+            let end = text.distance(from: text.startIndex, to: range.upperBound)
+            let label = label(for: reference)
+                .replacingOccurrences(of: #"([\\\[\]*_\`<>])"#, with: #"\\$1"#, options: .regularExpression)
+            let bounds = result.index(result.startIndex, offsetBy: start)..<result.index(result.startIndex, offsetBy: end)
+            result.replaceSubrange(bounds, with: "[**\(label)**](\(url.absoluteString))")
+        }
+        return result
+    }
+
+    private func label(for reference: ChatComposerReference) -> String {
+        let marker = reference.systemImage == "sparkles" ? "✦" : "✓"
+        return marker + " " + reference.title
+    }
+
+    private func url(for index: Int) -> URL? {
+        URL(string: "sloppy-message-reference://tag/\(index)")
     }
 }
 

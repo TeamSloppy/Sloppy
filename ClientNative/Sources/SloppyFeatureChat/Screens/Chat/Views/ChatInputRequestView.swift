@@ -287,3 +287,62 @@ struct ChatInputRequestView: View {
         return "\(option.label). \(description)"
     }
 }
+
+@MainActor
+struct ChatInputReceiptView: View {
+    let exchange: ChatInputExchange
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: theme.spacing.s) {
+            Label(status, systemImage: icon)
+                .font(.system(size: theme.typography.caption, weight: .semibold))
+                .foregroundStyle(theme.colors.textSecondary)
+
+            if let title = exchange.request.title, !title.isEmpty {
+                Text(title)
+                    .font(.system(size: theme.typography.body, weight: .semibold))
+                    .foregroundStyle(theme.colors.textPrimary)
+            }
+
+            ForEach(exchange.answers) { answer in
+                VStack(alignment: .leading, spacing: theme.spacing.xs) {
+                    Text(answer.title)
+                        .font(.system(size: theme.typography.caption))
+                        .foregroundStyle(theme.colors.textSecondary)
+                    Text(answer.value)
+                        .font(.system(size: theme.typography.body, weight: .medium))
+                        .foregroundStyle(theme.colors.textPrimary)
+                        .textSelection(.enabled)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.leading, theme.spacing.m)
+        .padding(.vertical, theme.spacing.xs)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .leading) {
+            Rectangle().fill(theme.colors.border).frame(width: theme.borders.thin)
+                .accessibilityHidden(true)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("chat.input-receipt.\(exchange.request.id)")
+    }
+
+    private var status: LocalizedStringKey {
+        if exchange.response?.autoApproved == true { return "Agent continued without an answer" }
+        return switch exchange.response?.status {
+        case .answered: "Answered"
+        case .cancelled: "Cancelled"
+        case nil: "Input requested"
+        }
+    }
+
+    private var icon: String {
+        switch exchange.response?.status {
+        case .answered: "checkmark.circle"
+        case .cancelled: "xmark.circle"
+        case nil: "questionmark.bubble"
+        }
+    }
+}

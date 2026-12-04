@@ -159,6 +159,7 @@ struct ChatTextField: View {
             references: draft.references,
             openReference: { reference in referenceOpenHandler?(reference, viewModel) },
             registerReferences: viewModel.registerComposerReferences,
+            synchronizeReferences: draft.synchronizeEditorReferences,
             onSuggestionContextChanged: { text, offset in
                 viewModel.updateComposerSuggestions(for: offset == nil ? "" : text, cursorOffset: offset)
             },
@@ -190,6 +191,8 @@ struct ChatTextField: View {
             applySelectedSuggestion: viewModel.applySelectedComposerSuggestion,
             submit: submit,
             pasteItemProviders: viewModel.attachItemProviders,
+            references: draft.references,
+            synchronizeReferences: draft.synchronizeEditorReferences,
             acceptPromptSuggestion: { draft === viewModel.composerDraft && viewModel.acceptPromptSuggestion() }
         )
         #endif

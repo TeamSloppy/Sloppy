@@ -79,10 +79,10 @@ struct WorkspacesListTool: CoreTool {
 
 struct WorkspacesCreateTool: CoreTool {
     let domain = "workspace"
-    let title = "Create AI workspace"
+    let title = "Create canvas"
     let status = "fully_functional"
     let name = "workspaces.create"
-    let description = "Create a canvas workspace owned by the current agent, optionally from a template."
+    let description = "Create a canvas when the user asks for one. Uses the current project by default and adds the canvas to the current chat’s Sources."
 
     var parameters: GenerationSchema {
         .objectSchema([
@@ -100,13 +100,28 @@ struct WorkspacesCreateTool: CoreTool {
                 request: WorkspaceCreateRequest(
                     title: stringArgument(arguments, "title", default: ""),
                     description: trimmedStringArgument(arguments, "description"),
-                    projectId: trimmedStringArgument(arguments, "projectId"),
+                    projectId: trimmedStringArgument(arguments, "projectId") ?? context.currentProjectID,
                     templateId: trimmedStringArgument(arguments, "templateId")
                 ),
                 ownerKind: .agent,
                 ownerId: context.agentID
             )
-            return toolSuccess(tool: name, data: encodeJSONValue(record))
+            if let userID = context.userID, !userID.isEmpty {
+                await context.store.saveWorkspaceMember(WorkspaceMember(
+                    workspaceId: record.id, principalKind: .user, principalId: userID, role: .editor
+                ))
+            }
+            var result = encodeJSONValue(record).asObject ?? [:]
+            do {
+                _ = try context.sessionStore.attachSessionWorkspace(
+                    agentID: context.agentID, sessionID: context.sessionID, workspaceID: record.id
+                )
+                result["attachedToChat"] = .bool(true)
+            } catch {
+                result["attachedToChat"] = .bool(false)
+                context.logger.warning("Canvas was created but could not be attached: \(error.localizedDescription)")
+            }
+            return toolSuccess(tool: name, data: .object(result))
         } catch {
             return workspaceFailure(name, error)
         }

@@ -13,6 +13,7 @@ let package = Package(
     dependencies: [
         .package(path: "../SloppyA2UI"),
         .package(path: "../SloppyComputerControl"),
+        .package(path: "../SloppyMessageContent"),
         .package(path: "../SwiftTiktoken"),
         .package(url: "https://github.com/apple/swift-log.git", from: "1.6.0"),
         .package(url: "https://github.com/apple/swift-metrics.git", from: "2.4.1"),
@@ -37,6 +38,7 @@ let package = Package(
         ]),
         .target(name: "SloppyRuntime", dependencies: [
             "AgentRuntime", "PluginSDK", "Protocols",
+            .product(name: "SloppyMessageContent", package: "SloppyMessageContent"),
             .product(name: "AnyLanguageModel", package: "AnyLanguageModel"),
         ], resources: [.copy("Resources/Prompts")]),
         .testTarget(name: "SloppyRuntimeTests", dependencies: ["SloppyRuntime", "Protocols"]),

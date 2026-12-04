@@ -13,6 +13,7 @@ struct CanvasWorkspaceLibraryView: View {
     let viewModel: CanvasWorkspaceViewModel
     var allowsProjectSelection = true
     @Environment(\.canvasWorkspaceToolbarEnabled) private var toolbarEnabled
+    @Environment(\.openCanvasInSidePanel) private var openCanvasInSidePanel
 
     @State private var searchText = ""
     @State private var isCreateSheetPresented = false
@@ -61,12 +62,12 @@ struct CanvasWorkspaceLibraryView: View {
                 #if os(iOS)
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
-                        Picker("Workspace layout", selection: $libraryLayout) {
+                        Picker("Canvas layout", selection: $libraryLayout) {
                             Label("List", systemImage: "list.bullet").tag(CanvasWorkspaceLibraryLayout.list)
                             Label("Cards", systemImage: "square.grid.2x2").tag(CanvasWorkspaceLibraryLayout.cards)
                         }
                     } label: {
-                        Label("Workspace layout", systemImage: libraryLayout == .list ? "list.bullet" : "square.grid.2x2")
+                        Label("Canvas layout", systemImage: libraryLayout == .list ? "list.bullet" : "square.grid.2x2")
                     }
                     .accessibilityIdentifier("canvas-workspace-layout-picker")
                 }
@@ -75,10 +76,10 @@ struct CanvasWorkspaceLibraryView: View {
                     Button {
                         isCreateSheetPresented = true
                     } label: {
-                        Label("New Workspace", systemImage: "plus")
+                        Label("New Canvas", systemImage: "plus")
                             .labelStyle(.iconOnly)
                     }
-                    .accessibilityLabel("New Workspace")
+                    .accessibilityLabel("New Canvas")
                     .accessibilityIdentifier("canvas-workspace-create")
                 }
             }
@@ -103,7 +104,7 @@ struct CanvasWorkspaceLibraryView: View {
                 if viewModel.isResolving, !viewModel.workspaces.isEmpty {
                     ProgressView()
                         .controlSize(.small)
-                        .accessibilityLabel("Refreshing workspaces")
+                        .accessibilityLabel("Refreshing canvases")
                 }
             }
 
@@ -124,7 +125,7 @@ struct CanvasWorkspaceLibraryView: View {
                                 .foregroundStyle(.secondary)
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("Clear workspace search")
+                        .accessibilityLabel("Clear canvas search")
                     }
 
                     Divider()
@@ -143,8 +144,8 @@ struct CanvasWorkspaceLibraryView: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(viewModel.isResolving)
-                    .help("Refresh Workspaces")
-                    .accessibilityLabel("Refresh workspaces")
+                    .help("Refresh Canvases")
+                    .accessibilityLabel("Refresh canvases")
                 }
                 .padding(.horizontal, 11)
                 .frame(maxWidth: 440, minHeight: 32)
@@ -154,7 +155,7 @@ struct CanvasWorkspaceLibraryView: View {
                         .stroke(Color.secondary.opacity(0.2), lineWidth: 1)
                 }
 
-                Picker("Workspace layout", selection: $libraryLayout) {
+                Picker("Canvas layout", selection: $libraryLayout) {
                     Label("List", systemImage: "list.bullet")
                         .labelStyle(.iconOnly)
                         .tag(CanvasWorkspaceLibraryLayout.list)
@@ -272,7 +273,7 @@ struct CanvasWorkspaceLibraryView: View {
     @ViewBuilder
     private var libraryContent: some View {
         if viewModel.isResolving, viewModel.workspaces.isEmpty {
-            LoadingSkeleton("Loading workspaces…")
+            LoadingSkeleton("Loading canvases…")
         } else if filteredWorkspaces.isEmpty {
             ContentUnavailableView {
                 Label(
@@ -287,7 +288,7 @@ struct CanvasWorkspaceLibraryView: View {
                 )
             } actions: {
                 if searchText.isEmpty {
-                    Button("Create Workspace") {
+                    Button("Create Canvas") {
                         isCreateSheetPresented = true
                     }
                     .buttonStyle(.glass)
@@ -319,6 +320,7 @@ struct CanvasWorkspaceLibraryView: View {
                 viewModel.openWorkspace(workspace)
             }
             .listRowBackground(Color.clear)
+            .contextMenu { canvasActions(workspace) }
             .accessibilityIdentifier("canvas-workspace-\(workspace.id)")
         }
         .listStyle(.plain)
@@ -340,9 +342,19 @@ struct CanvasWorkspaceLibraryView: View {
                         viewModel.openWorkspace(workspace)
                     }
                     .accessibilityIdentifier("canvas-workspace-card-\(workspace.id)")
+                    .contextMenu { canvasActions(workspace) }
                 }
             }
             .padding(20)
+        }
+    }
+
+    @ViewBuilder
+    private func canvasActions(_ workspace: CanvasWorkspaceSummary) -> some View {
+        if let openCanvasInSidePanel {
+            Button("Open in Side Panel", systemImage: "sidebar.right") {
+                openCanvasInSidePanel(workspace, viewModel.endpoint)
+            }
         }
     }
 
@@ -350,7 +362,7 @@ struct CanvasWorkspaceLibraryView: View {
         HStack(spacing: 10) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .foregroundStyle(.orange)
-            Text("Couldn’t load workspaces")
+            Text("Couldn’t load canvases")
                 .font(.callout.weight(.medium))
             Text(message)
                 .font(.caption)
@@ -402,7 +414,7 @@ private struct CanvasWorkspaceLibraryCard: View {
                         Spacer(minLength: 0)
                     }
 
-                    Text(workspace.description.isEmpty ? "Canvas workspace" : workspace.description)
+                    Text(workspace.description.isEmpty ? "Canvas" : workspace.description)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
@@ -437,7 +449,7 @@ private struct CanvasWorkspaceLibraryCard: View {
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
         .accessibilityLabel("Open \(workspace.title)")
-        .accessibilityHint("Opens the native workspace editor")
+        .accessibilityHint("Opens the canvas editor")
     }
 }
 
@@ -557,7 +569,7 @@ private struct CanvasWorkspaceLibraryRow: View {
                         }
                     }
 
-                    Text(workspace.description.isEmpty ? "Canvas workspace" : workspace.description)
+                    Text(workspace.description.isEmpty ? "Canvas" : workspace.description)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -583,6 +595,6 @@ private struct CanvasWorkspaceLibraryRow: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Open \(workspace.title)")
-        .accessibilityHint("Opens the native workspace editor")
+        .accessibilityHint("Opens the canvas editor")
     }
 }

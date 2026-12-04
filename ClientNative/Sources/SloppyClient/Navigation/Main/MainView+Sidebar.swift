@@ -106,7 +106,10 @@ extension MainView {
 #endif
             }
         case .review, .files:
-            if let workflow = tab.workflow, let reference = tab.workflowReference {
+            if let canvas = tab.canvas {
+                CanvasWorkspaceSurface(viewModel: canvas, allowsProjectSelection: false)
+                    .environment(\.canvasWorkspaceToolbarEnabled, false)
+            } else if let workflow = tab.workflow, let reference = tab.workflowReference {
                 ProjectWorkflowView(viewModel: workflow, projectId: reference.projectID)
             } else if let preview = tab.referencePreview {
                 WorkspaceReferencePreview(viewModel: preview)

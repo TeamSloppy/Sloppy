@@ -28,7 +28,8 @@ public struct ChatDraftInput: View {
             maximumVisibleLines: 4, textContainerInset: .init(width: 0, height: 6), lineFragmentPadding: 0,
             cursorOffsetChanged: { _ in }, moveSuggestionSelection: { _ in false }, applySelectedSuggestion: { false },
             submit: { onCommittedText(draft.text) }, pasteAttachment: { false }, references: draft.references,
-            registerReferences: draft.registerReferences, onCommittedText: onCommittedText
+            registerReferences: draft.registerReferences, synchronizeReferences: draft.synchronizeEditorReferences,
+            onCommittedText: onCommittedText
         )
         .frame(height: max(32, min(100, measuredHeight)))
 #elseif canImport(UIKit)
@@ -39,7 +40,8 @@ public struct ChatDraftInput: View {
             mentionColor: theme.colors.accent, tagColor: theme.colors.accent,
             maximumVisibleLines: 4, textContainerInset: .init(top: 6, leading: 0, bottom: 6, trailing: 0), lineFragmentPadding: 0,
             cursorOffsetChanged: { _ in }, moveSuggestionSelection: { _ in false }, applySelectedSuggestion: { false },
-            submit: { onCommittedText(draft.text) }, pasteItemProviders: { _ in false }, onCommittedText: onCommittedText
+            submit: { onCommittedText(draft.text) }, pasteItemProviders: { _ in false }, references: draft.references,
+            synchronizeReferences: draft.synchronizeEditorReferences, onCommittedText: onCommittedText
         )
         .frame(height: max(44, min(120, measuredHeight)))
 #else

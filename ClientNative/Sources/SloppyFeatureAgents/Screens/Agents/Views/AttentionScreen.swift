@@ -100,14 +100,10 @@ public struct AttentionScreen: View {
 
     private var headerActions: some View {
         HStack(spacing: theme.spacing.s) {
-            HStack(spacing: theme.spacing.xs) {
-                filterButton("Active", history: false)
-                filterButton("All history", history: true)
+            CapsuleSegmentedControl("Finding history", selection: $showHistory, values: [false, true],
+                                    identifier: { $0 ? "attention.filter.history" : "attention.filter.active" }) {
+                $0 ? Text("All history") : Text("Active")
             }
-            .padding(theme.spacing.xs)
-            .background(theme.colors.surface, in: Capsule())
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("Finding history")
             .accessibilityIdentifier("attention.filter")
 
 #if !os(iOS)
@@ -123,21 +119,6 @@ public struct AttentionScreen: View {
             .accessibilityIdentifier("attention.refresh")
 #endif
         }
-    }
-
-    private func filterButton(_ label: String, history: Bool) -> some View {
-        Button { showHistory = history } label: {
-            Text(label)
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(showHistory == history ? theme.colors.textPrimary : theme.colors.textMuted)
-                .padding(.horizontal, theme.spacing.m)
-                .padding(.vertical, theme.spacing.s)
-                .background(showHistory == history ? theme.colors.surfaceRaised : .clear, in: Capsule())
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(showHistory == history ? [.isSelected] : [])
-        .accessibilityIdentifier(history ? "attention.filter.history" : "attention.filter.active")
     }
 
     @ViewBuilder
@@ -185,8 +166,8 @@ public struct AttentionScreen: View {
         VStack(alignment: .leading, spacing: theme.spacing.m) {
             VStack(alignment: .leading, spacing: theme.spacing.s) {
                 HStack(alignment: .top) {
-                    Label(finding.source.kind == .task ? "Task" : "Pull request",
-                          systemImage: finding.source.kind == .task ? "checklist" : "arrow.triangle.branch")
+                    Label(finding.source.kind.attentionLabel,
+                          systemImage: finding.source.kind.attentionIcon)
                     Spacer(minLength: 12)
                     Text(inbox.agentNames[finding.agentId] ?? finding.agentId)
                 }
@@ -261,6 +242,11 @@ public struct AttentionScreen: View {
             .disabled(finding.readAt != nil)
             .accessibilityIdentifier("attention.read.\(finding.id)")
             Menu {
+                if let query = finding.source.opportunityQuery {
+                    Button("Don't suggest ‘\(query)’ again", systemImage: "bell.slash") {
+                        Task { await inbox.act(finding, action: .muteSimilar) }
+                    }
+                }
                 Button("Snooze 24h", systemImage: "clock") { Task { await inbox.act(finding, action: .snooze) } }
                 Button("Dismiss", systemImage: "xmark") { Task { await inbox.act(finding, action: .dismiss) } }
                     .disabled(finding.dismissedAt != nil)

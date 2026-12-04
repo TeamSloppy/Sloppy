@@ -10,6 +10,91 @@ import SloppyClientUI
 @Suite("Native transcript layout", .serialized, .appKitUI, .appKitIsolation)
 @MainActor
 struct ChatNativeTranscriptLayoutTests {
+    @Test("submitting input replaces its row and the receipt scrolls with the conversation")
+    func answeredInputStaysInTranscript() async throws {
+        AppKitTestAccessibility.enable()
+        let api = SloppyAPIClient(baseURL: try #require(URL(string: "https://input-form.invalid")),
+                                  authSessionStore: AuthSessionStore(persistence: .memory))
+        let model = ChatScreenViewModel(
+            apiClient: api, cacheStore: ClientCacheStore(path: ":memory:"),
+            settings: ClientSettings(), connectionMonitor: ConnectionMonitor(baseURL: api.baseURL),
+            restoresLastSession: false, responseNotificationScheduler: WorkerCardTestNotifications(),
+            onOpenSettings: { _ in }
+        )
+        let request = ChatPlanInputRequest(id: "scope", title: "First release", questions: [
+            .init(id: "notes", header: "Scope", question: "Which notes should be included?", options: [
+                .init(id: "agent", label: "Agent notes only"), .init(id: "all", label: "Agent and chat notes")
+            ], allowCustomAnswer: false)
+        ])
+        model.transcript.recordInputRequest(request, at: request.createdAt)
+        var submitted: [ChatPlanInputAnswer] = []
+        func pane(active: Bool) -> some View {
+            ChatTranscriptPane(
+                viewModel: model, transcript: model.transcript, isLoadingTranscript: false,
+                scrollToEndRequest: 0, contentWidth: 540, messagesTopInset: 12, composerScrollInset: 0,
+                showsThinkingIndicator: false, isRunActive: false, runStatusLabel: "", runStatusDetails: nil,
+                workingTreeSourceControl: nil, inputRequest: active ? request : nil, isSubmittingInputResponse: false,
+                inputRequestErrorMessage: nil, providerSettingsRecoveryMessageIDs: [],
+                onSubmitInputResponse: { submitted = $0 }, onCancelInputRequest: {},
+                onForkFromMessage: { _ in }, onOpenProviderSettings: {}
+            )
+            .environment(\.theme, .sloppyDark).background(Theme.sloppyDark.colors.background)
+        }
+        let host = NSHostingView(rootView: pane(active: true))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 480),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        defer { window.contentView = nil; window.close() }
+        func settle() async throws {
+            for _ in 0..<20 {
+                host.layoutSubtreeIfNeeded()
+                try await Task.sleep(for: .milliseconds(10))
+            }
+        }
+        try await settle()
+        let option = try #require(AppKitTestAccessibility.element(in: host, identifier: "chat.input-request.scope.notes.agent"))
+        #expect(AppKitTestAccessibility.press(option))
+        try await settle()
+        let submit = try #require(AppKitTestAccessibility.element(in: host, identifier: "chat.input-request.submit"))
+        #expect(AppKitTestAccessibility.press(submit))
+        try await settle()
+        #expect(submitted == [.init(questionId: "notes", selectedOptionId: "agent")])
+
+        let before = model.transcript.entries.map(\.id)
+        #expect(model.transcript.recordInputResponse(.init(requestId: request.id, status: .answered, answers: submitted, userId: "owner")))
+        #expect(model.transcript.entries.map(\.id) == before)
+        for index in 1...8 {
+            model.transcript.append(.init(role: .assistant, segments: [.init(kind: .text,
+                text: index == 1 ? "I’ll keep the first release focused on agent notes." : "Later reply \(index)")]))
+        }
+        host.rootView = pane(active: false)
+        try await settle()
+        func nativeScroll(in view: NSView) -> NSScrollView? {
+            if let scroll = view as? NSScrollView, scroll.documentView is NSCollectionView { return scroll }
+            return view.subviews.lazy.compactMap { nativeScroll(in: $0) }.first
+        }
+        let scroll = try #require(nativeScroll(in: host))
+        let collection = try #require(scroll.documentView as? NSCollectionView)
+        #expect(collection.numberOfItems(inSection: 0) == 9)
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: collection.bounds.height))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        try await settle()
+        #expect(!collection.indexPathsForVisibleItems().contains(IndexPath(item: 0, section: 0)))
+        scroll.contentView.scroll(to: .zero)
+        scroll.reflectScrolledClipView(scroll.contentView)
+        try await settle()
+        #expect(collection.indexPathsForVisibleItems().contains(IndexPath(item: 0, section: 0)))
+        #expect(AppKitTestAccessibility.element(in: host, identifier: "chat.input-receipt.scope") != nil)
+        #expect(AppKitTestAccessibility.element(in: host, identifier: "chat.input-request.submit") == nil)
+        if let path = ProcessInfo.processInfo.environment["SLOPPY_INPUT_RECEIPT_SCREENSHOT"] {
+            let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            try #require(bitmap.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: path))
+        }
+    }
+
     @Test("upper-edge loading ignores positioning and prepending preserves the visible message")
     func historyLoadingKeepsViewport() async throws {
         _ = NSApplication.shared

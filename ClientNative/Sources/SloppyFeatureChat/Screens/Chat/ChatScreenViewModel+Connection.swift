@@ -184,13 +184,16 @@ extension ChatScreenViewModel {
             detail = try await apiClient.fetchAgentSession(agentId: agentId, sessionId: sessionId, eventLimit: 64)
             // Status-only pages cannot be scrolled. Find the first renderable
             // history page while keeping the latest control-state snapshot.
-            while transcript.isEmpty, detail.messages.isEmpty,
+            while transcript.isEmpty, detail.transcriptMessages.isEmpty,
                   let page = detail.historyPage, page.hasMore, let before = page.nextBefore {
                 let earlier = try await apiClient.fetchAgentSession(
                     agentId: agentId, sessionId: sessionId, eventLimit: 64, before: before
                 )
                 guard generation == hydrationGeneration, !Task.isCancelled else { return }
                 detail.events.insert(contentsOf: earlier.events, at: 0)
+                if let stateEvents = detail.stateEvents, let earlierState = earlier.stateEvents {
+                    detail.stateEvents = stateEvents + earlierState.filter { $0.inputResponse != nil }
+                }
                 detail.historyPage = earlier.historyPage
             }
         } catch {
@@ -203,10 +206,13 @@ extension ChatScreenViewModel {
         guard generation == hydrationGeneration else { return }
         guard isCurrentSession(agentId: agentId, sessionId: sessionId) else { return }
         guard !Task.isCancelled else { return }
+        if detail.summary.linkedWorkspaceIds.contains(where: { !workspaceIdsForSources.contains($0) }) {
+            upsertSessionSummary(detail.summary)
+        }
         applyHydratedSession(detail, appliesStatus: revision == streamStateRevision)
         isLoadingTranscript = false
         transcriptLoadError = nil
-        let incomingIDs = Set(detail.events.isEmpty ? detail.messages.map(\.id) : detail.events.map(\.id))
+        let incomingIDs = Set(detail.events.isEmpty ? detail.transcriptMessages.map(\.id) : detail.events.map(\.id))
         // After a long disconnect the new tail can be disjoint from the loaded
         // history. Move the cursor to that gap so scrolling can recover it.
         if latestHydratedEventIDs == nil
@@ -242,7 +248,7 @@ extension ChatScreenViewModel {
                 var detail = try await apiClient.fetchAgentSession(
                     agentId: agentID, sessionId: sessionID, eventLimit: 64, before: before
                 )
-                while detail.messages.isEmpty, let page = detail.historyPage,
+                while detail.transcriptMessages.isEmpty, let page = detail.historyPage,
                       page.hasMore, let nextBefore = page.nextBefore, nextBefore != before {
                     guard generation == hydrationGeneration, !Task.isCancelled else { return }
                     detail = try await apiClient.fetchAgentSession(
@@ -251,7 +257,7 @@ extension ChatScreenViewModel {
                 }
                 guard generation == hydrationGeneration, !Task.isCancelled,
                       isCurrentSession(agentId: agentID, sessionId: sessionID) else { return }
-                transcript.reconcile(with: detail.messages, revealingEarlier: true)
+                transcript.reconcile(with: detail.transcriptMessages, revealingEarlier: true)
                 historyPage = detail.historyPage
             } catch {
                 guard generation == hydrationGeneration, !Task.isCancelled else { return }
@@ -278,7 +284,7 @@ extension ChatScreenViewModel {
     }
 
     private func applyHydratedSession(_ detail: ChatSessionDetail, appliesStatus: Bool = true) {
-        let messages = detail.messages
+        let messages = detail.transcriptMessages
         let optimisticIDs = Set(transcript.optimisticMessages.map(\.id))
         for message in messages where message.role == .user && optimisticIDs.contains("optimistic-user-\(message.id)") {
             transcript.acknowledgeUserMessage(message)
@@ -291,6 +297,9 @@ extension ChatScreenViewModel {
             cancelPendingStreamingAssistantText(for: detail.summary.id)
         }
         transcript.reconcile(with: messages)
+        for response in (detail.events + (detail.stateEvents ?? [])).compactMap(\.inputResponse) {
+            transcript.recordInputResponse(response)
+        }
         guard appliesStatus else { return }
         if let runStatus = detail.latestRunStatus {
             handleRunStatus(runStatus, sessionId: detail.summary.id)
@@ -302,7 +311,8 @@ extension ChatScreenViewModel {
         if activeInputRequest?.id != previousInputRequestID {
             inputRequestErrorMessage = nil
         }
-        if activeInputRequest != nil {
+        if let request = activeInputRequest {
+            transcript.recordInputRequest(request, at: request.createdAt)
             isAwaitingAgentResponse = false
         }
         for presentation in detail.planArtifactPresentations {
@@ -340,10 +350,13 @@ extension ChatScreenViewModel {
         case .sessionEvent, .sessionDelta:
             if update.kind == .sessionDelta, let text = update.messageText {
                 scheduleStreamingAssistantText(text, sessionId: sessionId, mode: .append)
-            } else if let msg = update.message {
+            } else if let msg = update.message, msg.inputRequestId == nil {
                 upsertMessage(msg, sessionId: sessionId)
                 acknowledgeSteeringSubmission(msg, agentId: agentId, sessionId: sessionId)
                 updateComputerUseActivity(from: msg)
+                if msg.segments.contains(where: { $0.kind == .toolResult && $0.title == "workspaces.create" && $0.status == "done" }) {
+                    requestSessionHydration(agentId: agentId, sessionId: sessionId)
+                }
             }
             if let runStatus = update.streamEvent?.runStatus {
                 handleRunStatus(runStatus, sessionId: sessionId, allowsCompletionNotification: true)
@@ -354,15 +367,20 @@ extension ChatScreenViewModel {
             if let inputRequest = update.streamEvent?.inputRequest {
                 flushPendingStreamingAssistantText()
                 streamingTurnTracker.completeNextTurn(for: sessionId)
+                transcript.recordInputRequest(inputRequest, at: inputRequest.createdAt)
                 activeInputRequest = inputRequest
                 inputRequestErrorMessage = nil
                 isAwaitingAgentResponse = false
                 isStopping = false
             }
-            if let inputResponse = update.streamEvent?.inputResponse,
-               inputResponse.requestId == activeInputRequest?.id {
-                activeInputRequest = nil
-                inputRequestErrorMessage = nil
+            if let inputResponse = update.streamEvent?.inputResponse {
+                if !transcript.recordInputResponse(inputResponse) {
+                    requestSessionHydration(agentId: agentId, sessionId: sessionId)
+                }
+                if inputResponse.requestId == activeInputRequest?.id {
+                    activeInputRequest = nil
+                    inputRequestErrorMessage = nil
+                }
             }
         case .sessionClosed, .sessionError:
             isAwaitingAgentResponse = false

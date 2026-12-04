@@ -270,10 +270,12 @@ public actor ClientCacheStore {
             let summary: ChatSessionSummary
             let messages: [ChatMessage]
             let historyPage: ChatSessionHistoryPage?
+            let cachedInputRows: [ChatMessage]
         }
         let messages = detail.messages
         guard let json = encode(CachedDetailPayload(
-            summary: detail.summary, messages: messages, historyPage: detail.historyPage
+            summary: detail.summary, messages: messages, historyPage: detail.historyPage,
+            cachedInputRows: detail.inputTranscriptRows
         )) else { return }
         _ = execute(
             sql:
@@ -366,15 +368,7 @@ public actor ClientCacheStore {
         ) else {
             return nil
         }
-        struct CachedDetailPayload: Decodable {
-            let summary: ChatSessionSummary
-            let messages: [ChatMessage]
-            let historyPage: ChatSessionHistoryPage?
-        }
-        guard let payload = decode(json, as: CachedDetailPayload.self) else {
-            return nil
-        }
-        return ChatSessionDetail(summary: payload.summary, messages: payload.messages, historyPage: payload.historyPage)
+        return decode(json, as: ChatSessionDetail.self)
 #else
         return fallbackSessionDetails[agentId]?[sessionId]
 #endif

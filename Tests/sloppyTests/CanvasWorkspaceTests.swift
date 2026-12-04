@@ -19,6 +19,46 @@ private func makeElement(
 }
 
 @Test
+func canvasWorkspaceAttachmentPersistsAndAllowsItsChatAgentToEdit() async throws {
+    let service = CoreService(config: .test, persistenceBuilder: InMemoryCorePersistenceBuilder())
+    let agent = try await service.createAgent(.init(id: "canvas-attachment-agent", displayName: "Planner", role: "Test"))
+    let session = try await service.createAgentSession(agentID: agent.id, request: .init(title: "Planning"))
+    let canvas = try await service.createCanvasWorkspace(
+        request: .init(title: "Plan"), ownerKind: .user, ownerId: "owner"
+    )
+    await #expect(throws: CoreService.WorkspaceError.self) {
+        try await service.attachCanvasToSession(workspaceID: canvas.id, agentID: agent.id,
+                                               sessionID: session.id, userID: "stranger", isAdmin: false)
+    }
+    let attached = try await service.attachCanvasToSession(workspaceID: canvas.id, agentID: agent.id,
+                                                            sessionID: session.id, userID: "owner", isAdmin: false)
+    #expect(attached.workspaceId == canvas.id)
+    let secondCanvas = try await service.createCanvasWorkspace(
+        request: .init(title: "Notes"), ownerKind: .user, ownerId: "owner"
+    )
+    _ = try await service.attachCanvasToSession(workspaceID: secondCanvas.id, agentID: agent.id,
+                                               sessionID: session.id, userID: "owner", isAdmin: false)
+    _ = try await service.attachCanvasToSession(workspaceID: canvas.id, agentID: agent.id,
+                                               sessionID: session.id, userID: "owner", isAdmin: false)
+    let reloaded = try await service.getAgentSession(agentID: agent.id, sessionID: session.id)
+    #expect(reloaded.summary.workspaceId == canvas.id)
+    #expect(reloaded.summary.linkedWorkspaceIds == [canvas.id, secondCanvas.id])
+    let response = try JSONDecoder().decode(AgentSessionSummary.self, from: JSONEncoder().encode(reloaded.summary))
+    #expect(response.linkedWorkspaceIds == [canvas.id, secondCanvas.id])
+    let role = await service.workspaceRole(workspaceId: canvas.id, principalKind: .agent, principalId: agent.id)
+    #expect(role == .editor)
+
+    let request = ToolInvocationRequest(tool: "workspaces.create", arguments: ["title": .string("Created by agent")])
+    #expect(LongChatCoordinatorPolicy.allows(request, agentID: agent.id))
+    let created = await service.invokeToolFromRuntime(agentID: agent.id, sessionID: session.id, request: request)
+    #expect(created.ok)
+    #expect(created.data?.asObject?["attachedToChat"]?.asBool == true)
+    let createdID = try #require(created.data?.asObject?["id"]?.asString)
+    let afterCreation = try await service.getAgentSession(agentID: agent.id, sessionID: session.id)
+    #expect(afterCreation.summary.linkedWorkspaceIds == [canvas.id, secondCanvas.id, createdID])
+}
+
+@Test
 func canvasWorkspaceTransactionIsAttributedIdempotentAndPersisted() async throws {
     let service = CoreService(config: .test, persistenceBuilder: InMemoryCorePersistenceBuilder())
     let workspace = try await service.createCanvasWorkspace(

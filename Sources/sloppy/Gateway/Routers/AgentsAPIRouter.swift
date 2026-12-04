@@ -628,14 +628,29 @@ struct AgentsAPIRouter: APIRouter {
 
             do {
                 let userID: String
+                let isAdmin: Bool
                 if await service.identityAuthEnabled() {
                     guard let actor = await CoreRouter.identityActor(for: request, service: service) else {
                         return CoreRouter.json(status: 403, payload: ["error": "forbidden"])
                     }
                     userID = actor.user.id
-                } else { userID = "local" }
+                    isAdmin = actor.user.role == .admin
+                } else {
+                    userID = "local"
+                    isAdmin = true
+                }
+                if let workspaceID = payload.workspaceId {
+                    try await service.grantSessionAgentAccessToCanvas(workspaceID: workspaceID, agentID: agentId,
+                                                                     userID: userID, isAdmin: isAdmin)
+                }
                 let summary = try await service.createAgentSession(agentID: agentId, request: payload, userID: userID)
                 return CoreRouter.encodable(status: HTTPStatus.created, payload: summary)
+            } catch CoreService.WorkspaceError.forbidden {
+                return CoreRouter.json(status: HTTPStatus.forbidden, payload: ["error": "workspace_forbidden"])
+            } catch CoreService.WorkspaceError.notFound {
+                return CoreRouter.json(status: HTTPStatus.notFound, payload: ["error": "workspace_not_found"])
+            } catch CoreService.WorkspaceError.invalidPayload {
+                return CoreRouter.json(status: HTTPStatus.badRequest, payload: ["error": "invalid_workspace_payload"])
             } catch let error as CoreService.AgentSessionError {
                 return CoreRouter.agentSessionErrorResponse(error, fallback: ErrorCode.sessionCreateFailed)
             } catch {

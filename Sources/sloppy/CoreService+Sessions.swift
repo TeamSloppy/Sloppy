@@ -1,6 +1,7 @@
 import Foundation
 import AgentRuntime
 import Protocols
+import SloppyMessageContent
 
 // MARK: - Agent Sessions
 
@@ -709,7 +710,8 @@ extension CoreService {
         var goalTurnID: String?
         if !longChatWorkerDelivery, !inboxDelivery, !peerConversation, peerOrigin == nil,
            !systemDelivery, !workerSummary.isWorker, workerSummary.parentSessionId == nil {
-            if Self.isSessionVerificationCommand(effectiveRequest.content) {
+            let content = MessageReferences.extract(from: effectiveRequest.content)?.content ?? effectiveRequest.content
+            if Self.isSessionVerificationCommand(content) {
                 guard allowOperatorVerification else { throw AgentSessionError.invalidPayload }
                 return try await runSessionVerificationCommand(agentID: normalizedAgentID,
                     sessionID: normalizedSessionID, request: effectiveRequest)

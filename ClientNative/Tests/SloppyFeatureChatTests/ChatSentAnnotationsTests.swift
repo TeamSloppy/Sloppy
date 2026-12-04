@@ -43,4 +43,22 @@ struct ChatSentAnnotationsTests {
         #expect(presentation.annotations.count == 1)
         #expect(ChatComposerQuote.messageContent("Plain", quotes: []) == "Plain")
     }
+
+    @Test("a persisted image-only annotation survives trailing newline trimming", arguments: ["", "\n", "\n\n"])
+    func trimmedImageAnnotation(trailing: String) throws {
+        let note = ChatSentAnnotations.Annotation(
+            selectedText: "Image attachment 2: Pasted Image.png\nx: 73.1%, y: 10.6%",
+            comment: "хочу такие же сегмент контролы"
+        )
+        let wire = try #require(ChatSentAnnotations(annotations: [note]).attaching(to: ""))
+        let persisted = wire.trimmingCharacters(in: .whitespacesAndNewlines) + trailing
+        let attachment = ChatMessageSegment(kind: .attachment,
+            attachment: .init(id: "image", name: "Pasted Image.png", mimeType: "image/png", sizeBytes: 4))
+        let message = ChatMessage(role: .user, segments: [.init(kind: .text, text: persisted), attachment])
+        let presentation = ChatUserMessagePresentation(message: message)
+        #expect(presentation.annotations == [note])
+        #expect(presentation.segments == [attachment])
+        #expect(presentation.referencesBySegment.isEmpty)
+    }
+
 }

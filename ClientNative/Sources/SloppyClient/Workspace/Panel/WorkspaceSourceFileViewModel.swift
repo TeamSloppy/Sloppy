@@ -11,6 +11,7 @@ final class WorkspaceSourceFileViewModel {
         case project(String)
         case agent(String)
         case session(agentID: String, sessionID: String)
+        case attachment(agentID: String, sessionID: String, id: String, mimeType: String)
         case unavailable
     }
 
@@ -99,6 +100,16 @@ final class WorkspaceSourceFileViewModel {
                 response = try await apiClient.fetchAgentFileContent(agentId: id, path: reference.path)
             case .session(let agentID, let sessionID):
                 response = try await apiClient.fetchSessionLinkedFile(agentId: agentID, sessionId: sessionID, path: reference.path)
+            case .attachment(let agentID, let sessionID, let id, let mimeType):
+                let data = try await apiClient.fetchSessionAttachment(agentID: agentID, sessionID: sessionID, attachmentID: id)
+                if mimeType.hasPrefix("image/") {
+                    response = .init(path: reference.path, content: "", sizeBytes: data.count, imageData: data, mediaType: mimeType)
+                } else if let text = String(data: data, encoding: .utf8), !text.contains("\0") {
+                    response = .init(path: reference.path, content: text, sizeBytes: data.count, mediaType: mimeType)
+                } else {
+                    errorMessage = "This file format has no preview."
+                    return
+                }
             case .unavailable:
                 errorMessage = "Open this link from a conversation with a project or agent."
                 return

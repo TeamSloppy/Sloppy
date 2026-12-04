@@ -113,7 +113,7 @@ struct ProjectModeView: View {
             state.workspaceViewModel.showLibrary()
             Task { await state.workspaceViewModel.refreshLibrary() }
         } label: {
-            Label("Workspaces", systemImage: "chevron.left")
+            Label("Canvases", systemImage: "chevron.left")
         }
         .buttonStyle(.plain)
         .foregroundStyle(theme.colors.textSecondary)

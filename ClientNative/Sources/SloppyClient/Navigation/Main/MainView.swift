@@ -254,7 +254,10 @@ struct MainView: View {
                 browserAgentChat: browserChat,
                 canvasWorkspaceViewModel: CanvasWorkspaceViewModel(
                     baseURL: endpoint.coordinatorBaseURL,
-                    apiClient: SloppyAPIClient(endpoint: endpoint)
+                    apiClient: SloppyAPIClient(endpoint: endpoint),
+                    makeChat: { [weak mainModel] context in
+                        mainModel?.makeStandaloneChatViewModel(endpoint: endpoint, workspaceContext: context)
+                    }
                 )
             )
         })

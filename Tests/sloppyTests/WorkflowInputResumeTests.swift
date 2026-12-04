@@ -24,6 +24,13 @@ struct WorkflowInputResumeTests {
         let input = try #require(session.events.compactMap(\.inputRequest).last)
         _ = try await service.answerAgentPlanInput(agentID: agentID, sessionID: sessionID, requestID: input.id,
             payload: .init(status: status, answers: status == .answered ? [.init(questionId: "choice", selectedOptionId: "yes")] : [], userId: "owner"))
+        let resumed = try await service.getAgentSession(agentID: agentID, sessionID: sessionID)
+        let beforeIDs = Set(session.events.compactMap(\.message?.id))
+        let addedUserMessages = resumed.events.compactMap(\.message).filter {
+            $0.role == .user && !beforeIDs.contains($0.id)
+        }
+        #expect(addedUserMessages.count == 1)
+        #expect(addedUserMessages.first?.inputRequestId == input.id)
         let finished = try await service.getWorkflowRunDetail(projectID: projectID, runID: paused.run.id)
         #expect(finished.run.status == (status == .answered ? .completed : .failed))
         #expect(try await service.listAgentSessions(agentID: agentID).count == 1)

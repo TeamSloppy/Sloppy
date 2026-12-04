@@ -25,7 +25,16 @@ struct CanvasWorkspaceIntegrationTests {
         let decoded = try JSONDecoder().decode(ChatSessionSummary.self, from: data)
 
         #expect(decoded.workspaceId == "ws-1")
+        #expect(decoded.linkedWorkspaceIds == ["ws-1"])
         #expect(decoded.projectId == "project-1")
+    }
+
+    @Test("chat combines the legacy canvas with its additional canvases in order")
+    func chatWorkspaceLinksPreserveOrderAndDeduplicate() throws {
+        let summary = ChatSessionSummary(id: "session-1", agentId: "agent-1", title: "Planning",
+                                         workspaceId: "ws-one", workspaceIds: ["ws-one", "ws-two", "ws-two"])
+        let decoded = try JSONDecoder().decode(ChatSessionSummary.self, from: JSONEncoder().encode(summary))
+        #expect(decoded.linkedWorkspaceIds == ["ws-one", "ws-two"])
     }
 
     @Test("workspace summary decodes the Core list payload")
@@ -147,7 +156,7 @@ struct CanvasWorkspaceIntegrationTests {
         #expect(editor.contains("CanvasZoomPill("))
         #expect(editor.contains("CanvasRegionPromptCard("))
         #expect(editor.contains("regionCaptureHandle.pngData(for:"))
-        #expect(editor.contains("regionAction: request.action"))
+        #expect(editor.contains("sendRegionPrompt(request.prompt, action: request.action"))
         #expect(editor.contains("TextEditor(text: $draftText)"))
         #expect(editor.contains("@FocusState private var isEditorFocused: Bool"))
         #expect(editor.contains(".focused($isEditorFocused)"))
@@ -185,15 +194,11 @@ struct CanvasWorkspaceIntegrationTests {
         #expect(viewModel.contains("fetchCanvasWorkspaceDocument(workspaceId:"))
         #expect(viewModel.contains("savePencilDrawing"))
         #expect(viewModel.contains("data:image/png;base64,"))
-        #expect(viewModel.contains("SessionSocketManager("))
-        #expect(viewModel.contains("case .sessionDelta:"))
-        #expect(viewModel.contains("appendStreamingText(delta"))
-        #expect(viewModel.contains("id: \"optimistic-user-\\(UUID().uuidString)\""))
-        #expect(viewModel.contains("messages.removeAll { $0.id.hasPrefix(\"optimistic-user-\") }"))
-        #expect(viewModel.contains("attachments: attachments"))
+        #expect(viewModel.contains("ChatWorkspaceContext(id: workspace.id"))
+        #expect(viewModel.contains("chat.sendCanvasSelection("))
         #expect(viewModel.contains("enum CanvasRegionAgentAction"))
-        #expect(inspector.contains("message.id == viewModel.streamingMessageID"))
-        #expect(!inspector.contains("Picker(\"Inspector section\""))
+        #expect(inspector.contains("ChatScreen(viewModel: chat"))
+        #expect(inspector.contains("ChatComposerOverlay("))
         #expect(viewModel.contains("func openWorkspace(_ workspace: CanvasWorkspaceSummary)"))
         #expect(viewModel.contains("func showLibrary()"))
     }

@@ -371,6 +371,17 @@ public actor SloppyAPIClient {
         return response.document
     }
 
+    public func fetchCanvasWorkspace(id: String) async throws -> CanvasWorkspaceSummary {
+        try await http.get("/v1/workspaces/\(BackendHTTPClient.encodePathSegment(id))")
+    }
+
+    public func attachCanvasToSession(agentId: String, sessionId: String, workspaceId: String) async throws -> ChatSessionSummary {
+        struct Payload: Encodable { let workspaceId: String }
+        let agent = BackendHTTPClient.encodePathSegment(agentId)
+        let session = BackendHTTPClient.encodePathSegment(sessionId)
+        return try await http.put("/v1/agents/\(agent)/sessions/\(session)/workspace", body: Payload(workspaceId: workspaceId))
+    }
+
     public func applyCanvasWorkspaceTransaction(
         workspaceId: String,
         request: CanvasWorkspaceTransactionRequest

@@ -2,14 +2,163 @@
 import AppKit
 import SwiftUI
 import ScreenCaptureKit
+import SloppyClientCore
 import SloppyClientUI
+import SloppyFeatureChat
 import Testing
 import SloppyUITestSupport
 @testable import SloppyClient
 
+@MainActor
+private final class CanvasTestNotifications: AgentResponseNotificationScheduling {
+    func prepareAuthorization() async {}
+    func schedule(_ notification: AgentResponseCompletionNotification) async {}
+}
+
 @Suite("Workspace dock rendering", .serialized, .appKitUI, .appKitIsolation)
 @MainActor
 struct WorkspaceDockRenderingTests {
+    @Test func canvasOpensWithRoomToWorkAndSwitchesPanelsInACompactWindow() async throws {
+        AppKitTestAccessibility.enable()
+        let summary = #"{"id":"canvas-history","agentId":"planner","title":"Project planning","messageCount":1,"kind":"chat","updatedAt":"2026-10-01T00:00:00Z","workspaceId":"other","workspaceIds":["other","design"]}"#
+        let markdown = "See [Plan](https://example.com/plan)."
+        let messages = #"[{"id":"source-message","role":"user","createdAt":"2026-10-01T00:00:00Z","segments":[{"kind":"attachment","attachment":{"id":"plan-source","name":"plan.md","mimeType":"text/plain","sizeBytes":12}}]},{"id":"saved-plan","role":"assistant","createdAt":"2026-10-01T00:00:01Z","segments":[{"kind":"text","text":"\#(markdown)"}]}]"#
+        let history = Data(#"{"summary":\#(summary),"events":[],"messages":\#(messages)}"#.utf8)
+        let server = try BrowserHTTPFixture(responses: [
+            "/v1/workspaces/design": ("application/json", Data(#"{"id":"design","title":"Project planning","description":"","ownerId":"user","revision":1,"isArchived":false,"createdAt":"2026-10-01T00:00:00Z","updatedAt":"2026-10-01T00:00:00Z"}"#.utf8)),
+            "/v1/workspaces/other": ("application/json", Data(#"{"id":"other","title":"Research notes","description":"","ownerId":"user","revision":0,"isArchived":false,"createdAt":"2026-10-01T00:00:00Z","updatedAt":"2026-10-01T00:00:00Z"}"#.utf8)),
+            "/v1/workspaces/design/document": ("application/json", Data("""
+                {"document":{"workspaceId":"design","schemaVersion":1,"revision":0,"elements":[],"connections":[]}}
+                """.utf8)),
+            "/v1/workspaces/design/transactions": ("application/json", Data("""
+                {"id":"first-note","workspaceId":"design","revision":1,"operations":[]}
+                """.utf8)),
+            "/v1/agent-sessions?includeWorkers=true&agentId=planner": ("application/json", Data("[\(summary)]".utf8)),
+            "/v1/agents/planner/sessions/canvas-history": ("application/json", history),
+            "/v1/agents/planner/sessions/canvas-history?eventLimit=64": ("application/json", history),
+            "/v1/agents/planner/sessions/canvas-history/approval-policy": ("application/json", Data(#"{"mode":"ask_for_approval"}"#.utf8)),
+            "/v1/agents": ("application/json", Data("""
+                [{"id":"planner","displayName":"Planner","role":""}]
+                """.utf8))
+        ])
+        let api = SloppyAPIClient(baseURL: try await server.start(), authSessionStore: AuthSessionStore(persistence: .memory))
+        let model = CanvasWorkspaceViewModel(apiClient: api, makeChat: { context in
+            ChatScreenViewModel(apiClient: api, cacheStore: ClientCacheStore(path: ":memory:"),
+                settings: ClientSettings(), connectionMonitor: ConnectionMonitor(baseURL: api.baseURL),
+                restoresLastSession: false, workspaceContext: context,
+                responseNotificationScheduler: CanvasTestNotifications(),
+                sessionStreamProvider: { _, _ in AsyncStream { $0.finish() } }, onOpenSettings: { _ in })
+        })
+        model.openWorkspace(.init(id: "design", title: "Project planning", ownerId: "user"))
+        for _ in 0..<100 {
+            if (model.document != nil && !model.isLoadingDocument) || model.pageError != nil { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        try #require(model.document != nil)
+        #expect(model.visiblePanel == nil)
+        #expect(!model.isMiniMapPresented)
+
+        let host = NSHostingView(rootView: CanvasWorkspaceEditorView(viewModel: model)
+            .theme(.sloppyDark).preferredColorScheme(.dark))
+        let window = NSWindow(contentRect: NSRect(x: 150, y: 150, width: 920, height: 620),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        defer { window.orderOut(nil) }
+
+        func button(_ identifier: String) async throws -> NSObject {
+            for _ in 0..<100 {
+                host.layoutSubtreeIfNeeded()
+                if let element = AppKitTestAccessibility.element(in: host, identifier: identifier) {
+                    return element
+                }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            return try #require(AppKitTestAccessibility.element(in: host, identifier: identifier))
+        }
+
+        func capture(_ name: String, view: NSView? = nil) throws {
+            guard let directory = ProcessInfo.processInfo.environment["SLOPPY_DOCK_SCREENSHOTS"] else { return }
+            let renderedView = view ?? host
+            renderedView.layoutSubtreeIfNeeded()
+            let bitmap = try #require(renderedView.bitmapImageRepForCachingDisplay(in: renderedView.bounds))
+            renderedView.cacheDisplay(in: renderedView.bounds, to: bitmap)
+            try #require(bitmap.representation(using: .png, properties: [:]))
+                .write(to: URL(fileURLWithPath: directory).appendingPathComponent(name + ".png"))
+        }
+
+        try await Task.sleep(for: .milliseconds(200))
+        try capture("canvas-empty")
+        let askAgent = try await button("canvas-workspace-ask-agent")
+        #expect(AppKitTestAccessibility.press(askAgent))
+        #expect(model.visiblePanel == .agent)
+        let chat = try #require(model.chat)
+        await chat.waitForInitialData()
+        #expect(chat.selectedAgent?.id == "planner")
+        #expect(chat.selectedSessionId == "canvas-history")
+        #expect(chat.workspaceIdsForSources == ["other", "design"])
+        for _ in 0..<100 {
+            if chat.transcript.messages.contains(where: { $0.id == "saved-plan" }) { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(chat.transcript.messages.first { $0.id == "saved-plan" }?.textContent == markdown)
+        _ = try await button("chat.composer.trailing-action")
+        func descendants(_ view: NSView) -> [NSView] {
+            view.subviews.flatMap { [$0] + descendants($0) }
+        }
+        let editor = try #require(descendants(host).compactMap { $0 as? NSTextView }.first { $0.isEditable })
+        #expect(window.makeFirstResponder(editor))
+        editor.insertText("Continue the plan", replacementRange: NSRange(location: 0, length: 0))
+        #expect(chat.composerDraft.text == "Continue the plan")
+        try await Task.sleep(for: .milliseconds(250))
+        try capture("canvas-agent")
+
+        window.setContentSize(NSSize(width: 452, height: 620))
+        try await Task.sleep(for: .milliseconds(250))
+        let send = try await button("chat.composer.trailing-action")
+        let sendFrame = try #require(AppKitTestAccessibility.frame(of: send))
+        #expect(sendFrame.maxX <= window.frame.maxX - 2)
+        try capture("canvas-agent-compact")
+        let layers = try await button("canvas-workspace-toggle-layers")
+        #expect(AppKitTestAccessibility.press(layers))
+        #expect(model.visiblePanel == .layers)
+
+        let addNote = try await button("canvas-workspace-add-note")
+        #expect(AppKitTestAccessibility.press(addNote))
+        for _ in 0..<100 {
+            if model.document?.revision == 1, model.selectedElementID != nil { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(model.document?.revision == 1)
+        let note = try #require(model.document?.elements.first)
+        #expect(note.kind == .sticky)
+        #expect(model.selectedElementID == note.id)
+
+        let closeLayers = try await button("canvas-workspace-toggle-layers")
+        #expect(AppKitTestAccessibility.press(closeLayers))
+        #expect(model.visiblePanel == nil)
+
+        var openedSources: [String] = []
+        let sources = NSHostingView(rootView: WorkspaceChatSources(chat: chat, onOpenAttachment: {
+            openedSources.append($0.id)
+        }).environment(\.openCanvasInSidePanel, { canvas, _ in
+            openedSources.append(canvas.id)
+        }).theme(.sloppyDark).preferredColorScheme(.dark))
+        window.contentView = sources
+        try await Task.sleep(for: .milliseconds(200))
+        let canvasSource = try #require(AppKitTestAccessibility.element(in: sources, identifier: "chat.sources.canvas.design"))
+        let fileSource = try #require(AppKitTestAccessibility.element(in: sources, identifier: "chat.sources.file.plan-source"))
+        #expect(AppKitTestAccessibility.press(canvasSource))
+        #expect(AppKitTestAccessibility.press(fileSource))
+        for _ in 0..<100 {
+            if openedSources.contains("design") { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(Set(openedSources) == Set(["design", "plan-source"]))
+        try capture("chat-sources", view: sources)
+    }
+
     @Test func blankBrowserToolsOpenTabsAndAddressActionFocusesField() async throws {
         AppKitTestAccessibility.enable()
         let state = WorkspaceDockState()

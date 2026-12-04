@@ -70,6 +70,9 @@ extension MainView {
             onOpenTool: selectWorkspaceSidePanelItem,
             onOpenOutput: { path in
                 if let chat { viewModel.openSourceFile(SourceFileReference(path: path), from: chat) }
+            },
+            onOpenSourceAttachment: { attachment in
+                if let chat { viewModel.openSourceAttachment(attachment, from: chat) }
             }
         )
         .id("\(endpoint.cacheNamespace)|\(viewModel.workspaceContext?.projectId ?? "")")

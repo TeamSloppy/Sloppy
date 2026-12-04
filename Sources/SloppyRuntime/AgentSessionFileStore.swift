@@ -34,7 +34,7 @@ public final class AgentSessionFileStore: @unchecked Sendable {
     private let decoder: JSONDecoder
     private let logger: Logger
     private static let operationLock = NSRecursiveLock()
-    private static let summaryCacheSchemaVersion = 3
+    private static let summaryCacheSchemaVersion = 4
     private static let decodedEventsCacheLimit = 8
 
     /// Decoded journal of a recently used session, valid only while the file still has the same fingerprint.
@@ -278,14 +278,19 @@ public final class AgentSessionFileStore: @unchecked Sendable {
             let selected = Array(rows.prefix(limit))
             let hasMore = rows.count > limit
             let cache = try loadSummarySnapshot(agentID: agentID, sessionID: sessionID, fileURL: fileURL)
+            let events = selected.reversed().map(\.event).sorted { $0.createdAt < $1.createdAt }
+            // Return resolutions only for request rows in this page, not the entire index.
+            let inputResponses = events.compactMap { event in
+                event.inputRequest.flatMap { cache.inputResponsesByRequestID[$0.id] }
+            }
             return AgentSessionDetail(
                 summary: cache.summary,
-                events: selected.reversed().map(\.event).sorted { $0.createdAt < $1.createdAt },
+                events: events,
                 historyPage: AgentSessionHistoryPage(
                     nextBefore: hasMore ? selected.last.map { String($0.offset) } : nil,
                     hasMore: hasMore
                 ),
-                stateEvents: cache.stateEvents
+                stateEvents: cache.stateEvents + inputResponses
             )
         }
     }
@@ -411,13 +416,37 @@ public final class AgentSessionFileStore: @unchecked Sendable {
         }
     }
 
-    /// Change only the title metadata, preserving the journal and its unknown fields.
+    /// Change the title in the journal's creation record.
     public func renameSession(agentID: String, sessionID: String, title: String) throws -> AgentSessionSummary {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty, title.count <= 200 else { throw StoreError.invalidPayload }
+        return try updateSessionCreationMetadata(agentID: agentID, sessionID: sessionID) {
+            $0["title"] = title
+            $0["titleIsAutomatic"] = false
+        }
+    }
+
+    public func attachSessionWorkspace(
+        agentID: String, sessionID: String, workspaceID: String
+    ) throws -> AgentSessionSummary {
+        try updateSessionCreationMetadata(agentID: agentID, sessionID: sessionID) { metadata in
+            var seen = Set<String>()
+            let primary = metadata["workspaceId"] as? String
+            let linked = ([primary].compactMap { $0 } + (metadata["workspaceIds"] as? [String] ?? []) + [workspaceID])
+                .filter { seen.insert($0).inserted }
+            metadata["workspaceId"] = linked.first ?? workspaceID
+            metadata["workspaceIds"] = linked
+        }
+    }
+
+    private func updateSessionCreationMetadata(
+        agentID: String,
+        sessionID: String,
+        update: (inout [String: Any]) -> Void
+    ) throws -> AgentSessionSummary {
         try withLock {
             let agentID = try normalizedAgentID(agentID)
             let sessionID = try normalizedSessionID(sessionID)
-            let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !title.isEmpty, title.count <= 200 else { throw StoreError.invalidPayload }
             _ = try loadSession(agentID: agentID, sessionID: sessionID)
             guard let fileURL = sessionFileURL(agentID: agentID, sessionID: sessionID),
                   let content = String(data: try Data(contentsOf: fileURL), encoding: .utf8) else {
@@ -429,8 +458,7 @@ public final class AgentSessionFileStore: @unchecked Sendable {
                 guard var record = try JSONSerialization.jsonObject(with: Data(lines[index].utf8)) as? [String: Any],
                       record["type"] as? String == AgentSessionEventType.sessionCreated.rawValue,
                       var metadata = record["metadata"] as? [String: Any] else { continue }
-                metadata["title"] = title
-                metadata["titleIsAutomatic"] = false
+                update(&metadata)
                 record["metadata"] = metadata
                 lines[index] = String(decoding: try JSONSerialization.data(withJSONObject: record, options: [.sortedKeys]), as: UTF8.self)
                 changed = true
@@ -775,6 +803,7 @@ public final class AgentSessionFileStore: @unchecked Sendable {
         var sourceModifiedAt: TimeInterval
         var summary: AgentSessionSummary
         var stateEvents: [AgentSessionEvent]
+        var inputResponsesByRequestID: [String: AgentSessionEvent]
     }
 
     private func loadSessionSummary(agentID: String, sessionID: String, fileURL: URL) throws -> AgentSessionSummary {
@@ -829,11 +858,14 @@ public final class AgentSessionFileStore: @unchecked Sendable {
         guard let fingerprint = try sourceFingerprint(fileURL: fileURL) else {
             return
         }
-        let answeredIDs = Set(events.compactMap(\.inputResponse?.requestId))
+        var inputResponsesByRequestID: [String: AgentSessionEvent] = [:]
+        for event in events {
+            if let response = event.inputResponse { inputResponsesByRequestID[response.requestId] = event }
+        }
         var stateEvents: [AgentSessionEvent] = []
         if let status = events.last(where: { $0.runStatus != nil }) { stateEvents.append(status) }
         if let request = events.last(where: { event in
-            event.inputRequest.map { !answeredIDs.contains($0.id) } ?? false
+            event.inputRequest.map { inputResponsesByRequestID[$0.id] == nil } ?? false
         }) { stateEvents.append(request) }
         // Parallel-agent indicators need current links/tasks, not their entire
         // transcripts. Keep only the latest event for each child/task.
@@ -850,7 +882,8 @@ public final class AgentSessionFileStore: @unchecked Sendable {
             sourceByteCount: fingerprint.byteCount,
             sourceModifiedAt: fingerprint.modifiedAt,
             summary: summary,
-            stateEvents: stateEvents
+            stateEvents: stateEvents,
+            inputResponsesByRequestID: inputResponsesByRequestID
         )
         let payload = try encoder.encode(cache)
         try payload.write(to: cacheURL, options: .atomic)
@@ -908,6 +941,7 @@ public final class AgentSessionFileStore: @unchecked Sendable {
         var projectID: String?
         var taskID: String?
         var workspaceID: String?
+        var workspaceIDs: [String]?
         var titleIsAutomatic = false
         var userMessages: [AgentSessionMessage] = []
         var messages: [AgentSessionMessage] = []
@@ -927,6 +961,7 @@ public final class AgentSessionFileStore: @unchecked Sendable {
                 projectID = metadata.projectId
                 taskID = metadata.taskId
                 workspaceID = metadata.workspaceId
+                workspaceIDs = metadata.workspaceIds
                 titleIsAutomatic = metadata.titleIsAutomatic
             }
 
@@ -968,7 +1003,8 @@ public final class AgentSessionFileStore: @unchecked Sendable {
             userTurnCount: userTurnCount,
             projectId: projectID,
             taskId: taskID,
-            workspaceId: workspaceID
+            workspaceId: workspaceID,
+            workspaceIds: workspaceIDs
         )
     }
 

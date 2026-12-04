@@ -1,5 +1,6 @@
 import Foundation
 import Protocols
+import SloppyMessageContent
 
 extension CoreService {
     private struct SessionVerificationProfile: Decodable {
@@ -21,7 +22,8 @@ extension CoreService {
     func runSessionVerificationCommand(
         agentID: String, sessionID: String, request: AgentSessionPostMessageRequest
     ) async throws -> AgentSessionMessageResponse {
-        let parts = request.content.split(whereSeparator: \.isWhitespace).map(String.init)
+        let content = MessageReferences.extract(from: request.content)?.content ?? request.content
+        let parts = content.split(whereSeparator: \.isWhitespace).map(String.init)
         let detail = try getAgentSession(agentID: agentID, sessionID: sessionID)
         guard parts.count == 3, let projectID = detail.summary.projectId,
               !request.spawnSubSession, request.attachments.isEmpty, !detail.summary.isWorker,
@@ -104,6 +106,7 @@ extension CoreService {
 
     static func studioBuildAliasIsExplicit(_ alias: String, in content: String) -> Bool {
         guard alias.first == "$", alias.count > 1 else { return false }
+        let content = MessageReferences.extract(from: content)?.content ?? content
         return content.split(whereSeparator: \.isWhitespace).contains { word in
             guard word.first == "$" else { return false }
             let suffix = word.dropFirst().prefix { character in

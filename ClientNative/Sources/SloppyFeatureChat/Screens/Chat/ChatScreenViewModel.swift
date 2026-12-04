@@ -5,6 +5,18 @@ import SloppyClientUI
 import SwiftUI
 import UniformTypeIdentifiers
 
+public struct ChatWorkspaceContext: Sendable {
+    public let id: String
+    public let title: String
+    public let projectId: String?
+
+    public init(id: String, title: String, projectId: String?) {
+        self.id = id
+        self.title = title
+        self.projectId = projectId
+    }
+}
+
 @Observable
 @MainActor
 public final class ChatScreenViewModel {
@@ -114,6 +126,7 @@ public final class ChatScreenViewModel {
     public internal(set) var composerAttachments: [ChatComposerAttachment] = []
     public internal(set) var composerQuotes: [ChatComposerQuote] = []
     var editingComposerQuoteID: UUID?
+    var composerQuoteFallbackID: UUID?
 #if os(macOS)
     @ObservationIgnored let quoteAnnotationPresenter = ChatQuoteAnnotationPresenter()
 #endif
@@ -159,11 +172,45 @@ public final class ChatScreenViewModel {
         activeProjectId
     }
 
+    public var workspaceIdsForSources: [String] {
+        guard let selectedSessionId else { return workspaceContext.map { [$0.id] } ?? [] }
+        let session = sessions.first { $0.id == selectedSessionId } ?? sessionCatalog.first { $0.id == selectedSessionId }
+        return session?.linkedWorkspaceIds ?? workspaceContext.map { [$0.id] } ?? []
+    }
+
     public var activeWorkspaceIdForCanvas: String? {
-        guard let selectedSessionId else {
-            return nil
+        workspaceContext?.id ?? workspaceIdsForSources.first
+    }
+
+    public var canAttachCanvasToChat: Bool {
+        workspaceContext == nil && selectedAgent != nil && !isWorkerSession && !isCreatingChatForCanvas
+            && (selectedSessionId != nil || (!isSending && !isResolvingInitialConversation && !isResolvingProjectConversation))
+    }
+
+    private var isCreatingChatForCanvas = false
+
+    public func attachCanvas(_ workspaceID: String) async throws {
+        guard canAttachCanvasToChat, let agentID = selectedAgent?.id else { throw CancellationError() }
+        if let sessionID = selectedSessionId {
+            let summary = try await apiClient.attachCanvasToSession(agentId: agentID, sessionId: sessionID, workspaceId: workspaceID)
+            upsertSessionSummary(summary)
+            return
         }
-        return sessions.first(where: { $0.id == selectedSessionId })?.workspaceId
+
+        isCreatingChatForCanvas = true
+        defer { isCreatingChatForCanvas = false }
+        let draftKey = activeComposerDraftKey
+        let projectID = activeProjectId
+        let taskID = activeTaskId
+        let summary = try await apiClient.createAgentSession(
+            agentId: agentID, title: taskID.map(taskSessionTitle(for:)), projectId: projectID,
+            taskId: taskID, workspaceId: workspaceID, separateChat: true
+        )
+        upsertSessionSummary(summary)
+        guard selectedAgent?.id == agentID, selectedSessionId == nil, activeComposerDraftKey == draftKey else { return }
+        storeComposerDraft(currentComposerDraft, for: "session:\(summary.id)")
+        selectSession(summary.id, projectId: projectID, taskId: taskID)
+        if let draftKey { storeComposerDraft(nil, for: draftKey) }
     }
 
     public var isLongChat: Bool {
@@ -175,6 +222,7 @@ public final class ChatScreenViewModel {
     }
 
     var createsSeparateProjectChat = false
+    let workspaceContext: ChatWorkspaceContext?
 
     public func openLongChat() {
         guard let agent = selectedAgent else { return }
@@ -270,6 +318,8 @@ public final class ChatScreenViewModel {
     public var canSubmitMessage: Bool {
         selectedAgent != nil
             && activeInputRequest == nil
+            && !isCreatingChatForCanvas
+            && (workspaceContext == nil || !isResolvingInitialConversation)
     }
 
     public var willQueueMessage: Bool {
@@ -417,6 +467,7 @@ public final class ChatScreenViewModel {
         modelPreferences: ChatModelPreferenceStore = ChatModelPreferenceStore(),
         restoresLastSession: Bool = true,
         loadsGlobalSessionCatalog: Bool = false,
+        workspaceContext: ChatWorkspaceContext? = nil,
         onSessionSummaryChange: @escaping @MainActor (ChatSessionSummary) -> Void = { _ in },
         onPlanArtifact: @escaping @MainActor (ChatPlanArtifactPresentation) -> Void = { _ in },
         responseNotificationScheduler: any AgentResponseNotificationScheduling = LocalAgentResponseNotificationScheduler.shared,
@@ -429,10 +480,14 @@ public final class ChatScreenViewModel {
         self.parallelAgents = ChatParallelAgentsViewModel(apiClient: apiClient)
         self.cacheStore = cacheStore
         self.settings = settings
+        self.workspaceContext = workspaceContext
         self.connectionMonitor = connectionMonitor
         self.modelPreferences = modelPreferences
         self.restoresLastSession = restoresLastSession
-        self.isResolvingInitialConversation = restoresLastSession
+        self.isResolvingInitialConversation = restoresLastSession || workspaceContext != nil
+        self.createsSeparateProjectChat = workspaceContext != nil
+        self.activeProjectId = workspaceContext?.projectId
+        self.activeContextTitle = workspaceContext?.title
         self.loadsGlobalSessionCatalog = loadsGlobalSessionCatalog
         self.onSessionSummaryChange = onSessionSummaryChange
         self.onPlanArtifact = onPlanArtifact

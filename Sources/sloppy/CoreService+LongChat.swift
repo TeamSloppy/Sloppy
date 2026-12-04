@@ -225,7 +225,7 @@ extension CoreService {
                             channelId: sessionChannelID(agentID: turn.agentId, sessionID: sessionID),
                             toolIDs: LongChatCoordinatorPolicy.readTools.union(
                                 LongChatCoordinatorPolicy.managementTools.union(SessionCommunicationPolicy.tools)
-                            ).union(["memory.save", "agent.documents.set_memory_markdown"]).union(
+                            ).union(LongChatCoordinatorPolicy.canvasCreationTools).union(["memory.save", "agent.documents.set_memory_markdown"]).union(
                                 await readOnlyLongChatMCPTools()))
                         let executingGoal = try await getAgentSessionGoal(agentID: turn.agentId, sessionID: sessionID)
                         let response = try await sessionOrchestrator.postMessage(

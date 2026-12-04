@@ -232,10 +232,7 @@ struct AppKitChatTranscriptCollection: NSViewRepresentable {
         }
 
         private func trailingContentItem(in items: [ChatTranscriptNativeItem]) -> ChatTranscriptNativeItem? {
-            items.last { item in
-                if case .entry = item.content { return true }
-                return false
-            } ?? items.last
+            items.last(where: \.isConversationEntry) ?? items.last
         }
 
         private func scheduleHeightUpdate(for itemID: String, preservesInitialBottom: Bool = false) {
@@ -404,14 +401,8 @@ struct AppKitChatTranscriptCollection: NSViewRepresentable {
             let changedTail = newTail.flatMap { item in
                 oldByID[item.id].map { $0 != item }
             } ?? false
-            let oldEntryIDs = previousItems.compactMap { item -> String? in
-                if case .entry = item.content { return item.id }
-                return nil
-            }
-            let newEntryIDs = parent.items.compactMap { item -> String? in
-                if case .entry = item.content { return item.id }
-                return nil
-            }
+            let oldEntryIDs = previousItems.filter(\.isConversationEntry).map(\.id)
+            let newEntryIDs = parent.items.filter(\.isConversationEntry).map(\.id)
             let replacedTail = oldEntryIDs.last.map { oldTailID in
                 oldEntryIDs.count <= newEntryIDs.count
                     && !newEntryIDs.contains(oldTailID)

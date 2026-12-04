@@ -20,13 +20,23 @@ final class WorkspaceDockState {
 
     var selectedTab: WorkspaceDockTab? { tabs.first { $0.id == selectedID } }
 
+    func openCanvas(_ canvas: CanvasWorkspaceViewModel) {
+        let number = (tabs.filter { $0.kind == .files }.map(\.number).max() ?? 0) + 1
+        let tab = WorkspaceDockTab(kind: .files, number: number)
+        tab.canvas = canvas
+        tabs.append(tab)
+        select(tab)
+    }
+
     @discardableResult
     func open(_ kind: WorkspaceSidePanelItem, browser: WorkspaceWebViewModel? = nil, present: Bool = true) -> WorkspaceDockTab {
         if let browser, let tab = tabs.first(where: { $0.browser === browser }) {
             if present { select(tab) }
             return tab
         }
-        if kind == .files || kind == .review, let tab = tabs.first(where: { $0.kind == kind && $0.sourceFile == nil && $0.referencePreview == nil && $0.workflowReference == nil }) {
+        if kind == .files || kind == .review, let tab = tabs.first(where: {
+            $0.kind == kind && $0.sourceFile == nil && $0.referencePreview == nil && $0.workflowReference == nil && $0.canvas == nil
+        }) {
             if present { select(tab) }
             return tab
         }
@@ -129,6 +139,7 @@ final class WorkspaceDockState {
         guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
         let tab = tabs.remove(at: index)
         tab.terminal?.terminate()
+        tab.canvas?.chat?.closeSession()
 #if os(macOS)
         if !tab.isChatDevice { tab.devices?.stop() }
 #endif
@@ -173,12 +184,14 @@ final class WorkspaceDockTab: Identifiable {
     var sourceFile: WorkspaceSourceFileViewModel?
     var referencedObject: ChatComposerReference?
     var referencePreview: WorkspaceReferencePreviewModel?
+    var canvas: CanvasWorkspaceViewModel?
 #if os(macOS)
     var devices: WorkspaceDeviceSession?
     var isChatDevice = false
 #endif
 
     var systemImage: String {
+        if canvas != nil { return "square.grid.2x2" }
         if workflow != nil { return "arrow.triangle.branch" }
         return referencedObject?.systemImage ?? (sourceFile == nil ? kind.systemImage : "chevron.left.forwardslash.chevron.right")
     }
@@ -190,6 +203,7 @@ final class WorkspaceDockTab: Identifiable {
     }
 
     var title: String {
+        if let canvas { return canvas.title }
         if let referencedObject { return referencedObject.title }
         if let reviewDisplayTitle { return reviewDisplayTitle }
         if let workflowReference { return workflow?.selectedWorkflow?.name ?? workflowReference.workflowID }

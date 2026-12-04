@@ -7,6 +7,21 @@ import UniformTypeIdentifiers
 
 extension ChatScreenViewModel {
     @discardableResult
+    public func sendCanvasSelection(_ content: String, pngData: Data) -> Bool {
+        guard workspaceContext != nil, canSubmitMessage, let agent = selectedAgent,
+              !isSending, !isAwaitingAgentResponse, !isStopping, pendingToolApproval == nil,
+              queuedMessages.isEmpty, approvalModeAllowsSending,
+              pngData.count <= Self.maximumAttachmentSize else { return false }
+        sendMessageImmediately(
+            content: content,
+            attachments: [.init(name: "canvas-selection.png", mimeType: "image/png", data: pngData)],
+            quotes: [], agent: agent, clearsComposer: false
+        )
+        requestTranscriptScrollToEnd()
+        return true
+    }
+
+    @discardableResult
     public func summarizeBrowserPage(_ page: ChatComposerQuote) -> Bool {
         guard !isWorkerSession, let agent = selectedAgent, page.browserSource != nil,
               !isSending, !isAwaitingAgentResponse, activeInputRequest == nil,
@@ -32,7 +47,7 @@ extension ChatScreenViewModel {
     @discardableResult
     public func sendMessage(content: String) -> Bool {
         guard !isWorkerSession, let agent = selectedAgent,
-              activeInputRequest == nil,
+              canSubmitMessage,
               approvalModeAllowsSending else {
             return false
         }
@@ -42,19 +57,29 @@ extension ChatScreenViewModel {
         if let id = editingComposerQuoteID { finishComposerQuoteEditing(id: id) }
         let attachments = composerAttachments
         let quotes = composerQuotes
+        let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        let draftText = composerDraft.text
+        let matchesDraft = trimmed == draftText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let leadingWhitespace = draftText.range(of: trimmed, options: .literal)?.lowerBound.utf16Offset(in: draftText) ?? 0
+        let references = composerDraft.references.compactMap { reference -> ChatComposerReference? in
+            guard reference.location != nil else { return reference }
+            guard matchesDraft, reference.range(in: draftText) != nil else { return nil }
+            return reference.shifted(by: -leadingWhitespace)
+        }
+        let content = trimmed
         guard !content.isEmpty || !attachments.isEmpty || !quotes.isEmpty else { return false }
 
         sendErrorMessage = nil
         requestComposerFocus()
         if willQueueMessage {
-            enqueueMessage(content: content, attachments: attachments, quotes: quotes)
+            enqueueMessage(content: content, attachments: attachments, quotes: quotes, references: references)
             Task { @MainActor in
                 await sendNextQueuedMessageIfReady()
             }
             return true
         }
 
-        sendMessageImmediately(content: content, attachments: attachments, quotes: quotes, agent: agent, steering: canSteerActiveRun)
+        sendMessageImmediately(content: content, attachments: attachments, quotes: quotes, agent: agent, references: references, steering: canSteerActiveRun)
         requestTranscriptScrollToEnd()
         return true
     }
@@ -71,12 +96,21 @@ extension ChatScreenViewModel {
         }
     }
 
+    private func wireMessageContent(
+        _ content: String, quotes: [ChatComposerQuote], attachments: [ChatComposerAttachment],
+        references: [ChatComposerReference]
+    ) -> String {
+        ChatComposerQuote.messageContent(content, quotes: quotes, attachments: attachments,
+            references: references.filter { $0.endpoint == nil || $0.endpoint == sessionEndpoint })
+    }
+
     private func enqueueMessage(
         content: String,
         attachments: [ChatComposerAttachment],
-        quotes: [ChatComposerQuote]
+        quotes: [ChatComposerQuote],
+        references: [ChatComposerReference]
     ) {
-        messageQueue.enqueue(content: content, attachments: attachments, quotes: quotes, references: composerDraft.references)
+        messageQueue.enqueue(content: content, attachments: attachments, quotes: quotes, references: references)
         queuedMessages = messageQueue.messages
         clearActiveComposerDraft()
     }
@@ -87,12 +121,11 @@ extension ChatScreenViewModel {
         quotes: [ChatComposerQuote],
         agent: APIAgentRecord,
         clearsComposer: Bool = true,
-        references: [ChatComposerReference]? = nil,
+        references: [ChatComposerReference] = [],
         restoresComposerOnFailure: Bool = true,
         steering: Bool = false
     ) {
-        let references = references ?? composerDraft.references
-        let messageContent = ChatComposerQuote.messageContent(content, quotes: quotes, attachments: attachments)
+        let messageContent = wireMessageContent(content, quotes: quotes, attachments: attachments, references: references)
         clearWorkingTreeSourceControl()
         if clearsComposer { clearActiveComposerDraft() }
         streamStateRevision &+= 1
@@ -133,14 +166,16 @@ extension ChatScreenViewModel {
             let originDraftKey = activeComposerDraftKey
             let projectId = activeProjectId
             let taskId = activeTaskId
+            let workspaceContext = workspaceContext
             let separateChat = createsSeparateProjectChat
             Task { @MainActor in
                 do {
                     let summary = try await apiClient.createAgentSession(
                         agentId: agent.id,
-                        title: taskId.map(taskSessionTitle(for:)),
+                        title: workspaceContext?.title ?? taskId.map(taskSessionTitle(for:)),
                         projectId: projectId,
                         taskId: taskId,
+                        workspaceId: workspaceContext?.id,
                         separateChat: separateChat
                     )
                     if let sendApprovalMode {
@@ -166,7 +201,7 @@ extension ChatScreenViewModel {
                     selectedSessionId = summary.id
                     rememberCurrentModelSelection(agentId: agent.id, sessionId: summary.id)
                     beginStreamingAssistantTurn(for: summary.id)
-                    settings.lastSessionId = summary.id
+                    if workspaceContext == nil { settings.lastSessionId = summary.id }
                     storeComposerDraft(currentComposerDraft, for: "session:\(summary.id)")
                     syncComposerDraft(
                         toSessionId: summary.id,
@@ -467,7 +502,8 @@ extension ChatScreenViewModel {
             }
             return
         }
-        let content = ChatComposerQuote.messageContent(message.content, quotes: message.quotes, attachments: message.attachments)
+        let content = wireMessageContent(message.content, quotes: message.quotes,
+                                         attachments: message.attachments, references: message.references)
         let optimistic = ChatMessage(
             id: "optimistic-user-\(UUID().uuidString)", role: .user,
             segments: (content.isEmpty ? [] : [ChatMessageSegment(kind: .text, text: content)])

@@ -1,6 +1,11 @@
 #if TEXTUAL_ENABLE_TEXT_SELECTION && canImport(AppKit) && !targetEnvironment(macCatalyst)
   import SwiftUI
 
+  public extension EnvironmentValues {
+    /// Return true to suppress the default openURL action for this Command-click.
+    @Entry var textualCommandLinkAction: (@MainActor @Sendable (URL) -> Bool)? = nil
+  }
+
   // MARK: - Overview
   //
   // `AppKitTextInteractionOverlay` bridges the shared `TextSelectionModel` into an `NSView`.
@@ -30,6 +35,7 @@
         openURL: context.environment.openURL,
         selectionActions: selectionActions
       )
+      view.commandLinkAction = context.environment.textualCommandLinkAction
       view.annotationScope = selectionScope
       view.annotations = annotations
       return view
@@ -39,6 +45,7 @@
       nsView.model = model
       nsView.exclusionRects = overflowFrames
       nsView.openURL = context.environment.openURL
+      nsView.commandLinkAction = context.environment.textualCommandLinkAction
       nsView.selectionActions = selectionActions
       nsView.annotationScope = selectionScope
       nsView.annotations = annotations

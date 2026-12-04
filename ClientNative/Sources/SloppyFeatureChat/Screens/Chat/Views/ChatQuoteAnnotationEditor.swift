@@ -28,15 +28,20 @@ struct ChatQuoteAnnotationEditor: View {
             Divider()
             TextField("Add a comment…", text: $comment, axis: .vertical)
                 .textFieldStyle(.plain)
-                .lineLimit(2...6)
+                .lineLimit(3, reservesSpace: true)
                 .focused($isFocused)
                 .accessibilityLabel("Annotation comment")
                 .accessibilityIdentifier("chat.annotation.comment")
                 .onChange(of: comment) { _, value in update(value) }
         }
         .padding(14)
-        .frame(width: 300)
-        .onAppear { isFocused = true }
+        .frame(width: 320)
+        .fixedSize(horizontal: false, vertical: true)
+        .task {
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            isFocused = true
+        }
         .onExitCommand(perform: done)
     }
 }
@@ -54,14 +59,17 @@ final class ChatQuoteAnnotationPresenter: NSObject, NSPopoverDelegate {
     func present(quote: ChatComposerQuote, context: TextSelectionContext,
                  update: @escaping (String) -> Void, finish: @escaping () -> Void) -> Bool {
         close()
+        guard self.popover == nil else { return false }
         let popover = NSPopover()
         popover.behavior = .transient
         popover.animates = false
         popover.delegate = self
         let scheme: ColorScheme = context.sourceView?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .dark : .light
-        popover.contentViewController = NSHostingController(rootView:
+        let controller = NSHostingController(rootView:
             ChatQuoteAnnotationEditor(quote: quote, update: update, done: { [weak self] in self?.close() })
                 .preferredColorScheme(scheme))
+        popover.contentViewController = controller
+        popover.contentSize = controller.view.fittingSize
         self.popover = popover
         onClose = finish
         guard context.show(popover) else {
@@ -75,6 +83,7 @@ final class ChatQuoteAnnotationPresenter: NSObject, NSPopoverDelegate {
     func close() { popover?.performClose(nil) }
 
     func popoverDidClose(_ notification: Notification) {
+        guard let closed = notification.object as? NSPopover, closed === popover else { return }
         let finish = onClose
         onClose = nil
         popover = nil
@@ -95,11 +104,12 @@ extension ChatScreenViewModel {
 
     func editAnchoredComposerQuote(id: UUID, context: TextSelectionContext) {
         quoteAnnotationPresenter.anchors[id] = context
-        _ = editComposerQuote(id: id)
+        if !editComposerQuote(id: id) { composerQuoteFallbackID = id }
     }
 
     @discardableResult
     func editComposerQuote(id: UUID) -> Bool {
+        composerQuoteFallbackID = nil
         quoteAnnotationPresenter.close()
         guard let quote = composerQuotes.first(where: { $0.id == id }) else { return false }
         editingComposerQuoteID = id

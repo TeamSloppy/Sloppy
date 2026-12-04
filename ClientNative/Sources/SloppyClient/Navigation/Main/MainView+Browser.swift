@@ -5,7 +5,16 @@ import SloppyFeatureChat
 @MainActor
 extension MainView {
     var workAndBrowseContent: some View {
-        ZStack {
+#if os(macOS)
+        let openChatWebLink: ChatWebLinkOpenHandler?
+        if embedsBrowser {
+            let browser = browserWorkspace
+            openChatWebLink = { url in browser.openChatWebLink(url) }
+        } else {
+            openChatWebLink = nil
+        }
+#endif
+        return ZStack {
             if embedsBrowser && browserWorkspace.isBrowsing {
                 BrowserWorkspaceView(state: browserWorkspace, onAskAgent: startBrowserChat, onCollect: collectBrowserTabs,
                                      onSettings: { viewModel.onOpenSettings(.general) },
@@ -26,6 +35,7 @@ extension MainView {
             collectBrowserTabs(request.tabs)
         }
 #if os(macOS)
+        .environment(\.chatWebLinkOpenHandler, openChatWebLink)
         .focusedSceneValue(\.toggleMainSidebar, ToggleMainSidebarAction(perform: toggleMainSidebar))
         .focusedSceneValue(\.workBrowseWorkspace, embedsBrowser ? browserWorkspace : nil)
 #endif

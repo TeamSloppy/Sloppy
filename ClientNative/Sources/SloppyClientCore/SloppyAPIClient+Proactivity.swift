@@ -5,6 +5,14 @@ extension SloppyAPIClient {
         try await http.get("/v1/agents/\(proactivePathComponent(agentId))/proactivity")
     }
 
+    public func fetchProactiveNotes(agentId: String) async throws -> ProactiveNotes {
+        try await http.get("/v1/agents/\(proactivePathComponent(agentId))/proactivity/notes")
+    }
+
+    public func updateProactiveNotes(agentId: String, request: ProactiveNotesUpdate) async throws -> ProactiveNotes {
+        try await http.put("/v1/agents/\(proactivePathComponent(agentId))/proactivity/notes", body: request)
+    }
+
     public func fetchProactiveSettings(agentId: String) async throws -> ProactiveSettingsResponse {
         try await http.get("/v1/agents/\(proactivePathComponent(agentId))/proactivity/settings")
     }

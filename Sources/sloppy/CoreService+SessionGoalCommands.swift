@@ -1,13 +1,15 @@
 import Foundation
 import Protocols
 import SloppyRuntime
+import SloppyMessageContent
 
 /// Explicit slash syntax is handled before model inference on every graphical chat surface.
 extension CoreService {
     func handleSessionGoalCommand(
         agentID: String, sessionID: String, request: AgentSessionPostMessageRequest
     ) async throws -> (response: AgentSessionMessageResponse?, goalID: String?) {
-        let text = request.content.trimmingCharacters(in: .whitespacesAndNewlines)
+        let content = MessageReferences.extract(from: request.content)?.content ?? request.content
+        let text = content.trimmingCharacters(in: .whitespacesAndNewlines)
         let parts = text.split(maxSplits: 1, whereSeparator: { $0.isWhitespace })
         guard parts.first?.lowercased() == "/goal" else { return (nil, nil) }
         guard !request.spawnSubSession else { throw AgentSessionError.invalidPayload }

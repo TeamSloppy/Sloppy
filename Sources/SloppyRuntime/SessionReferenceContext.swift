@@ -1,10 +1,12 @@
 import Foundation
 import Protocols
+import SloppyMessageContent
 
 public enum SessionReferenceContext {
     public static func references(for request: AgentSessionPostMessageRequest) -> [AgentSessionReference] {
         var seen = Set<AgentSessionReference>()
-        return ((request.sessionReferences ?? []) + AgentSessionReference.parseLinks(in: request.content))
+        let content = MessageReferences.extract(from: request.content)?.content ?? request.content
+        return ((request.sessionReferences ?? []) + AgentSessionReference.parseLinks(in: content))
             .filter { seen.insert($0).inserted }
     }
 
@@ -18,7 +20,9 @@ public enum SessionReferenceContext {
                 let detail = try store.loadSession(agentID: reference.agentId, sessionID: reference.sessionId)
                 let messages = detail.events.compactMap(\.message).filter { $0.role != .system }.suffix(6)
                 let recent = messages.map { message in
-                    let text = String(message.segments.compactMap(\.text).joined(separator: "\n").prefix(800))
+                    let text = String(message.segments.compactMap(\.text).map {
+                        message.role == .user ? (MessageReferences.extract(from: $0)?.content ?? $0) : $0
+                    }.joined(separator: "\n").prefix(800))
                     return "\(message.role.rawValue): \(text)"
                 }.joined(separator: "\n")
                 block = """

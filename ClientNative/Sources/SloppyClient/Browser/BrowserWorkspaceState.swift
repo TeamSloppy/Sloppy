@@ -334,6 +334,15 @@ final class BrowserWorkspaceState {
         persist()
     }
 
+    #if os(macOS)
+    func openChatWebLink(_ url: URL) -> Bool {
+        guard let url = BrowserSearchEngine.websiteURL(url) else { return false }
+        isSearchPresented = false
+        open(url, inNewTab: true)
+        return true
+    }
+    #endif
+
     func open(_ url: URL, inNewTab: Bool) {
         guard let url = BrowserSearchEngine.websiteURL(url) else { return }
         isBrowsing = true

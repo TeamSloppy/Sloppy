@@ -5,6 +5,7 @@ import ACPModel
 import Logging
 import Protocols
 import SloppyRuntime
+import SloppyMessageContent
 
 enum AgentSessionStreamDelta {
     static func extract(previous: String, snapshot: String) -> String {
@@ -559,7 +560,9 @@ actor AgentSessionOrchestrator {
             throw OrchestratorError.storageFailure
         }
 
-        let content = effectiveRequest.content.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawContent = effectiveRequest.content.trimmingCharacters(in: .whitespacesAndNewlines)
+        let messageReferences = MessageReferences.extract(from: rawContent)
+        let content = messageReferences?.content ?? rawContent
         guard recovery != nil || !content.isEmpty || !effectiveRequest.attachments.isEmpty else {
             throw OrchestratorError.invalidPayload
         }
@@ -678,8 +681,8 @@ actor AgentSessionOrchestrator {
         }
 
         var userSegments: [AgentMessageSegment] = []
-        if !content.isEmpty {
-            userSegments.append(.init(kind: .text, text: content))
+        if !rawContent.isEmpty {
+            userSegments.append(.init(kind: .text, text: rawContent))
         }
         userSegments += attachments.map { attachment in
             .init(kind: .attachment, attachment: attachment)
@@ -772,7 +775,9 @@ actor AgentSessionOrchestrator {
                 events: (try? sessionStore.loadSession(agentID: agentID, sessionID: sessionID).events) ?? []
             )
         }
-        let installedSkills = requestMode == .auto ? loadInstalledSkills(agentID: agentID) : []
+        let references = messageReferences?.references ?? []
+        let installedSkills = requestMode == .auto || references.contains { $0.kind == .skill }
+            ? loadInstalledSkills(agentID: agentID) : []
         let autoRouteCatalog = requestMode == .auto
             ? AutoRouteCatalog.markdown(installedSkills: installedSkills)
             : nil
@@ -782,7 +787,22 @@ actor AgentSessionOrchestrator {
         )
 
         let referenceContext = SessionReferenceContext.build(request: effectiveRequest, store: sessionStore)
-        let turnContext = [additionalContext, peerOrigin?.context, referenceContext.isEmpty ? nil : referenceContext]
+        let mentionContext = AgentSessionMessageReferenceContext.build(
+            references, agentID: agentID, projectID: summary.projectId,
+            invocableSkillIDs: Set(installedSkills.filter(\.userInvocable).map(\.id))
+        )
+        let canvasContext: String?
+        if summary.linkedWorkspaceIds.isEmpty {
+            canvasContext = nil
+        } else {
+            let ids = summary.linkedWorkspaceIds.map { String(reflecting: $0) }.joined(separator: ", ")
+            canvasContext = """
+            Canvases attached to this chat: \(ids).
+            Use workspace.get and workspace.elements.query before editing the relevant canvas. Apply edits through workspace.transaction.apply.
+            """
+        }
+        let turnContext = [additionalContext, peerOrigin?.context, mentionContext, canvasContext,
+                           referenceContext.isEmpty ? nil : referenceContext]
             .compactMap { $0 }.joined(separator: "\n\n")
         let runtimeContentWithAttachments = runtimeContentWithAttachmentContext(
             agentID: agentID,
@@ -899,7 +919,7 @@ actor AgentSessionOrchestrator {
                     let ledger = SessionActionLedger(events: Array(detail.events.dropFirst(coordinatorEventStart)))
                     let handoffRequired = (runtimeOutcome.selectedAutoRouteMode ?? requestMode) == .build || (runtimeOutcome.selectedAutoRouteMode ?? requestMode) == .debug
                     guard runtimeOutcome.completionRecord?.watchID == nil,
-                          !ledger.actions.contains(where: { LongChatCoordinatorPolicy.isExecutionHandoff($0.tool) && $0.ok == true }) else { break }
+                          !ledger.actions.contains(where: { LongChatCoordinatorPolicy.satisfiesExecution($0.tool) && $0.ok == true }) else { break }
                     let failure = ledger.repairableFailure
                     guard failure != nil || (handoffRequired && !ledger.actions.contains(where: { $0.ok == false })) else { break }
                     let recovered = await postNativeMessage(
@@ -922,7 +942,7 @@ actor AgentSessionOrchestrator {
                     let currentLedger = SessionActionLedger(events: Array(detail.events.dropFirst(coordinatorEventStart)))
                     let handoffRequired = (runtimeOutcome.selectedAutoRouteMode ?? requestMode) == .build || (runtimeOutcome.selectedAutoRouteMode ?? requestMode) == .debug
                     coordinatorHandoffFailed = handoffRequired && runtimeOutcome.completionRecord?.watchID == nil
-                        && !currentLedger.actions.contains { LongChatCoordinatorPolicy.isExecutionHandoff($0.tool) && $0.ok == true }
+                        && !currentLedger.actions.contains { LongChatCoordinatorPolicy.satisfiesExecution($0.tool) && $0.ok == true }
                     coordinatorHandoffError = currentLedger.actions.reversed()
                         .filter { LongChatCoordinatorPolicy.isExecutionHandoff($0.tool) }
                         .compactMap(\.error).first
@@ -1676,21 +1696,21 @@ actor AgentSessionOrchestrator {
     static func requestByApplyingOneShotModeCommand(
         _ request: AgentSessionPostMessageRequest
     ) -> AgentSessionPostMessageRequest {
-        guard let command = oneShotModeCommand(request.content), !command.message.isEmpty else {
-            return request
+        let decoded = MessageReferences.extract(from: request.content)
+        let content = decoded?.content ?? request.content
+        guard let command = oneShotModeCommand(content), !command.message.isEmpty else { return request }
+        let tail = content.range(of: command.message, options: [.backwards, .literal])
+        let start = tail?.lowerBound.utf16Offset(in: content) ?? 0
+        let references = (decoded?.references ?? []).compactMap { reference -> MessageReference? in
+            guard reference.start >= start else { return nil }
+            var reference = reference
+            reference.start -= start
+            return reference
         }
-        return AgentSessionPostMessageRequest(
-            userId: request.userId,
-            content: command.message,
-            attachments: request.attachments,
-            spawnSubSession: request.spawnSubSession,
-            reasoningEffort: request.reasoningEffort,
-            selectedModel: request.selectedModel,
-            mode: command.mode,
-            clientMessageId: request.clientMessageId,
-            sessionReferences: request.sessionReferences,
-            supportsA2UI: request.supportsA2UI
-        )
+        var result = request
+        result.content = MessageReferences.attaching(references, to: command.message)
+        result.mode = command.mode
+        return result
     }
 
     private static func recoverySourceSessionID(from detail: AgentSessionDetail) -> String? {
@@ -3380,16 +3400,6 @@ actor AgentSessionOrchestrator {
             }
         }
 
-        if let detail = try? sessionStore.loadSession(agentID: agentID, sessionID: sessionID),
-           let workspaceID = detail.summary.workspaceId?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !workspaceID.isEmpty {
-            bootstrapContent += """
-
-            You are working inside Sloppy canvas workspace `\(workspaceID)`.
-            Use the `workspace.get` and `workspace.elements.query` tools before mutating content.
-            Apply canvas changes through atomic `workspace.transaction.apply` calls and keep all changes scoped to this workspace.
-            """
-        }
 
         logger.debug(
             "Session bootstrap prompt prepared",

@@ -4,6 +4,32 @@ import SloppyFeatureChat
 
 @MainActor
 extension MainViewModel {
+    func openSourceAttachment(_ attachment: ChatAttachment, from chat: ChatScreenViewModel) {
+        guard let agentID = chat.selectedAgent?.id, let sessionID = chat.selectedSessionId else { return }
+        workspaceDockState.openSourceFile(
+            .init(path: attachment.name), apiClient: SloppyAPIClient(endpoint: chat.sessionEndpoint),
+            scope: .attachment(agentID: agentID, sessionID: sessionID, id: attachment.id, mimeType: attachment.mimeType)
+        )
+    }
+
+    func openCanvasInSidePanel(_ canvas: CanvasWorkspaceSummary, endpoint: SloppyInstanceEndpoint) {
+        let dock = workspaceDockState
+        if let tab = dock.tabs.first(where: {
+            $0.canvas?.selectedWorkspaceID == canvas.id && $0.canvas?.endpoint == endpoint
+        }) {
+            dock.select(tab)
+            return
+        }
+        let model = CanvasWorkspaceViewModel(
+            apiClient: SloppyAPIClient(endpoint: endpoint),
+            makeChat: { [weak self] context in
+                self?.makeStandaloneChatViewModel(endpoint: endpoint, workspaceContext: context)
+            }
+        )
+        model.openWorkspace(canvas)
+        dock.openCanvas(model)
+    }
+
     func openWorkerSessionInSidePanel(_ session: ChatSessionSummary, from chat: ChatScreenViewModel) {
         let state = selectedTabID.flatMap { tabStates[$0] }
         guard state?.chatState?.viewModel === chat

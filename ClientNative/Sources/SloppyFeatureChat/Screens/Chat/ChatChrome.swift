@@ -25,7 +25,7 @@ struct ChatChrome: View {
 
     var body: some View {
         Group {
-            if idiom == .phone {
+            if idiom == .phone && !usesCompactLayout {
                 chromeLayout(contentWidth: phoneContentWidth)
             } else {
                 GeometryReader { proxy in
@@ -52,9 +52,11 @@ struct ChatChrome: View {
                     VStack(spacing: 12) {
                         Image(systemName: "bubble.left.and.bubble.right")
                             .font(.system(size: 32, weight: .light))
-                        Text("Ask about a page")
+                        Text(viewModel.workspaceContext == nil ? "Ask about a page" : "Ask about this canvas")
                             .font(.callout)
-                        Text("Add a page or select text to give your agent context.")
+                        Text(viewModel.workspaceContext == nil
+                             ? "Add a page or select text to give your agent context."
+                             : "Describe what you’d like to add or change.")
                             .font(.caption)
                             .multilineTextAlignment(.center)
                     }
@@ -123,7 +125,8 @@ struct ChatChrome: View {
     }
 
     private func contentWidth(for availableWidth: CGFloat) -> CGFloat {
-        let horizontalInset = idiom == .phone ? theme.spacing.s * 2 : theme.spacing.l * 2
+        let horizontalInset = usesCompactLayout ? theme.spacing.m * 2
+            : idiom == .phone ? theme.spacing.s * 2 : theme.spacing.l * 2
 #if os(macOS)
         return max(0, min(ChatComposerView.desktopPanelWidth - theme.spacing.s * 2, availableWidth - horizontalInset))
 #else

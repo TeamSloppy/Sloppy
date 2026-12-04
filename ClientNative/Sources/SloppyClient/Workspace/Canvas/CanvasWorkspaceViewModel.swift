@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import SloppyClientCore
+import SloppyFeatureChat
 
 enum MainContentMode: String {
     case coding
@@ -13,6 +14,12 @@ private struct CanvasWorkspaceTarget: Equatable {
     var projectName: String?
 }
 
+#if os(macOS)
+enum CanvasWorkspacePanel: Equatable {
+    case layers, agent
+}
+#endif
+
 @Observable
 @MainActor
 final class CanvasWorkspaceViewModel {
@@ -21,13 +28,12 @@ final class CanvasWorkspaceViewModel {
     static let personalWorkspaceName = "Personal"
 
     private let apiClient: SloppyAPIClient
+    var endpoint: SloppyInstanceEndpoint { apiClient.endpoint }
     private let apiBaseURL: URL
     private let dashboardBaseURL: URL
     private var target: CanvasWorkspaceTarget?
     private var resolutionID = UUID()
-    @ObservationIgnored private var socketManager: SessionSocketManager?
-    @ObservationIgnored private var streamTask: Task<Void, Never>?
-    @ObservationIgnored private var streamedSessionID: String?
+    @ObservationIgnored private let makeChat: (@MainActor (ChatWorkspaceContext) -> ChatScreenViewModel?)?
 
     private(set) var projects: [APIProjectRecord] = []
     private(set) var workspaces: [CanvasWorkspaceSummary] = []
@@ -36,24 +42,29 @@ final class CanvasWorkspaceViewModel {
     private(set) var projectID: String?
     private(set) var projectName: String?
     private(set) var url: URL?
-    private(set) var title = "Workspaces"
+    private(set) var title = "Canvases"
     private(set) var isResolving = false
     private(set) var libraryError: String?
     private(set) var pageReloadToken = 0
     private(set) var document: CanvasWorkspaceDocument?
-    private(set) var agents: [APIAgentRecord] = []
-    private(set) var selectedAgentID: String?
-    private(set) var activeSessionID: String?
-    private(set) var messages: [ChatMessage] = []
+    private(set) var chat: ChatScreenViewModel?
     private(set) var widgetHTML: [String: String] = [:]
     private(set) var isLoadingDocument = false
-    private(set) var isSendingPrompt = false
     private(set) var editorStatus = "Ready"
-    private(set) var streamingMessageID: String?
-    private(set) var chatScrollToken = 0
+
+    var isSendingPrompt: Bool {
+        guard let chat else { return false }
+        return chat.isSending || chat.isAwaitingAgentResponse
+    }
+
+    #if os(macOS)
+    var visiblePanel: CanvasWorkspacePanel?
+    var isMiniMapPresented = false
+    #else
     var isInspectorPresented = true
     var isLayersPanelPresented = true
     var isMiniMapPresented = true
+    #endif
     var selectedElementID: String?
     var isLoadingPage = false
     var pageError: String?
@@ -63,7 +74,7 @@ final class CanvasWorkspaceViewModel {
     }
 
     var libraryTitle: String {
-        projectID == nil ? "Personal Workspaces" : "Project Workspaces"
+        projectID == nil ? "Personal Canvases" : "Project Canvases"
     }
 
     var librarySubtitle: String {
@@ -79,11 +90,13 @@ final class CanvasWorkspaceViewModel {
     init(
         baseURL: URL? = nil,
         dashboardBaseURL: URL? = nil,
-        apiClient: SloppyAPIClient? = nil
+        apiClient: SloppyAPIClient? = nil,
+        makeChat: (@MainActor (ChatWorkspaceContext) -> ChatScreenViewModel?)? = nil
     ) {
         let resolvedAPIBaseURL = baseURL ?? apiClient?.baseURL ?? Self.defaultAPIBaseURL
         self.apiClient = apiClient ?? SloppyAPIClient(baseURL: resolvedAPIBaseURL)
         self.apiBaseURL = resolvedAPIBaseURL
+        self.makeChat = makeChat
         self.dashboardBaseURL = dashboardBaseURL ?? Self.defaultDashboardBaseURL
     }
 
@@ -193,6 +206,22 @@ final class CanvasWorkspaceViewModel {
     }
 
     func openWorkspace(_ workspace: CanvasWorkspaceSummary) {
+        if selectedWorkspaceID != workspace.id {
+            chat?.closeSession()
+            document = nil
+            selectedElementID = nil
+            editorStatus = "Ready"
+            let context = ChatWorkspaceContext(id: workspace.id, title: workspace.title, projectId: workspace.projectId)
+            chat = makeChat?(context) ?? ChatScreenViewModel(
+                apiClient: apiClient,
+                cacheStore: ClientCacheStore(namespace: apiClient.endpoint.cacheNamespace),
+                settings: ClientSettings(),
+                connectionMonitor: ConnectionMonitor(baseURL: apiBaseURL),
+                restoresLastSession: false,
+                workspaceContext: context,
+                onOpenSettings: { _ in }
+            )
+        }
         selectedWorkspaceID = workspace.id
         title = workspace.title
         pageError = nil
@@ -214,10 +243,8 @@ final class CanvasWorkspaceViewModel {
         pageError = nil
         isLoadingPage = false
         document = nil
-        activeSessionID = nil
-        messages = []
-        streamingMessageID = nil
-        stopSessionStream()
+        chat?.closeSession()
+        chat = nil
     }
 
     func retry() async {
@@ -233,26 +260,39 @@ final class CanvasWorkspaceViewModel {
         await apiClient.currentAccessToken()
     }
 
-    func selectAgent(_ id: String) {
-        selectedAgentID = id
+    #if os(macOS)
+    func togglePanel(_ panel: CanvasWorkspacePanel) {
+        visiblePanel = visiblePanel == panel ? nil : panel
+    }
+    #endif
+
+    func showAgentChat(focusComposer: Bool = false) {
+        #if os(macOS)
+        visiblePanel = .agent
+        #else
+        isInspectorPresented = true
+        #endif
+        if focusComposer { chat?.requestComposerFocus() }
     }
 
-    func loadNativeEditor() async {
+    func loadNativeEditor(showsLoading: Bool = true) async {
         guard let workspaceID = selectedWorkspaceID else { return }
-        isLoadingDocument = true
-        pageError = nil
-        defer { isLoadingDocument = false }
+        if showsLoading {
+            isLoadingDocument = true
+            pageError = nil
+        }
+        defer {
+            if showsLoading, selectedWorkspaceID == workspaceID { isLoadingDocument = false }
+        }
         do {
-            async let nextDocument = apiClient.fetchCanvasWorkspaceDocument(workspaceId: workspaceID)
-            async let nextAgents = apiClient.fetchAgents()
-            document = try await nextDocument
-            agents = try await nextAgents.filter { $0.isSystem != true }
-            if selectedAgentID == nil {
-                selectedAgentID = agents.first?.id
+            let nextDocument = try await apiClient.fetchCanvasWorkspaceDocument(workspaceId: workspaceID)
+            guard selectedWorkspaceID == workspaceID else { return }
+            if nextDocument.revision >= (document?.revision ?? 0) {
+                document = nextDocument
+                await loadWidgetArtifacts()
             }
-            await loadWidgetArtifacts()
         } catch {
-            pageError = error.localizedDescription
+            if showsLoading, selectedWorkspaceID == workspaceID { pageError = error.localizedDescription }
         }
     }
 
@@ -352,241 +392,16 @@ final class CanvasWorkspaceViewModel {
         return Data(base64Encoded: encoded)
     }
 
-    func sendPrompt(
+    func sendRegionPrompt(
         _ prompt: String,
-        regionAction: CanvasRegionAgentAction? = nil,
-        regionPNG: Data? = nil
-    ) async {
-        let content = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !content.isEmpty,
-              let agentID = selectedAgentID,
-              let workspaceID = selectedWorkspaceID,
-              !isSendingPrompt else { return }
-        isSendingPrompt = true
-        isInspectorPresented = true
-        editorStatus = "Starting agent session…"
-        defer { isSendingPrompt = false }
-        do {
-            let sessionID: String
-            if let activeSessionID {
-                sessionID = activeSessionID
-            } else {
-                let session = try await apiClient.createAgentSession(
-                    agentId: agentID,
-                    title: title,
-                    projectId: projectID,
-                    workspaceId: workspaceID
-                )
-                activeSessionID = session.id
-                sessionID = session.id
-            }
-            await startSessionStream(agentID: agentID, sessionID: sessionID)
-            let submittedContent = regionAction?.agentPrompt(userPrompt: content) ?? content
-            let attachments: [ChatAttachmentUpload] = regionPNG.map { data in
-                [ChatAttachmentUpload(
-                    name: "canvas-selection.png",
-                    mimeType: "image/png",
-                    sizeBytes: data.count,
-                    contentBase64: data.base64EncodedString()
-                )]
-            } ?? []
-            appendMessage(ChatMessage(
-                id: "optimistic-user-\(UUID().uuidString)",
-                role: .user,
-                segments: [.init(kind: .text, text: content)]
-            ))
-            beginStreamingAssistantMessage(sessionID: sessionID)
-            editorStatus = "Agent is working…"
-            _ = try await apiClient.postSessionMessage(
-                agentId: agentID,
-                sessionId: sessionID,
-                content: submittedContent,
-                userId: "apple-client",
-                attachments: attachments
-            )
-            await refreshSession()
-            await loadNativeEditor()
-        } catch {
-            removeStreamingAssistantMessage()
-            editorStatus = "Agent run failed"
-            pageError = error.localizedDescription
-        }
-    }
-
-    func refreshSession() async {
-        guard let agentID = selectedAgentID, let sessionID = activeSessionID else { return }
-        if let detail = try? await apiClient.fetchAgentSession(agentId: agentID, sessionId: sessionID) {
-            reconcileMessages(with: detail.messages)
-        }
-    }
-
-    private func startSessionStream(agentID: String, sessionID: String) async {
-        guard streamedSessionID != sessionID || streamTask == nil else { return }
-        stopSessionStream()
-
-        let manager = SessionSocketManager(
-            endpoint: apiClient.endpoint,
-            agentId: agentID,
-            sessionId: sessionID
-        )
-        socketManager = manager
-        streamedSessionID = sessionID
-        let stream = await manager.connect()
-        streamTask = Task { @MainActor [weak self] in
-            defer { Task { await manager.disconnect() } }
-            for await update in stream {
-                guard let self, self.activeSessionID == sessionID else { return }
-                await self.handleStreamUpdate(update, agentID: agentID, sessionID: sessionID)
-            }
-        }
-    }
-
-    private func stopSessionStream() {
-        streamTask?.cancel()
-        streamTask = nil
-        streamedSessionID = nil
-        if let socketManager {
-            Task { await socketManager.disconnect() }
-        }
-        socketManager = nil
-    }
-
-    private func handleStreamUpdate(
-        _ update: ChatStreamUpdate,
-        agentID: String,
-        sessionID: String
-    ) async {
-        switch update.kind {
-        case .sessionReady:
-            if !isSendingPrompt {
-                await refreshSession()
-            }
-        case .sessionDelta:
-            if let delta = update.messageText, !delta.isEmpty {
-                appendStreamingText(delta, sessionID: sessionID)
-            }
-        case .sessionEvent:
-            if let message = update.message {
-                upsertStreamMessage(message)
-            }
-            if let status = update.streamEvent?.runStatus {
-                handleRunStatus(status, sessionID: sessionID)
-            }
-        case .sessionClosed, .sessionError:
-            if let error = update.errorText, !error.isEmpty {
-                pageError = error
-            }
-            removeStreamingAssistantMessage(ifEmptyOnly: true)
-        case .heartbeat:
-            break
-        }
-    }
-
-    private func handleRunStatus(_ status: ChatRunStatusEvent, sessionID: String) {
-        if status.stage.isWorking {
-            if streamingMessageID == nil {
-                beginStreamingAssistantMessage(sessionID: sessionID)
-            }
-            if status.stage == .responding,
-               let text = status.expandedText,
-               !text.isEmpty {
-                replaceStreamingText(text, sessionID: sessionID)
-            }
-            editorStatus = status.label
-            return
-        }
-
-        switch status.stage {
-        case .done:
-            editorStatus = "Agent run completed"
-            Task {
-                await refreshSession()
-                await loadNativeEditor()
-            }
-        case .paused:
-            editorStatus = status.label
-        case .interrupted:
-            editorStatus = "Agent run interrupted"
-        case .thinking, .searching, .responding:
-            break
-        }
-        removeStreamingAssistantMessage(ifEmptyOnly: true)
-    }
-
-    private func beginStreamingAssistantMessage(sessionID: String) {
-        guard streamingMessageID == nil else { return }
-        let id = "streaming-assistant-\(sessionID)"
-        streamingMessageID = id
-        appendMessage(ChatMessage(id: id, role: .assistant, segments: [.init(kind: .text, text: "")]))
-    }
-
-    private func appendStreamingText(_ text: String, sessionID: String) {
-        if streamingMessageID == nil {
-            beginStreamingAssistantMessage(sessionID: sessionID)
-        }
-        guard let streamingMessageID,
-              let index = messages.firstIndex(where: { $0.id == streamingMessageID }) else { return }
-        let accumulated = messages[index].textContent + text
-        messages[index].segments = [.init(kind: .text, text: accumulated)]
-        chatScrollToken += 1
-    }
-
-    private func replaceStreamingText(_ text: String, sessionID: String) {
-        if streamingMessageID == nil {
-            beginStreamingAssistantMessage(sessionID: sessionID)
-        }
-        guard let streamingMessageID,
-              let index = messages.firstIndex(where: { $0.id == streamingMessageID }) else { return }
-        messages[index].segments = [.init(kind: .text, text: text)]
-        chatScrollToken += 1
-    }
-
-    private func upsertStreamMessage(_ message: ChatMessage) {
-        if message.role == .assistant,
-           !message.textContent.isEmpty,
-           let streamingMessageID {
-            messages.removeAll { $0.id == streamingMessageID }
-            self.streamingMessageID = nil
-        } else if message.role == .user {
-            messages.removeAll { $0.id.hasPrefix("optimistic-user-") }
-        }
-        if let index = messages.firstIndex(where: { $0.id == message.id }) {
-            messages[index] = message
-        } else {
-            messages.append(message)
-        }
-        chatScrollToken += 1
-    }
-
-    private func appendMessage(_ message: ChatMessage) {
-        messages.append(message)
-        chatScrollToken += 1
-    }
-
-    private func removeStreamingAssistantMessage(ifEmptyOnly: Bool = false) {
-        guard let streamingMessageID,
-              let message = messages.first(where: { $0.id == streamingMessageID }),
-              !ifEmptyOnly || message.textContent.isEmpty else { return }
-        messages.removeAll { $0.id == streamingMessageID }
-        self.streamingMessageID = nil
-        chatScrollToken += 1
-    }
-
-    private func reconcileMessages(with serverMessages: [ChatMessage]) {
-        let streamingMessage = messages.first { $0.id == streamingMessageID }
-        messages = serverMessages
-        if let streamingMessage,
-           !messages.contains(where: { $0.id == streamingMessage.id }) {
-            messages.append(streamingMessage)
-        }
-        if let finalAssistant = serverMessages.last(where: {
-            $0.role == .assistant && !$0.textContent.isEmpty
-        }), let streamingMessageID,
-           finalAssistant.createdAt >= (messages.first(where: { $0.id == streamingMessageID })?.createdAt ?? .distantFuture) {
-            messages.removeAll { $0.id == streamingMessageID }
-            self.streamingMessageID = nil
-        }
-        chatScrollToken += 1
+        action: CanvasRegionAgentAction,
+        pngData: Data
+    ) async -> Bool {
+        guard let chat else { return false }
+        showAgentChat()
+        await chat.waitForInitialData()
+        guard self.chat === chat else { return false }
+        return chat.sendCanvasSelection(action.agentPrompt(userPrompt: prompt), pngData: pngData)
     }
 
     private func commit(_ operations: [CanvasWorkspaceOperation], summary: String) async {

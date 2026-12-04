@@ -172,6 +172,9 @@ extension ChatScreenViewModel {
         }
 
         let resolvedAgentId = agentId ?? selectedAgent?.id ?? "none"
+        if let workspaceContext {
+            return "workspace-draft:\(workspaceContext.id):\(resolvedAgentId)"
+        }
         return "draft:\(resolvedAgentId):\(projectId ?? "-"):\(taskId ?? "-")"
     }
 }

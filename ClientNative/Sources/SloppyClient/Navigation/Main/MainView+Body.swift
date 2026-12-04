@@ -50,6 +50,7 @@ extension MainView {
         .environment(\.chatComposerReferenceOpenHandler, { reference, chat in
             viewModel.openComposerReference(reference, from: chat)
         })
+        .environment(\.openCanvasInSidePanel, viewModel.openCanvasInSidePanel)
         .onChange(of: attentionScenePhase) { _, _ in browserWorkspace.checkpoint() }
         .onDisappear { browserWorkspace.checkpoint() }
         .task(id: attentionScenePhase) {
@@ -172,9 +173,9 @@ extension MainView {
                         Button {
                             returnToCanvasWorkspaceLibrary()
                         } label: {
-                            Label("Workspaces", systemImage: "chevron.left")
+                            Label("Canvases", systemImage: "chevron.left")
                         }
-                        .help("Back to Workspaces")
+                        .help("Back to Canvases")
                         .accessibilityIdentifier("canvas-workspace-back")
                     }
                 }

@@ -397,6 +397,7 @@ struct WorkspaceWebView: UIViewRepresentable {
         func open(_ address: String) {
             guard let url = WorkspaceBrowserAddress.resolve(address) else { return }
             viewModel?.lastError = nil
+            viewModel?.navigationErrorBanner.clear()
             webView?.load(URLRequest(url: url))
         }
         func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
@@ -441,6 +442,7 @@ struct WorkspaceWebView: UIViewRepresentable {
         func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
             viewModel?.textSelection.dismiss()
             viewModel?.lastError = nil
+            viewModel?.navigationErrorBanner.clear()
             viewModel?.isLoading = true
         }
 
@@ -451,12 +453,18 @@ struct WorkspaceWebView: UIViewRepresentable {
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
             guard !WorkspaceBrowserNavigationFailure.isCancellation(error) else { syncLoading(); return }
             viewModel?.lastError = WorkspaceBrowserNavigationFailure.message(for: error)
+            if !WorkspaceBrowserNavigationFailure.isCancellation(error) {
+                viewModel?.navigationErrorBanner.present(BrowserNavigationDiagnostic(error))
+            }
             finishNavigation(webView)
         }
 
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
             guard !WorkspaceBrowserNavigationFailure.isCancellation(error) else { syncLoading(); return }
             viewModel?.lastError = WorkspaceBrowserNavigationFailure.message(for: error)
+            if !WorkspaceBrowserNavigationFailure.isCancellation(error) {
+                viewModel?.navigationErrorBanner.present(BrowserNavigationDiagnostic(error))
+            }
             finishNavigation(webView)
         }
 

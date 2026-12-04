@@ -213,14 +213,17 @@ extension CoreService {
             type: .inputResponse,
             inputResponse: response
         )
+        let summaryMessageID = UUID().uuidString
         let summaryEvent = AgentSessionEvent(
             agentId: normalizedAgentID,
             sessionId: normalizedSessionID,
             type: .message,
             message: AgentSessionMessage(
+                id: summaryMessageID,
                 role: .user,
                 segments: [.init(kind: .text, text: summaryText)],
-                userId: response.userId
+                userId: response.userId,
+                inputRequestId: inputRequest.id
             )
         )
         let appendedSummary = try sessionStore.appendEvents(
@@ -256,8 +259,10 @@ extension CoreService {
             request: AgentSessionPostMessageRequest(
                 userId: longChatParent(of: normalizedSessionID)?.0.userId ?? response.userId,
                 content: resumePromptText(request: inputRequest, response: response),
-                mode: inputRequestChatMode(inputRequest)
+                mode: inputRequestChatMode(inputRequest),
+                clientMessageId: summaryMessageID
             ),
+            userMessageAlreadyPersisted: true,
             systemDelivery: true
         )
     }

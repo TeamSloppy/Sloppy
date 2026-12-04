@@ -49,10 +49,16 @@ public final class ChatTranscriptState {
 
         let visibleAnchorID = messages.first?.id
         // An older page must not roll back a card or response already updated by SSE.
-        let updates: [ChatMessage.ID: ChatMessage] = revealingEarlier ? [:]
-            : Dictionary(newMessages.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
+        let updates = Dictionary(
+            newMessages.filter { !revealingEarlier || $0.inputExchange?.response != nil }.map { ($0.id, $0) },
+            uniquingKeysWith: { _, latest in latest }
+        )
         var existingIDs = Set(allMessages.map(\.id))
-        var merged = allMessages.map { updates[$0.id] ?? $0 }
+        var merged = allMessages.map { message in
+            guard let update = updates[message.id] else { return message }
+            if message.inputExchange?.response != nil, update.inputExchange?.response == nil { return message }
+            return update
+        }
         var nextMessageID: ChatMessage.ID?
         // Several events can share a timestamp. Insert recovered messages at
         // their history anchors before sorting, rather than after every live row.
@@ -113,6 +119,24 @@ public final class ChatTranscriptState {
             allMessages.append(message)
         }
         refreshVisibleMessages()
+    }
+
+    func recordInputRequest(_ request: ChatPlanInputRequest, at date: Date) {
+        let message = ChatInputExchange(request: request).message(at: date)
+        guard !allMessages.contains(where: { $0.id == message.id }) else { return }
+        reconcile(with: [message])
+    }
+
+    @discardableResult
+    func recordInputResponse(_ response: ChatPlanInputResponse) -> Bool {
+        let id = ChatInputExchange.messageID(for: response.requestId)
+        guard let index = allMessages.firstIndex(where: { $0.id == id }),
+              var exchange = allMessages[index].inputExchange else { return false }
+        guard exchange.response != response else { return true }
+        exchange.response = response
+        allMessages[index].inputExchange = exchange
+        refreshVisibleMessages()
+        return true
     }
 
     func replaceStreamingAssistant(messageId: String, with message: ChatMessage) {

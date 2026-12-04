@@ -1,8 +1,10 @@
 import SwiftUI
+import SloppyClientCore
 import SloppyClientUI
 
 extension EnvironmentValues {
     @Entry var canvasWorkspaceToolbarEnabled = true
+    @Entry var openCanvasInSidePanel: (@MainActor (CanvasWorkspaceSummary, SloppyInstanceEndpoint) -> Void)? = nil
 }
 
 @MainActor
@@ -30,9 +32,13 @@ struct CanvasWorkspaceSurface: View {
             CanvasWorkspaceEditorView(viewModel: viewModel)
 
             if viewModel.isLoadingDocument {
-                LoadingSkeleton("Loading workspace…", style: .detail)
+                LoadingSkeleton("Loading canvas…", style: .detail)
+                    #if os(macOS)
+                    .desktopPanel()
+                    #else
                     .background(.regularMaterial)
-                    .accessibilityLabel("Loading workspace")
+                    #endif
+                    .accessibilityLabel("Loading canvas")
             }
 
             if let error = viewModel.pageError {
@@ -40,7 +46,7 @@ struct CanvasWorkspaceSurface: View {
                     Image(systemName: "wifi.exclamationmark")
                         .font(.system(size: 28))
                         .foregroundStyle(Color.accentColor)
-                    Text("Workspace unavailable")
+                    Text("Canvas unavailable")
                         .font(.headline)
                     Text(error)
                         .font(.caption)
@@ -53,16 +59,24 @@ struct CanvasWorkspaceSurface: View {
                         }
                         Button("Retry") {
                             Task {
+                                #if os(macOS)
+                                await viewModel.loadNativeEditor()
+                                #else
                                 await viewModel.retry()
+                                #endif
                             }
                         }
-                        .buttonStyle(.borderedProminent)
+                        .appPrimaryButton()
                     }
                 }
                 .frame(maxWidth: 360)
                 .padding(24)
+                #if os(macOS)
+                .desktopPanel()
+                #else
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .shadow(radius: 18)
+                #endif
             }
         }
     }

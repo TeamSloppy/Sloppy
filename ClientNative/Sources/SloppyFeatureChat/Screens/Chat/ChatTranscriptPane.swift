@@ -42,6 +42,10 @@ struct ChatTranscriptPane: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.chatTextSelectionActions) private var textSelectionActions
     @Environment(\.chatFileOpenHandler) private var fileOpenHandler
+    #if os(macOS)
+    @Environment(\.chatWebLinkOpenHandler) private var webLinkOpenHandler
+    #endif
+    @Environment(\.chatComposerReferenceOpenHandler) private var referenceOpenHandler
     @Environment(\.workingTreeReviewHandler) private var reviewHandler
     @State private var uiPanelHeight: CGFloat = 0
     @State private var isAtBottom = true
@@ -176,16 +180,30 @@ struct ChatTranscriptPane: View {
                 bottomSpacing = 0
             }
 
-            let entryMessageIDs = entry.messageIDs.intersection(activeRunMessageIDs)
-            items.append(ChatTranscriptNativeItem(
-                id: "entry:\(entry.id)",
-                content: .entry(
-                    entry,
-                    bottomSpacing: bottomSpacing,
-                    activeMessageIDs: entryMessageIDs,
-                    providerRecoveryMessageIDs: entryProviderRecoveryMessageIDs(entry)
-                )
-            ))
+            if case .message(let message) = entry, let exchange = message.inputExchange {
+                let isActive = inputRequest?.id == exchange.request.id && exchange.response == nil
+                items.append(ChatTranscriptNativeItem(
+                    id: "entry:\(entry.id)",
+                    content: .inputExchange(
+                        exchange,
+                        isActive: isActive,
+                        isSubmitting: isActive && isSubmittingInputResponse,
+                        errorMessage: isActive ? inputRequestErrorMessage : nil,
+                        bottomSpacing: bottomSpacing
+                    )
+                ))
+            } else {
+                let entryMessageIDs = entry.messageIDs.intersection(activeRunMessageIDs)
+                items.append(ChatTranscriptNativeItem(
+                    id: "entry:\(entry.id)",
+                    content: .entry(
+                        entry,
+                        bottomSpacing: bottomSpacing,
+                        activeMessageIDs: entryMessageIDs,
+                        providerRecoveryMessageIDs: entryProviderRecoveryMessageIDs(entry)
+                    )
+                ))
+            }
             previousEntryDate = entry.createdAt
         }
 
@@ -199,16 +217,6 @@ struct ChatTranscriptPane: View {
             items.append(ChatTranscriptNativeItem(
                 id: "thinking-indicator",
                 content: .thinking(label: runStatusLabel, details: runStatusDetails)
-            ))
-        }
-        if let inputRequest {
-            items.append(ChatTranscriptNativeItem(
-                id: "input-request:\(inputRequest.id)",
-                content: .inputRequest(
-                    request: inputRequest,
-                    isSubmitting: isSubmittingInputResponse,
-                    errorMessage: inputRequestErrorMessage
-                )
             ))
         }
         return items
@@ -306,7 +314,8 @@ struct ChatTranscriptPane: View {
                                 ? onOpenProviderSettings
                                 : nil,
                             onForkFromMessage: { onForkFromMessage(entry.sourceMessage ?? $0) },
-                            segmentIndexOffset: entry.segmentOffset
+                            segmentIndexOffset: entry.segmentOffset,
+                            onOpenReference: { reference in referenceOpenHandler?(reference, viewModel) }
                         )
                     }
                     .frame(minWidth: 0, maxWidth: .infinity)
@@ -340,16 +349,22 @@ struct ChatTranscriptPane: View {
                 ChatThinkingIndicator(label: label, details: details)
                     .padding(.top, theme.spacing.s)
             )
-        case .inputRequest(let request, let isSubmitting, let errorMessage):
+        case .inputExchange(let exchange, let isActive, let isSubmitting, let errorMessage, let bottomSpacing):
             rendered = AnyView(
-                ChatInputRequestView(
-                    request: request,
-                    isSubmitting: isSubmitting,
-                    errorMessage: errorMessage,
-                    onSubmit: onSubmitInputResponse,
-                    onCancel: onCancelInputRequest
-                )
-                .padding(.top, theme.spacing.m)
+                Group {
+                    if isActive {
+                        ChatInputRequestView(
+                            request: exchange.request,
+                            isSubmitting: isSubmitting,
+                            errorMessage: errorMessage,
+                            onSubmit: onSubmitInputResponse,
+                            onCancel: onCancelInputRequest
+                        )
+                    } else {
+                        ChatInputReceiptView(exchange: exchange)
+                    }
+                }
+                .padding(.bottom, bottomSpacing)
             )
         }
         return AnyView(
@@ -362,6 +377,9 @@ struct ChatTranscriptPane: View {
                 .modifier(ChatFileLinkModifier(viewModel: viewModel))
                 .environment(\.chatAttachmentPreviewContext, viewModel.attachmentPreviewContext)
                 .environment(\.chatFileOpenHandler, fileOpenHandler)
+                #if os(macOS)
+                .environment(\.chatWebLinkOpenHandler, webLinkOpenHandler)
+                #endif
                 .environment(\.chatTextSelectionActions, textSelectionActions)
                 .environment(\.workingTreeReviewHandler, reviewHandler)
         )

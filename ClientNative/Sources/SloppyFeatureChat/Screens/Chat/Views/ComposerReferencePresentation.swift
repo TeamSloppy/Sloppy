@@ -1,7 +1,8 @@
-#if os(macOS)
 import Foundation
-import AppKit
 import SloppyClientCore
+
+#if os(macOS)
+import AppKit
 
 @MainActor
 final class ComposerReferenceAttachment: NSTextAttachment {
@@ -36,7 +37,41 @@ final class ComposerReferenceAttachment: NSTextAttachment {
     required init?(coder: NSCoder) { return nil }
 }
 
+#elseif canImport(UIKit)
+import UIKit
+
+@MainActor
+final class ComposerReferenceAttachment: NSTextAttachment {
+    let reference: ChatComposerReference
+
+    init(reference: ChatComposerReference, style: UIKitComposerTextStyle) {
+        self.reference = reference
+        super.init(data: nil, ofType: nil)
+        let font = style.font
+        let color = UIColor.link
+        let label = reference.title as NSString
+        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
+        let size = CGSize(width: min(240, ceil(label.size(withAttributes: attributes).width) + 30),
+                          height: ceil(font.lineHeight) + 4)
+        image = UIGraphicsImageRenderer(size: size).image { _ in
+            color.withAlphaComponent(0.10).setFill()
+            UIBezierPath(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 4).fill()
+            UIImage(systemName: reference.systemImage)?.withTintColor(color, renderingMode: .alwaysOriginal)
+                .draw(in: CGRect(x: 5, y: (size.height - 14) / 2, width: 14, height: 14))
+            label.draw(with: CGRect(x: 24, y: 2, width: size.width - 28, height: size.height),
+                       options: [.truncatesLastVisibleLine], attributes: attributes, context: nil)
+        }
+        accessibilityLabel = reference.title
+        bounds = CGRect(x: 0, y: font.descender - 2, width: size.width, height: size.height)
+    }
+
+    required init?(coder: NSCoder) { return nil }
+}
+#endif
+
+#if os(macOS) || canImport(UIKit)
 /// Converts the native attachment string to wire text without losing UTF-16 offsets.
+@MainActor
 struct ComposerReferenceProjection {
     struct Span {
         let displayRange: NSRange
@@ -44,20 +79,30 @@ struct ComposerReferenceProjection {
     }
     let rawText: String
     let spans: [Span]
+    let references: [ChatComposerReference]
 
     init(_ display: NSAttributedString) {
         var raw = ""
         var spans: [Span] = []
+        var references: [ChatComposerReference] = []
+        var rawOffset = 0
         display.enumerateAttribute(.attachment, in: NSRange(location: 0, length: display.length)) { value, range, _ in
             if let attachment = value as? ComposerReferenceAttachment {
-                raw += attachment.reference.rawText
-                spans.append(.init(displayRange: range, rawLength: attachment.reference.rawText.utf16.count))
+                var reference = attachment.reference
+                if reference.isMessageReference { reference.location = rawOffset }
+                references.append(reference)
+                raw += reference.rawText
+                let length = reference.rawText.utf16.count
+                spans.append(.init(displayRange: range, rawLength: length))
+                rawOffset += length
             } else {
                 raw += (display.string as NSString).substring(with: range)
+                rawOffset += range.length
             }
         }
         rawText = raw
         self.spans = spans
+        self.references = references
     }
 
     func rawOffset(_ displayOffset: Int) -> Int {
@@ -93,6 +138,9 @@ struct ComposerReferenceProjection {
     }
 }
 
+#endif
+
+#if os(macOS)
 @MainActor
 enum ComposerReferencePresentation {
     static func link(for reference: ChatComposerReference) -> String {
@@ -112,6 +160,10 @@ enum ComposerReferencePresentation {
             codeRanges += code.matches(in: raw, range: NSRange(location: 0, length: source.length)).map(\.range)
         }
         for reference in references where !reference.rawText.isEmpty {
+            if reference.isMessageReference {
+                if let range = reference.range(in: raw) { matches.append((NSRange(range, in: raw), reference)) }
+                continue
+            }
             var search = NSRange(location: 0, length: source.length)
             while search.length > 0 {
                 let range = source.range(of: reference.rawText, options: [], range: search)

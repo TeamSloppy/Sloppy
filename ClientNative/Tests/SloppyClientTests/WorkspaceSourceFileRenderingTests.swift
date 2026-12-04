@@ -76,6 +76,70 @@ struct WorkspaceSourceFileRenderingTests {
         try png.write(to: URL(fileURLWithPath: directory).appendingPathComponent(name))
     }
 
+    @Test func commandClickingTranscriptWebLinkOpensItInBrowse() async throws {
+        let server = try BrowserHTTPFixture(html: "<!doctype html><title>Chat link test</title><h1>Opened from chat</h1>")
+        let url = try await server.start()
+        let name = "ChatWebLink.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let browser = BrowserWorkspaceState(defaults: defaults, startsPageMaintenance: false)
+        try server.allowHTTP(in: browser)
+        let previousTab = browser.createBlankTab()
+        browser.isBrowsing = false
+
+        let fixture = SourceFileFixture(content: "")
+        let chat = ChatScreenViewModel(apiClient: fixture.api, cacheStore: ClientCacheStore(path: ":memory:"),
+            settings: ClientSettings(), connectionMonitor: ConnectionMonitor(baseURL: fixture.api.baseURL),
+            responseNotificationScheduler: SourceFileTestNotifications(), onOpenSettings: { _ in })
+        defer { chat.closeSession() }
+        await chat.waitForInitialData()
+        chat.transcript.replaceAll([ChatMessage(id: "web-link", role: .assistant,
+            segments: [.init(kind: .text, text: "[Open the test page](\(url.absoluteString))")])])
+
+        let host = NSHostingView(rootView: ChatWebLinkFixtureView(chat: chat, browser: browser)
+            .environment(\.theme, .sloppyDark).preferredColorScheme(.dark))
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 1080, height: 600),
+            styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        defer { window.orderOut(nil) }
+
+        func linkPoint(in view: NSView) -> (NSTextInteractionView, NSPoint)? {
+            if let overlay = view as? NSTextInteractionView, !overlay.visibleRect.isEmpty {
+                for y in stride(from: overlay.visibleRect.minY + 2, to: overlay.visibleRect.maxY, by: 2) {
+                    for x in stride(from: overlay.visibleRect.minX + 2, to: overlay.visibleRect.maxX, by: 4) {
+                        let point = NSPoint(x: x, y: y)
+                        if overlay.model.url(for: point) == url { return (overlay, point) }
+                    }
+                }
+            }
+            return view.subviews.lazy.compactMap(linkPoint).first
+        }
+        for _ in 0..<100 {
+            host.layoutSubtreeIfNeeded()
+            if linkPoint(in: host) != nil { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let (overlay, point) = try #require(linkPoint(in: host))
+        let click = try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: overlay.convert(point, to: nil),
+            modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+        overlay.mouseDown(with: click)
+
+        try #require(browser.isBrowsing)
+        #expect(browser.tabs.count == 2)
+        #expect(browser.tabs.first?.id == previousTab)
+        #expect(browser.selectedTab?.url == url)
+        let page = try #require(browser.selectedPage)
+        let deadline = ContinuousClock.now + .seconds(10)
+        while page.nativeWebView?.title != "Chat link test" || page.nativeWebView?.isLoading != false {
+            if ContinuousClock.now >= deadline { throw URLError(.timedOut) }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(page.nativeWebView?.url == url)
+        try capture(host, name: "chat-link-in-browse.png")
+    }
+
     @Test func clicksNativeTranscriptLinkAndScrollsFileToRequestedLine() async throws {
         let content = (1...180).map { "let value\($0) = \($0)" }.joined(separator: "\n")
         let fixture = SourceFileFixture(content: content)
@@ -149,6 +213,21 @@ struct WorkspaceSourceFileRenderingTests {
             host.cacheDisplay(in: host.bounds, to: bitmap)
             let png = try #require(bitmap.representation(using: .png, properties: [:]))
             try png.write(to: URL(fileURLWithPath: directory).appendingPathComponent("source-file-link.png"))
+        }
+    }
+}
+
+@MainActor
+private struct ChatWebLinkFixtureView: View {
+    let chat: ChatScreenViewModel
+    let browser: BrowserWorkspaceState
+
+    var body: some View {
+        if browser.isBrowsing {
+            BrowserWorkspaceView(state: browser, onAskAgent: { _ in }, onCollect: { _ in })
+        } else {
+            ChatScreen(viewModel: chat, showsContextToolbar: false, showsNavigationToolbar: false)
+                .environment(\.chatWebLinkOpenHandler, browser.openChatWebLink)
         }
     }
 }

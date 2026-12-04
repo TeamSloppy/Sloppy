@@ -12,6 +12,10 @@ public struct AgentProactiveSettings: Codable, Sendable, Equatable {
     public var notificationStartHour: Int
     public var notificationEndHour: Int
     public var timeZone: String
+    public var opportunitySearchEnabled: Bool?
+    public var opportunitySearchTerms: [String]?
+    public var readAgentMemory: Bool?
+    public var opportunitySourceURLs: [String]?
 
     public init(
         projectIds: [String] = [], reviewProviderIds: [String] = [], analysisModel: String = "",
@@ -43,7 +47,7 @@ public struct AgentProactiveSettings: Codable, Sendable, Equatable {
 }
 
 public struct ProactiveSource: Codable, Sendable, Equatable {
-    public enum Kind: String, Codable, Sendable { case task, pullRequest = "pull_request" }
+    public enum Kind: String, Codable, Sendable { case task, pullRequest = "pull_request", opportunity }
     public var id: String
     public var kind: Kind
     public var title: String
@@ -52,6 +56,8 @@ public struct ProactiveSource: Codable, Sendable, Equatable {
     public var taskId: String?
     public var providerId: String?
     public var reviewId: String?
+    public var opportunityQuery: String?
+    public var opportunityDeadline: Date?
 
     public init(id: String, kind: Kind, title: String, url: String? = nil, projectId: String? = nil,
                 taskId: String? = nil, providerId: String? = nil, reviewId: String? = nil) {
@@ -94,6 +100,7 @@ public struct ProactiveInbox: Codable, Sendable {
     public var pendingAnalysisCount: Int
     public var sourceErrors: [String: String]
     public var lastAnalysisError: String?
+    public var mutedOpportunityQueries: [String]?
     public init(findings: [ProactiveFinding] = [], lastCheckedAt: Date? = nil, pendingAnalysisCount: Int = 0,
                 sourceErrors: [String: String] = [:], lastAnalysisError: String? = nil) {
         self.findings = findings; self.lastCheckedAt = lastCheckedAt; self.pendingAnalysisCount = pendingAnalysisCount
@@ -102,7 +109,7 @@ public struct ProactiveInbox: Codable, Sendable {
 }
 
 public struct ProactiveFindingActionRequest: Codable, Sendable {
-    public enum Action: String, Codable, Sendable { case read, snooze, dismiss }
+    public enum Action: String, Codable, Sendable { case read, snooze, dismiss, muteSimilar, unmuteSimilar }
     public var action: Action
     public init(action: Action) { self.action = action }
 }
@@ -121,5 +128,25 @@ public struct ProactiveSettingsResponse: Codable, Sendable {
     public var availableModels: [ProviderModelOption]
     public init(heartbeat: AgentHeartbeatSettings, heartbeatMarkdown: String, availableModels: [ProviderModelOption]) {
         self.heartbeat = heartbeat; self.heartbeatMarkdown = heartbeatMarkdown; self.availableModels = availableModels
+    }
+}
+
+public struct ProactiveNotes: Codable, Sendable, Equatable {
+    public var markdown: String
+    public var revision: Int
+
+    public init(markdown: String = "", revision: Int = 0) {
+        self.markdown = markdown
+        self.revision = revision
+    }
+}
+
+public struct ProactiveNotesUpdate: Codable, Sendable {
+    public var markdown: String
+    public var expectedRevision: Int
+
+    public init(markdown: String, expectedRevision: Int) {
+        self.markdown = markdown
+        self.expectedRevision = expectedRevision
     }
 }

@@ -26,7 +26,8 @@ struct ComposerReferenceRenderingTests {
         let session = ChatSessionReference(agentId: "agent/a", sessionId: "id-42")
             .markdown(title: "Обсуждение [рендера] 😀")
         let raw = "😀 \(file.rawText) \(command.rawText) \(skill.rawText) \(session) tail"
-        let value = ComposerReferencePresentation.attributed(raw, references: [file, command, skill], style: style)
+        let selectedSkill = skill.shiftedToOccurrence(in: raw)
+        let value = ComposerReferencePresentation.attributed(raw, references: [file, command, selectedSkill], style: style)
         #expect(value.string == "😀 \u{FFFC} \u{FFFC} \u{FFFC} \u{FFFC} tail")
         let projection = ComposerReferenceProjection(value)
         #expect(projection.rawText == raw)
@@ -39,13 +40,26 @@ struct ComposerReferenceRenderingTests {
         #expect(ComposerReferencePresentation.attributed(invalid, references: [], style: style).string == invalid)
     }
 
+    @Test func onlyTheSelectedOccurrenceIsAnAttachment() throws {
+        _ = NSApplication.shared
+        let text = "😀 @review-code and @review-code."
+        var selected = skill
+        selected.location = try #require(text.range(of: skill.rawText, options: .backwards))
+            .lowerBound.utf16Offset(in: text)
+        let value = ComposerReferencePresentation.attributed(text, references: [selected], style: style)
+        let projection = ComposerReferenceProjection(value)
+        #expect(value.string == "😀 @review-code and \u{FFFC}.")
+        #expect(projection.rawText == text)
+        #expect(projection.references == [selected])
+    }
+
     @Test func nativeInsertsOpenCopyDeleteAndUndoWithoutChangingWireText() async throws {
         AppKitTestAccessibility.enable()
         let model = makeModel()
         let session = ChatSessionReference(agentId: "agent", sessionId: "other-session").markdown(title: "Render discussion")
         let raw = "Check \(file.rawText) with \(skill.rawText) \(command.rawText) \(session)"
         model.composerDraft.text = raw
-        model.composerDraft.references = [file, skill, command]
+        model.composerDraft.references = [file, skill.shiftedToOccurrence(in: raw), command]
         var opened: ChatComposerReference?
         let host = NSHostingView(rootView: ChatComposerOverlay(viewModel: model, contentWidth: 820,
             composerBottomInset: 16, tabs: [], tabActions: nil)
@@ -199,5 +213,13 @@ private final class ReferencePostURLProtocol: URLProtocol, @unchecked Sendable {
         client?.urlProtocolDidFinishLoading(self)
     }
     override func stopLoading() {}
+}
+
+private extension ChatComposerReference {
+    func shiftedToOccurrence(in text: String) -> Self {
+        var reference = self
+        reference.location = text.range(of: rawText)?.lowerBound.utf16Offset(in: text)
+        return reference
+    }
 }
 #endif

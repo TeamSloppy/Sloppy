@@ -38,7 +38,7 @@ struct MobileBrowserPagePager: View {
                 }
             }
             .overlay(alignment: .top) {
-                if let page = state.selectedPage, page.lastError != nil {
+                if let page = state.selectedPage {
                     BrowserNavigationErrorBanner(page: page)
                         .padding(12)
                         .zIndex(1)

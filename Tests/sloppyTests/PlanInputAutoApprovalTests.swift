@@ -35,6 +35,8 @@ struct PlanInputAutoApprovalTests {
 
     @Test func timeoutDelegatesChoiceWithoutInventingUserAnswers() async throws {
         let (service, agentID, sessionID) = try await fixture()
+        let probe = WorkflowModelProbe()
+        await service.overrideModelProviderForTests(WorkflowModelProvider(probe: probe), defaultModel: "mock:test-model")
         let input = try await request(service: service, agentID: agentID, sessionID: sessionID)
         let deadline = try #require(input.autoApproveAt)
         #expect(deadline.timeIntervalSince(input.createdAt) == 120)
@@ -44,10 +46,13 @@ struct PlanInputAutoApprovalTests {
         let response = try #require(detail.events.compactMap(\.inputResponse).last)
         #expect(response.autoApproved == true)
         #expect(response.answers.isEmpty)
-        let text = detail.events.compactMap(\.message).flatMap(\.segments).compactMap(\.text).joined(separator: "\n")
-        #expect(text.contains("Decide how to proceed"))
-        #expect(text.contains("Task comment"))
-        #expect(text.contains("Save draft"))
+        let prompt = await probe.prompts.joined(separator: "\n")
+        #expect(prompt.contains("Decide how to proceed"))
+        #expect(prompt.contains("Task comment"))
+        #expect(prompt.contains("Save draft"))
+        let userMessages = detail.events.compactMap(\.message).filter { $0.role == .user }
+        #expect(userMessages.count == 1)
+        #expect(userMessages.first?.inputRequestId == input.id)
         await #expect(throws: CoreService.AgentSessionError.self) {
             _ = try await service.resolveAgentPlanInput(agentID: agentID, sessionID: sessionID, requestID: input.id,
                 payload: nil, automatically: true, now: deadline)

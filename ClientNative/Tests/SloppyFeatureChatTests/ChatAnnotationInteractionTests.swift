@@ -52,6 +52,50 @@ struct ChatAnnotationInteractionTests {
         })
     }
 
+    @Test("persisted screenshot annotations render as a compact chip without a JSON body")
+    func persistedScreenshotAnnotationBubble() async throws {
+        AppKitTestAccessibility.enable()
+        let note = ChatSentAnnotations.Annotation(
+            selectedText: "Image attachment 2: Attention.png\nx: 73.1%, y: 10.6%",
+            comment: "хочу такие же сегмент контролы"
+        )
+        let wire = try #require(ChatSentAnnotations(annotations: [note]).attaching(to: ""))
+        let preview = NSImage(size: NSSize(width: 480, height: 190), flipped: false) { rect in
+            NSColor(white: 0.16, alpha: 1).setFill()
+            rect.fill()
+            NSColor(white: 0.32, alpha: 1).setFill()
+            NSBezierPath(roundedRect: NSRect(x: 150, y: 80, width: 180, height: 28), xRadius: 6, yRadius: 6).fill()
+            ("Active  |  All history" as NSString).draw(at: NSPoint(x: 174, y: 86), withAttributes: [
+                .foregroundColor: NSColor.white, .font: NSFont.systemFont(ofSize: 14),
+            ])
+            return true
+        }
+        let bytes = try #require(preview.tiffRepresentation)
+        let message = ChatMessage(role: .user, segments: [
+            .init(kind: .text, text: wire.trimmingCharacters(in: .whitespacesAndNewlines)),
+            .init(kind: .attachment, attachment: .init(id: "image", name: "Attention.png", mimeType: "image/tiff",
+                                                      sizeBytes: bytes.count, previewData: bytes)),
+        ])
+        let host = NSHostingView(rootView: ChatBubbleView(message: message)
+            .padding(28).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+            .background(AppTheme.sloppyDark.colors.background)
+            .environment(\.theme, .sloppyDark).environment(\.userInterfaceIdiom, .desktop)
+            .preferredColorScheme(.dark))
+        let window = makeWindow(host: host, size: CGSize(width: 630, height: 330))
+        defer { window.orderOut(nil) }
+        try await Task.sleep(for: .milliseconds(200))
+        let chip = try #require(AppKitTestAccessibility.element(in: host, identifier: "chat.user-message.annotations"))
+        let body = try #require(AppKitTestAccessibility.element(in: host, identifier: "chat.user-message.body"))
+        let bodyFrame = try #require(AppKitTestAccessibility.frame(of: body))
+        #expect(bodyFrame.height < 270)
+        try capture(host, name: "persisted-image-annotation")
+        #expect(AppKitTestAccessibility.press(chip))
+        try await Task.sleep(for: .milliseconds(350))
+        #expect(NSApp.windows.filter(\.isVisible).compactMap(\.contentView).contains {
+            AppKitTestAccessibility.element(in: $0, identifier: "chat.user-message.annotation.0.comment") != nil
+        })
+    }
+
     @Test("text annotations stay at their source and can be reopened, edited, and emptied")
     func anchoredTextAnnotationEditing() async throws {
         AppKitTestAccessibility.enable()
@@ -113,6 +157,13 @@ struct ChatAnnotationInteractionTests {
         #expect(quote.source?.location.scope != "root")
         let popover = try #require(model.quoteAnnotationPresenter.popover)
         let popoverView = try #require(popover.contentViewController?.view)
+        let done = try #require(AppKitTestAccessibility.element(in: popoverView, identifier: "chat.annotation.done"))
+        let doneFrame = try #require(AppKitTestAccessibility.frame(of: done))
+        let boundsOnScreen = try #require(popoverView.window).convertToScreen(popoverView.convert(popoverView.bounds, to: nil))
+        let comment = try #require(AppKitTestAccessibility.element(in: popoverView, identifier: "chat.annotation.comment"))
+        let commentFrame = try #require(AppKitTestAccessibility.frame(of: comment))
+        #expect(boundsOnScreen.insetBy(dx: -1, dy: -1).contains(doneFrame))
+        #expect(boundsOnScreen.insetBy(dx: -1, dy: -1).contains(commentFrame))
         let editor = try #require(popoverView.window?.firstResponder as? NSTextView)
         editor.insertText("Fix this command", replacementRange: NSRange(location: 0, length: 0))
         try await Task.sleep(for: .milliseconds(100))
@@ -167,6 +218,25 @@ struct ChatAnnotationInteractionTests {
         let menu = try #require(overlay.menu(for: contextEvent))
         #expect(menu.items.contains { $0.title == "More details" })
         #expect(menu.items.contains { $0.action == NSSelectorFromString("copy:") })
+
+        // The transcript cell may no longer be on screen between selection and presentation.
+        var detached = try #require(overlay.annotationContext(for: location))
+        detached.sourceView = nil
+        model.addAnchoredQuoteToComposer(detached, messageID: "annotation-source", segmentIndex: 0)
+        #expect(model.quoteAnnotationPresenter.popover == nil)
+        try await Task.sleep(for: .milliseconds(350))
+        let fallback = try #require(NSApp.windows.filter(\.isVisible).compactMap(\.contentView).first {
+            AppKitTestAccessibility.element(in: $0, identifier: "chat.annotation.done") != nil
+        })
+        let fallbackDone = try #require(AppKitTestAccessibility.element(in: fallback, identifier: "chat.annotation.done"))
+        let fallbackEditor = try #require(fallback.window?.firstResponder as? NSTextView)
+        fallbackEditor.insertText("Keep in draft", replacementRange: NSRange(location: 0, length: 0))
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(AppKitTestAccessibility.press(fallbackDone))
+        #expect(model.composerQuotes.first?.comment == "Keep in draft")
+        #expect(model.composerDraft.text == "General request")
+        #expect(model.queuedMessages.isEmpty)
+
     }
 
     private func descendants(_ view: NSView) -> [NSView] {

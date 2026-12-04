@@ -26,7 +26,7 @@ enum ProjectModeSection: String, CaseIterable, Hashable, Identifiable {
         switch self {
         case .kanban: "Kanban"
         case .workflows: "Workflows"
-        case .workspaces: "Workspaces"
+        case .workspaces: "Canvases"
         case .automation: "Automation"
         case .chats: "Chats"
         }

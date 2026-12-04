@@ -14,6 +14,7 @@
     var model: TextSelectionModel
     var exclusionRects: [CGRect]
     var openURL: OpenURLAction
+    var commandLinkAction: (@MainActor @Sendable (URL) -> Bool)?
     var selectionActions: [TextSelectionAction]
     var annotationScope = "root"
     var annotations: [TextAnnotation] = [] {
@@ -123,6 +124,7 @@
       switch event.clickCount {
       case 1:
         if let url = model.url(for: location) {
+          if event.modifierFlags.contains(.command), commandLinkAction?(url) == true { return }
           openURL(url)
         } else {
           resetSelection()

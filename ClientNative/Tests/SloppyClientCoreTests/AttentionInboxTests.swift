@@ -64,7 +64,8 @@ struct AttentionInboxTests {
             switch requested {
             case .read: updated.readAt = now
             case .snooze: updated.snoozedUntil = now.addingTimeInterval(86_400)
-            case .dismiss: updated.dismissedAt = now
+            case .dismiss, .muteSimilar: updated.dismissedAt = now
+            case .unmuteSimilar: updated.dismissedAt = nil
             }
             return updated
         })

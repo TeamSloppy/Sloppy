@@ -93,6 +93,7 @@ let package = Package(
         .package(url: "https://github.com/jpsim/Yams.git", from: "5.4.0"),
         .package(path: "Packages/SloppyA2UI"),
         .package(path: "Packages/SloppyMigration"),
+        .package(path: "Packages/SloppyMessageContent"),
         .package(path: "Packages/SloppyRemoteProtocol"),
         .package(path: "Packages/SloppyConsoleProtocol"),
         .package(path: "Packages/SloppyComputerControl"),
@@ -153,6 +154,7 @@ let package = Package(
         .target(
             name: "SloppyRuntime",
             dependencies: [
+                .product(name: "SloppyMessageContent", package: "SloppyMessageContent"),
                 "AgentRuntime",
                 "PluginSDK",
                 "Protocols",
@@ -173,6 +175,7 @@ let package = Package(
             dependencies: [
                 .target(name: "CSloppyQuickJS", condition: .when(platforms: [.macOS, .linux])),
                 .product(name: "SloppyConsoleProtocol", package: "SloppyConsoleProtocol"),
+                .product(name: "SloppyMessageContent", package: "SloppyMessageContent"),
                 .product(name: "SloppyRemoteProtocol", package: "SloppyRemoteProtocol"),
                 .product(name: "SloppyMigration", package: "SloppyMigration"),
                 "AgentRuntime",
@@ -293,6 +296,7 @@ let package = Package(
             name: "sloppyTests",
             dependencies: [
                 "sloppy",
+                .product(name: "SloppyMessageContent", package: "SloppyMessageContent"),
                 "AgentRuntime",
                 "SloppyRuntime",
                 "ChannelPluginDiscord",

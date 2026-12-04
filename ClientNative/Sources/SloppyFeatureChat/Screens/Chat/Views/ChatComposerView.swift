@@ -20,19 +20,47 @@ public final class ChatComposerDraft {
 
     public func registerReferences(_ references: [ChatComposerReference]) {
         for reference in references {
-            self.references.removeAll { $0.rawText == reference.rawText }
+            if let location = reference.location {
+                self.references.removeAll { $0.location == location }
+            } else {
+                self.references.removeAll { $0.location == nil && $0.rawText == reference.rawText }
+            }
             self.references.append(reference)
         }
+    }
+
+    func synchronizeEditorReferences(_ references: [ChatComposerReference]) {
+        self.references = self.references.filter { $0.location == nil }
+            + references.filter { $0.location != nil }
+        registerReferences(references.filter { $0.location == nil })
     }
 
     public var text: String {
         didSet {
             if text != oldValue {
+                rebaseReferences(from: oldValue)
                 selection = nil
                 onChange?()
             }
         }
     }
+    private func rebaseReferences(from oldText: String) {
+        guard references.contains(where: { $0.location != nil }) else { return }
+        let old = Array(oldText.utf16)
+        let new = Array(text.utf16)
+        let start = zip(old, new).prefix { $0 == $1 }.count
+        let suffix = zip(old.dropFirst(start).reversed(), new.dropFirst(start).reversed())
+            .prefix { $0 == $1 }.count
+        let oldEnd = old.count - suffix
+        references = references.compactMap { reference in
+            guard let location = reference.location else { return reference }
+            guard reference.range(in: oldText) != nil else { return nil }
+            if location + reference.rawText.utf16.count <= start { return reference }
+            guard location >= oldEnd else { return nil }
+            return reference.shifted(by: new.count - old.count)
+        }
+    }
+
     public var selection: TextSelection?
     
     public init(text: String = "", selection: TextSelection? = nil) {
@@ -233,7 +261,9 @@ public struct ChatComposerView: View {
                     update: viewModel.updateComposerQuote,
                     remove: viewModel.removeComposerQuote,
                     edit: viewModel.editComposerQuote,
-                    finish: viewModel.finishComposerQuoteEditing
+                    finish: viewModel.finishComposerQuoteEditing,
+                    fallbackID: viewModel.composerQuoteFallbackID,
+                    consumeFallback: { viewModel.composerQuoteFallbackID = nil }
                 )
                 .padding(.horizontal, theme.spacing.s)
                 .padding(.top, theme.spacing.s)
@@ -315,16 +345,22 @@ public struct ChatComposerView: View {
         VStack(spacing: theme.spacing.s) {
             desktopComposerInputSurface
             if usesCompactLayout {
-                VStack(spacing: theme.spacing.xs) {
+                VStack(alignment: .leading, spacing: theme.spacing.xs) {
                     HStack(spacing: theme.spacing.s) {
                         desktopServerPicker
                         Spacer(minLength: 0)
                         ComposerContextUsageView(usage: viewModel.contextUsage, turnUsage: viewModel.contextTokenUsage)
                     }
-                    HStack(alignment: .top, spacing: theme.spacing.s) {
-                        ChatApprovalModePicker(viewModel: viewModel)
-                        Spacer(minLength: 0)
-                        desktopModelPicker
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .top, spacing: theme.spacing.s) {
+                            ChatApprovalModePicker(viewModel: viewModel)
+                            Spacer(minLength: 0)
+                            desktopModelPicker
+                        }
+                        VStack(alignment: .leading, spacing: theme.spacing.xs) {
+                            ChatApprovalModePicker(viewModel: viewModel)
+                            desktopModelPicker
+                        }
                     }
                 }
                 .padding(.horizontal, 12)
@@ -390,7 +426,7 @@ public struct ChatComposerView: View {
         }
         .menuStyle(.borderlessButton)
         .frame(maxWidth: 180, alignment: .leading)
-        .fixedSize(horizontal: true, vertical: false)
+        .fixedSize(horizontal: !usesCompactLayout, vertical: false)
         .help(title)
         .disabled(connectionActions?.instances.isEmpty ?? true)
         .accessibilityIdentifier("chat.composer.server-picker")

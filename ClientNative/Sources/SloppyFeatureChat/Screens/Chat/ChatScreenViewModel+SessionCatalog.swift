@@ -27,12 +27,14 @@ extension ChatScreenViewModel {
         let expectedSessionID = settings.lastSessionId
         let expectedProjectID = settings.lastProjectId
         await restoreInitialDataFromCache()
+        guard !Task.isCancelled else { return }
 
         // Cached data is enough to render the workspace. Network refreshes
         // continue after this flag releases the initial loading screen.
         didLoadInitialData = true
 
         await revalidateInitialData()
+        guard !Task.isCancelled else { return }
         isLoadingInitialData = false
         let unresolvedRestoration = isResolvingInitialConversation && selectedSessionId == nil
             && (expectedSessionID != nil || expectedProjectID != nil)
@@ -62,7 +64,7 @@ extension ChatScreenViewModel {
 
         let cached = await cacheStore.loadSessions(agentId: agent.id, projectId: projectId)
         guard generation == sessionLoadGeneration else { return }
-        sessions = sortSessions(cached.filter { $0.kind != "heartbeat" })
+        sessions = sortSessions(cached.filter(isSessionVisibleInContext))
 
         do {
             if let projectId, !createsSeparateProjectChat {
@@ -71,7 +73,7 @@ extension ChatScreenViewModel {
             let fetched = try await apiClient.fetchAgentSessions(agentId: agent.id, projectId: projectId, includeWorkers: true)
             guard generation == sessionLoadGeneration else { return }
             let filtered = fetched.filter { $0.kind != "heartbeat" }
-            sessions = sortSessions(filtered)
+            sessions = sortSessions(filtered.filter(isSessionVisibleInContext))
             await cacheStore.cacheSessions(agentId: agent.id, projectId: projectId, sessions: filtered)
         } catch {
             // Keep the cached snapshot visible while offline.
@@ -95,7 +97,7 @@ extension ChatScreenViewModel {
             batchesByAgent[agent.id] = cached
         }
         guard generation == sessionLoadGeneration else { return }
-        sessionCatalog = sortSessions(ChatSessionCatalog.merge(cachedBatches))
+        sessionCatalog = sortSessions(ChatSessionCatalog.merge(cachedBatches).filter(isSessionVisibleInContext))
 
         // #region agent debug
 #if DEBUG
@@ -161,7 +163,7 @@ extension ChatScreenViewModel {
         }
 
         guard generation == sessionLoadGeneration else { return }
-        sessionCatalog = sortSessions(ChatSessionCatalog.merge(batches))
+        sessionCatalog = sortSessions(ChatSessionCatalog.merge(batches).filter(isSessionVisibleInContext))
         // #region agent debug
 #if DEBUG
         ChatLatencyTrace.record("H1", "catalog", "published", data: ["count": String(sessionCatalog.count), "elapsed_ms": ChatLatencyTrace.milliseconds(since: catalogTraceStart), "generation": String(generation)])
@@ -189,7 +191,8 @@ extension ChatScreenViewModel {
         async let cachedAgentsRequest = cacheStore.loadAgents()
         async let cachedProjectsRequest = cacheStore.loadProjects()
 
-        agents = await cachedAgentsRequest
+        let cachedAgents = await cachedAgentsRequest
+        agents = workspaceContext == nil ? cachedAgents : cachedAgents.filter { $0.isSystem != true }
         projects = await cachedProjectsRequest
         restoreLastProjectContextIfAvailable()
         await restoreInitialAgentContext(using: agents, loadsCachedSessionsOnly: true)
@@ -202,7 +205,7 @@ extension ChatScreenViewModel {
 
         let fetchedAgents = await agentsRequest
         if let fetchedAgents {
-            agents = fetchedAgents
+            agents = workspaceContext == nil ? fetchedAgents : fetchedAgents.filter { $0.isSystem != true }
             await cacheStore.cacheAgents(fetchedAgents)
         }
         await restoreInitialAgentContext(using: agents, loadsCachedSessionsOnly: false)
@@ -224,6 +227,7 @@ extension ChatScreenViewModel {
         using availableAgents: [APIAgentRecord],
         loadsCachedSessionsOnly: Bool
     ) async {
+        guard !Task.isCancelled else { return }
         let preferredAgentId = selectedAgent?.id ?? settings.lastAgentId
         guard let agent = availableAgents.first(where: { $0.id == preferredAgentId })
             ?? availableAgents.first else {
@@ -231,21 +235,21 @@ extension ChatScreenViewModel {
         }
 
         selectedAgent = agent
-        settings.lastAgentId = agent.id
+        if workspaceContext == nil { settings.lastAgentId = agent.id }
         restoreModelSelection(agentId: agent.id, sessionId: selectedSessionId)
 
-        if loadsGlobalSessionCatalog {
+        if loadsGlobalSessionCatalog || workspaceContext != nil {
             if loadsCachedSessionsOnly {
                 var batches: [[ChatSessionSummary]] = []
                 for availableAgent in availableAgents {
                     batches.append(await cacheStore.loadSessions(agentId: availableAgent.id))
                 }
-                sessionCatalog = sortSessions(ChatSessionCatalog.merge(batches))
+                sessionCatalog = sortSessions(ChatSessionCatalog.merge(batches).filter(isSessionVisibleInContext))
             } else {
                 await loadSessionCatalog(for: availableAgents)
             }
             sessions = sortSessions(sessionCatalog.filter {
-                $0.agentId == agent.id
+                isSessionVisibleInContext($0) && $0.agentId == agent.id
                     && (activeSessionProjectFilter == nil || $0.projectId == activeSessionProjectFilter)
             })
         } else if loadsCachedSessionsOnly {
@@ -268,14 +272,21 @@ extension ChatScreenViewModel {
                 selectProjectLongChat(main, contextTitle: activeContextTitle)
             }
         }
-        restorePendingOrLastSession(for: agent)
+        guard !Task.isCancelled else { return }
+        if !loadsCachedSessionsOnly, workspaceContext != nil, selectedSessionId == nil,
+           let previous = sessionCatalog.filter(isSessionVisibleInContext).max(by: { $0.updatedAt < $1.updatedAt }) {
+            openSession(previous)
+        } else {
+            restorePendingOrLastSession(for: agent)
+        }
         if let pendingNavigationRequest {
             applyNavigationRequest(pendingNavigationRequest)
         }
     }
 
     private func restoreLastProjectContextIfAvailable() {
-        guard activeProjectId == nil,
+        guard workspaceContext == nil,
+              activeProjectId == nil,
               activeTaskId == nil,
               selectedSessionId == nil,
               pendingNavigationRequest == nil,
@@ -316,5 +327,11 @@ extension ChatScreenViewModel {
 
     private var activeSessionProjectFilter: String? {
         activeTaskId == nil ? activeProjectId : nil
+    }
+
+    private func isSessionVisibleInContext(_ session: ChatSessionSummary) -> Bool {
+        guard session.kind != "heartbeat" else { return false }
+        guard let workspaceContext else { return true }
+        return session.linkedWorkspaceIds.contains(workspaceContext.id) && !session.isWorker
     }
 }

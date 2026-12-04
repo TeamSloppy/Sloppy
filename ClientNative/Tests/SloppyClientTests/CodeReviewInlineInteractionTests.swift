@@ -69,11 +69,11 @@ struct CodeReviewInlineInteractionTests {
         editor.string = revisedBody
         editor.didChangeText()
         try await Task.sleep(for: .milliseconds(100))
-        let navigationMode = try #require(descendants(host).compactMap { $0 as? NSSegmentedControl }.first {
-            $0.segmentCount == 2 && $0.label(forSegment: 0) == "Summary"
-        })
-        navigationMode.selectedSegment = 0
-        #expect(navigationMode.sendAction(navigationMode.action, to: navigationMode.target))
+        func pressSegment(_ id: String) throws {
+            let segment = try #require(AppKitTestAccessibility.element(in: host, identifier: id))
+            #expect(AppKitTestAccessibility.press(segment))
+        }
+        try pressSegment("code-review-mode-summary")
         try await Task.sleep(for: .milliseconds(100))
         var includeButton: NSObject?
         for _ in 0..<100 {
@@ -94,16 +94,11 @@ struct CodeReviewInlineInteractionTests {
         try await Task.sleep(for: .milliseconds(100))
         #expect(linked == 0 && presentedChats == 0 && attempts.isEmpty)
         #expect(store.loadSelection(item: item, endpoint: api.endpoint).comments.map(\.id) == ["comment-1"])
-        navigationMode.selectedSegment = 1
-        #expect(navigationMode.sendAction(navigationMode.action, to: navigationMode.target))
+        try pressSegment("code-review-mode-code")
         try await Task.sleep(for: .milliseconds(100))
         let otherLayout: CodeReviewDiffLayout = layout == .sideBySide ? .oneSide : .sideBySide
         for selected in [otherLayout, layout] {
-            let picker = try #require(descendants(host).compactMap { $0 as? NSSegmentedControl }.first {
-                $0.segmentCount == 2 && $0.label(forSegment: 1) == "One side"
-            })
-            picker.selectedSegment = selected == .sideBySide ? 0 : 1
-            #expect(picker.sendAction(picker.action, to: picker.target))
+            try pressSegment("code-review-layout-\(selected.rawValue)")
             try await Task.sleep(for: .milliseconds(200))
             host.layoutSubtreeIfNeeded()
             #expect(UserDefaults.standard.string(forKey: preferenceKey) == selected.rawValue)

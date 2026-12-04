@@ -12,6 +12,7 @@ struct DesktopWorkspaceInspector: View {
     let context: WorkspacePanelContext?
     let onOpenTool: @MainActor (WorkspaceSidePanelItem) -> Void
     let onOpenOutput: @MainActor (String) -> Void
+    let onOpenSourceAttachment: @MainActor (ChatAttachment) -> Void
     let projectNavigation: ProjectModeCommandContext?
     let observesWorkers: Bool
     let onOpenWorker: (@MainActor (ChatSessionSummary) -> Void)?
@@ -25,12 +26,14 @@ struct DesktopWorkspaceInspector: View {
          observesWorkers: Bool = false,
          onOpenWorker: (@MainActor (ChatSessionSummary) -> Void)? = nil,
          onOpenTool: @escaping @MainActor (WorkspaceSidePanelItem) -> Void,
-         onOpenOutput: @escaping @MainActor (String) -> Void) {
+         onOpenOutput: @escaping @MainActor (String) -> Void,
+         onOpenSourceAttachment: @escaping @MainActor (ChatAttachment) -> Void = { _ in }) {
         self.apiClient = apiClient
         self.chat = chat
         self.context = context
         self.onOpenTool = onOpenTool
         self.onOpenOutput = onOpenOutput
+        self.onOpenSourceAttachment = onOpenSourceAttachment
         self.projectNavigation = projectNavigation
         self.observesWorkers = observesWorkers
         self.onOpenWorker = onOpenWorker
@@ -120,6 +123,10 @@ struct DesktopWorkspaceInspector: View {
                 }
                 if context != nil || chat?.workingTreeSourceControl != nil {
                     environment.desktopChangesCard
+                }
+                if let chat {
+                    WorkspaceChatSources(chat: chat, onOpenAttachment: onOpenSourceAttachment)
+                        .id(ObjectIdentifier(chat))
                 }
                 if let progress = latestProgress {
                     block(progress.title) {
@@ -228,10 +235,10 @@ struct DesktopWorkspaceInspector: View {
 }
 
 enum DesktopChatOutputs {
-    static func attachments(in messages: [ChatMessage]) -> [ChatAttachment] {
+    static func attachments(in messages: [ChatMessage], fromUser: Bool = false) -> [ChatAttachment] {
         var attachments: [ChatAttachment] = []
         var indices: [String: Int] = [:]
-        for message in messages where message.role != .user {
+        for message in messages where (message.role == .user) == fromUser {
             for segment in message.segments {
                 guard let attachment = segment.attachment else { continue }
                 if let index = indices[attachment.id] {

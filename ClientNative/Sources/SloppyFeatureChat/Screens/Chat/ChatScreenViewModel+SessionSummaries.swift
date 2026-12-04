@@ -26,6 +26,13 @@ extension ChatScreenViewModel {
     }
 
     func upsertSessionSummary(_ summary: ChatSessionSummary) {
+        var summary = summary
+        if let existing = sessions.first(where: { $0.storageID == summary.storageID }), !existing.linkedWorkspaceIds.isEmpty {
+            var seen = Set<String>()
+            let linked = (existing.linkedWorkspaceIds + summary.linkedWorkspaceIds).filter { seen.insert($0).inserted }
+            summary.workspaceId = linked.first
+            summary.workspaceIds = linked
+        }
         sessions.removeAll { $0.storageID == summary.storageID }
         sessions.append(summary)
         sessions = sortSessions(sessions)

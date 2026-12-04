@@ -71,6 +71,20 @@ struct CoreProactivityTests {
         #expect(detail.events.last?.message?.role == .assistant)
     }
 
+    @Test func notesEndpointRejectsStaleRevisionAndUnknownAgent() async throws {
+        let service = CoreService(config: .test)
+        _ = try await service.createAgent(.init(id: "notes", displayName: "Notes", role: "Assistant"))
+        let router = CoreRouter(service: service)
+        let path = "/v1/agents/notes/proactivity/notes"
+        let update = try JSONEncoder().encode(ProactiveNotesUpdate(markdown: "Past talks", expectedRevision: 0))
+        let first = await router.handle(method: "PUT", path: path, body: update)
+        #expect(first.status == 200)
+        let stale = await router.handle(method: "PUT", path: path, body: update)
+        #expect(stale.status == 409)
+        let missing = await router.handle(method: "GET", path: "/v1/agents/missing/proactivity/notes", body: nil)
+        #expect(missing.status == 404)
+    }
+
     @Test func settingsEndpointPreservesOtherAgentConfigurationAndValidatesWindow() async throws {
         let service = CoreService(config: .test)
         _ = try await service.createAgent(.init(id: "attention", displayName: "Attention", role: "Reviewer"))

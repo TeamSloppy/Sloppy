@@ -1,4 +1,5 @@
 import Foundation
+import SloppyMessageContent
 
 public struct HealthCheckResult: Sendable {
     public let isHealthy: Bool
@@ -691,7 +692,7 @@ public actor SessionService {
                 selectedModel: normalizedSelectedModel?.isEmpty == false ? normalizedSelectedModel : nil,
                 reasoningEffort: normalizedReasoningEffort?.isEmpty == false ? normalizedReasoningEffort : nil,
                 clientMessageId: clientMessageId,
-                sessionReferences: ChatSessionReference.parseLinks(in: content)
+                sessionReferences: ChatSessionReference.parseLinks(in: MessageReferences.extract(from: content)?.content ?? content)
             )
         )
         return response

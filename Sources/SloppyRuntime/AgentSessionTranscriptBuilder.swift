@@ -2,6 +2,7 @@ import AgentRuntime
 import AnyLanguageModel
 import Foundation
 import Protocols
+import SloppyMessageContent
 
 public enum AgentSessionTranscriptBuilder {
     public static func buildRecoveryTranscript(
@@ -163,7 +164,7 @@ public enum AgentSessionTranscriptBuilder {
             switch segment.kind {
             case .text:
                 if let text = segment.text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
-                    parts.append(text)
+                    parts.append(message.role == .user ? (MessageReferences.extract(from: text)?.content ?? text) : text)
                 }
             case .attachment:
                 if let attachment = segment.attachment {

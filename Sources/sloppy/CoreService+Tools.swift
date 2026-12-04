@@ -500,6 +500,7 @@ extension CoreService {
                         } else if sessionDetail.summary.kind == .longChat {
                             readScope = LongChatCoordinatorPolicy.readTools.union(readOnlyMCPTools)
                                 .union(SessionCommunicationPolicy.tools).union(LongChatCoordinatorPolicy.managementTools)
+                                .union(LongChatCoordinatorPolicy.canvasCreationTools)
                         } else {
                             readScope = workerReadTools.union(["runtime.exec"]).subtracting(SubagentDelegation.hardDeniedToolIDs)
                         }

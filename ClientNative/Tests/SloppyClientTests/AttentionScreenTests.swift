@@ -21,8 +21,14 @@ struct AttentionScreenTests {
             evidence: "В задаче появился новый отчёт с шагами воспроизведения и результатами проверки.",
             nextStep: "Проверить приложенный отчёт и подтвердить ожидаемое поведение.", sessionId: "session"
         )
+        var resolved = ProactiveFinding(
+            id: "resolved", agentId: "agent", source: .init(id: "old-task", kind: .task, title: "Resolved finding"),
+            revision: "1", outcome: .notify, reason: "Already fixed", evidence: "Verified", nextStep: "", sessionId: "session"
+        )
+        resolved.resolvedAt = Date()
+        let historyFinding = resolved
         let inbox = AttentionInbox(fetchAgents: { [.init(id: "agent", displayName: "Engineering agent")] },
-                                   fetchInbox: { _ in .init(findings: [finding]) },
+                                   fetchInbox: { _ in .init(findings: [finding, historyFinding]) },
                                    updateFinding: { _, _, _ in
             var read = finding
             read.readAt = Date()
@@ -57,6 +63,18 @@ struct AttentionScreenTests {
         for _ in 0..<20 where inbox.unreadCount > 0 { try await Task.sleep(for: .milliseconds(10)) }
         #expect(inbox.unreadCount == 0)
         #expect(AppKitTestAccessibility.element(in: host, identifier: "attention.finding.qa") != nil)
+
+        func select(_ id: String) async throws {
+            let segment = try #require(AppKitTestAccessibility.element(in: host, identifier: id))
+            #expect(AppKitTestAccessibility.press(segment))
+            try await Task.sleep(for: .milliseconds(200))
+            host.layoutSubtreeIfNeeded()
+        }
+        #expect(AppKitTestAccessibility.element(in: host, identifier: "attention.finding.resolved") == nil)
+        try await select("attention.filter.history")
+        #expect(AppKitTestAccessibility.element(in: host, identifier: "attention.finding.resolved") != nil)
+        try await select("attention.filter.active")
+        #expect(AppKitTestAccessibility.element(in: host, identifier: "attention.finding.resolved") == nil)
 
     }
 }

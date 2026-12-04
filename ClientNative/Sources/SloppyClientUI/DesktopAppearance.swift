@@ -147,3 +147,51 @@ private struct DesktopPrimaryButtonStyle: ButtonStyle {
             .contentShape(RoundedRectangle(cornerRadius: 8))
     }
 }
+
+/// The compact capsule selector used in the Attention header.
+public struct CapsuleSegmentedControl<Value: Hashable>: View {
+    private let title: LocalizedStringKey
+    private let values: [Value]
+    @Binding private var selection: Value
+    private let label: (Value) -> Text
+    private let identifier: (Value) -> String
+    @Environment(\.theme) private var theme
+
+    public init(
+        _ title: LocalizedStringKey,
+        selection: Binding<Value>,
+        values: [Value],
+        identifier: @escaping (Value) -> String,
+        label: @escaping (Value) -> Text
+    ) {
+        self.title = title
+        self._selection = selection
+        self.values = values
+        self.identifier = identifier
+        self.label = label
+    }
+
+    public var body: some View {
+        HStack(spacing: theme.spacing.xs) {
+            ForEach(values, id: \.self) { value in
+                Button { selection = value } label: {
+                    label(value)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(selection == value ? theme.colors.textPrimary : theme.colors.textMuted)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, theme.spacing.m)
+                        .padding(.vertical, theme.spacing.s)
+                        .background(selection == value ? theme.colors.surfaceRaised : .clear, in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selection == value ? [.isSelected] : [])
+                .accessibilityIdentifier(identifier(value))
+            }
+        }
+        .padding(theme.spacing.xs)
+        .background(theme.colors.surface, in: Capsule())
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(title)
+    }
+}

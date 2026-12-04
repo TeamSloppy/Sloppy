@@ -2,7 +2,7 @@ import Foundation
 import Protocols
 
 enum ProactivePersistenceError: Error { case database }
-enum ProactiveHeartbeatError: Error { case findingNotFound, invalidReport, missingReport, modelUnavailable, configurationChanged }
+enum ProactiveHeartbeatError: Error { case findingNotFound, invalidReport, missingReport, modelUnavailable, configurationChanged, noteConflict, invalidNote, invalidOpportunityAction }
 
 struct ProactiveSnapshot: Codable, Sendable, Equatable {
     var source: ProactiveSource
@@ -63,6 +63,9 @@ private struct ProactiveAgentState: Codable, Sendable {
     var needsRefresh = false
     var sourceErrors: [String: String] = [:]
     var lastAnalysisError: String?
+    var notes: ProactiveNotes?
+    var lastOpportunityCheckAt: Date?
+    var mutedOpportunityQueries: Set<String>?
 }
 
 /// The actor owns decisions, the durable queue and inbox. Model/network work is injected;
@@ -76,6 +79,7 @@ actor ProactiveHeartbeatService {
     private var store: any PersistenceStore
     private var storeGeneration = 0
     private let collect: Collector
+    private let discover: (@Sendable (String, AgentProactiveSettings, ProactiveNotes) async -> ProactiveCollection)?
     private let choose: Chooser
     private let analyze: Analyzer
     private let deliver: Delivery
@@ -83,8 +87,30 @@ actor ProactiveHeartbeatService {
     private var activeAgents: Set<String> = []
 
     init(store: any PersistenceStore, collect: @escaping Collector, choose: @escaping Chooser,
-         analyze: @escaping Analyzer, deliver: @escaping Delivery) {
-        self.store = store; self.collect = collect; self.choose = choose; self.analyze = analyze; self.deliver = deliver
+         analyze: @escaping Analyzer, deliver: @escaping Delivery,
+         discover: (@Sendable (String, AgentProactiveSettings, ProactiveNotes) async -> ProactiveCollection)? = nil) {
+        self.store = store; self.collect = collect; self.choose = choose; self.analyze = analyze; self.deliver = deliver; self.discover = discover
+    }
+
+    func notes(agentID: String) async throws -> ProactiveNotes {
+        try await load(agentID)
+        return states[agentID]?.notes ?? .init()
+    }
+
+    func updateNotes(agentID: String, update: ProactiveNotesUpdate) async throws -> ProactiveNotes {
+        guard update.markdown.utf8.count <= 16_384 else { throw ProactiveHeartbeatError.invalidNote }
+        let current = try await notes(agentID: agentID)
+        guard current.revision == update.expectedRevision else { throw ProactiveHeartbeatError.noteConflict }
+        guard current.markdown != update.markdown else { return current }
+        let next = ProactiveNotes(markdown: update.markdown, revision: current.revision + 1)
+        states[agentID]?.notes = next
+        states[agentID]?.needsRefresh = true
+        do { try await persist(agentID) }
+        catch {
+            if states[agentID]?.notes == next { states[agentID]?.notes = current }
+            throw error
+        }
+        return next
     }
 
     func updateStore(_ store: any PersistenceStore) {
@@ -102,11 +128,13 @@ actor ProactiveHeartbeatService {
     func inbox(agentID: String) async throws -> ProactiveInbox {
         try await load(agentID)
         let state = states[agentID] ?? .init()
-        return ProactiveInbox(
+        var inbox = ProactiveInbox(
             findings: state.findings.sorted { $0.createdAt > $1.createdAt }, lastCheckedAt: state.lastCollectedAt,
             pendingAnalysisCount: state.candidates.values.filter { $0.pendingAnalysis }.count,
             sourceErrors: state.sourceErrors, lastAnalysisError: state.lastAnalysisError
         )
+        inbox.mutedOpportunityQueries = state.mutedOpportunityQueries?.sorted()
+        return inbox
     }
 
     func act(agentID: String, findingID: String, action: ProactiveFindingActionRequest.Action, now: Date = Date()) async throws -> ProactiveFinding {
@@ -117,6 +145,23 @@ actor ProactiveHeartbeatService {
         switch action {
         case .read: states[agentID]?.findings[index].readAt = now
         case .dismiss: states[agentID]?.findings[index].dismissedAt = now
+        case .muteSimilar, .unmuteSimilar:
+            guard let source = states[agentID]?.findings[index].source, source.kind == .opportunity,
+                  let query = source.opportunityQuery else { throw ProactiveHeartbeatError.invalidOpportunityAction }
+            var muted = states[agentID]?.mutedOpportunityQueries ?? []
+            if action == .muteSimilar {
+                muted.insert(query)
+                for i in (states[agentID]?.findings ?? []).indices where states[agentID]?.findings[i].source.opportunityQuery == query {
+                    states[agentID]?.findings[i].dismissedAt = now
+                }
+                let remaining = states[agentID]?.candidates.filter { $0.value.snapshot.source.opportunityQuery != query } ?? [:]
+                states[agentID]?.candidates = remaining
+            } else {
+                muted.remove(query)
+                states[agentID]?.findings[index].dismissedAt = nil
+            }
+            states[agentID]?.mutedOpportunityQueries = muted
+            states[agentID]?.needsRefresh = true
         case .snooze:
             states[agentID]?.findings[index].snoozedUntil = now.addingTimeInterval(86_400)
             states[agentID]?.findings[index].deliveredAt = nil
@@ -137,7 +182,8 @@ actor ProactiveHeartbeatService {
         let settings = heartbeat.proactive
         guard settings.isValid, !settings.analysisModel.isEmpty else { throw ProactiveHeartbeatError.modelUnavailable }
         var removedSource = false
-        for (id, candidate) in states[agentID]?.candidates ?? [:] where !sourceSelected(candidate.snapshot.source, settings: settings) {
+        for (id, candidate) in states[agentID]?.candidates ?? [:] where !sourceSelected(candidate.snapshot.source, settings: settings)
+            || (candidate.snapshot.source.opportunityDeadline.map { $0 <= now } ?? false) {
             states[agentID]?.candidates.removeValue(forKey: id)
             resolveOlderFindings(agentID: agentID, sourceID: id, revision: nil, now: now)
             removedSource = true
@@ -150,12 +196,34 @@ actor ProactiveHeartbeatService {
         let elapsed = now.timeIntervalSince(previous.lastCollectedAt ?? .distantPast)
         if elapsed >= Double(max(5, heartbeat.intervalMinutes) * 60) || (previous.needsRefresh && elapsed >= 300) {
             states[agentID]?.needsRefresh = false
-            let collection = await collect(agentID, settings)
+            var collection = await collect(agentID, settings)
+            guard generation == storeGeneration else { return }
+            if settings.opportunitySearchEnabled == true, let discover,
+               now.timeIntervalSince(previous.lastOpportunityCheckAt ?? .distantPast) >= 21_600,
+               let notes = states[agentID].map({ $0.notes ?? .init() }),
+               settings.readAgentMemory == true || !notes.markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                guard generation == storeGeneration else { return }
+                states[agentID]?.lastOpportunityCheckAt = now
+                try await persist(agentID)
+                var allowed = settings
+                let muted = states[agentID]?.mutedOpportunityQueries ?? []
+                allowed.opportunitySearchTerms = settings.opportunitySearchTerms?.filter { !muted.contains($0) }
+                let opportunities = await discover(agentID, allowed, notes)
+                guard generation == storeGeneration else { return }
+                if (states[agentID]?.notes?.revision ?? 0) == notes.revision {
+                    collection.snapshots += opportunities.snapshots
+                    collection.errors.merge(opportunities.errors) { _, latest in latest }
+                }
+            } else if settings.opportunitySearchEnabled == true,
+                      let error = previous.sourceErrors["opportunities"] {
+                collection.errors["opportunities"] = error
+            }
             guard generation == storeGeneration else { return }
             states[agentID]?.lastCollectedAt = now
             states[agentID]?.sourceErrors = collection.errors
             let seen = Set(collection.snapshots.map { $0.source.id })
-            for snapshot in collection.snapshots {
+            let muted = states[agentID]?.mutedOpportunityQueries ?? []
+            for snapshot in collection.snapshots where snapshot.source.opportunityQuery.map({ !muted.contains($0) }) ?? true {
                 let old = states[agentID]?.candidates[snapshot.source.id]
                 if old?.snapshot.revision != snapshot.revision {
                     states[agentID]?.candidates[snapshot.source.id] = ProactiveCandidate(snapshot: snapshot, firstSeenAt: now)
@@ -165,8 +233,7 @@ actor ProactiveHeartbeatService {
                 }
             }
             for (id, candidate) in states[agentID]?.candidates ?? [:] {
-                let selected = settings.projectIds.contains(candidate.snapshot.source.projectId ?? "")
-                    || settings.reviewProviderIds.contains(candidate.snapshot.source.providerId ?? "")
+                let selected = sourceSelected(candidate.snapshot.source, settings: settings)
                 if !selected || (collection.completeScopes.contains(candidate.snapshot.scope) && !seen.contains(id)) {
                     states[agentID]?.candidates.removeValue(forKey: id)
                     resolveOlderFindings(agentID: agentID, sourceID: id, revision: nil, now: now)
@@ -248,7 +315,10 @@ actor ProactiveHeartbeatService {
                     if !duplicate {
                         states[agentID]?.findings.append(ProactiveFinding(
                             agentId: agentID, source: candidate.snapshot.source, revision: candidate.snapshot.revision,
-                            outcome: report.outcome, reason: report.reason, evidence: report.evidence,
+                            outcome: report.outcome, reason: report.reason,
+                            evidence: candidate.snapshot.source.kind == .opportunity
+                                ? Self.opportunityEvidence(candidate.snapshot.source, report: report.evidence)
+                                : report.evidence,
                             nextStep: report.nextStep, sessionId: result.sessionID, createdAt: now
                         ))
                     }
@@ -272,6 +342,7 @@ actor ProactiveHeartbeatService {
         let due = (states[agentID]?.findings ?? []).filter {
             $0.deliveredAt == nil && $0.dismissedAt == nil && $0.resolvedAt == nil
                 && sourceSelected($0.source, settings: settings)
+                && ($0.source.opportunityDeadline.map { $0 > now } ?? true)
                 && ($0.snoozedUntil.map { $0 <= now } ?? true)
                 && ($0.readAt == nil || $0.snoozedUntil != nil)
         }
@@ -286,8 +357,17 @@ actor ProactiveHeartbeatService {
         await deliver(agentID, due)
     }
 
+    private static func opportunityEvidence(_ source: ProactiveSource, report: String) -> String {
+        guard let deadline = source.opportunityDeadline else {
+            return "Unverified search lead. Check the original source for availability and deadlines."
+        }
+        let date = ISO8601DateFormatter().string(from: deadline)
+        return "Organizer page checked. Deadline: \(date).\n\(report)"
+    }
+
     private func sourceSelected(_ source: ProactiveSource, settings: AgentProactiveSettings) -> Bool {
         switch source.kind {
+        case .opportunity: return settings.opportunitySearchEnabled == true
         case .task: return settings.projectIds.contains(source.projectId ?? "")
         case .pullRequest: return settings.reviewProviderIds.contains(source.providerId ?? "")
         }

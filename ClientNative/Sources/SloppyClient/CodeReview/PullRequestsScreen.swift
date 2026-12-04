@@ -178,6 +178,12 @@ struct PullRequestsScreen: View {
                 .padding(.bottom, 6)
 #endif
             HStack(spacing: 10) {
+#if os(macOS)
+                CapsuleSegmentedControl("Role", selection: $filters.role, values: CodeReviewInboxRoleFilter.allCases,
+                                        identifier: { "code-review-role-\($0.rawValue)" }) {
+                    Text($0.title)
+                }
+#else
                 Picker("Role", selection: $filters.role) {
                     ForEach(CodeReviewInboxRoleFilter.allCases) { role in
                         Text(role.title).tag(role)
@@ -185,6 +191,7 @@ struct PullRequestsScreen: View {
                 }
                 .labelsHidden()
                 .pickerStyle(.segmented)
+#endif
 
                 if isLoading {
                     ProgressView()

@@ -1,5 +1,6 @@
 import Foundation
 import SloppyClientCore
+import SloppyClientUI
 import SwiftUI
 #if os(iOS)
 import UIKit
@@ -10,9 +11,10 @@ import AppKit
 @MainActor
 struct CanvasWorkspaceEditorView: View {
     let viewModel: CanvasWorkspaceViewModel
+    @Environment(\.theme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var inputTool: CanvasInputTool = .select
-    @State private var prompt = ""
     @State private var zoom: CGFloat = 1
     @State private var canvasScrollPosition = ScrollPosition()
     @State private var viewport = CanvasViewport.zero
@@ -32,8 +34,108 @@ struct CanvasWorkspaceEditorView: View {
     }
 
     var body: some View {
+        Group {
+            #if os(macOS)
+            desktopEditor
+                .desktopScreenStyle()
+            #else
+            mobileEditor
+            #endif
+        }
+        .onChange(of: viewModel.chat?.isAwaitingAgentResponse) { wasRunning, isRunning in
+            if wasRunning == true, isRunning == false {
+                Task { await viewModel.loadNativeEditor(showsLoading: false) }
+            }
+        }
+    }
+
+    #if os(macOS)
+    private var desktopEditor: some View {
+        VStack(spacing: 0) {
+            desktopToolbar
+
+            Rectangle().fill(theme.colors.border).frame(height: 1)
+
+            GeometryReader { geometry in
+                HStack(spacing: 0) {
+                    VStack(spacing: 0) {
+                        canvasViewport
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .clipped()
+                        desktopCanvasControls
+                    }
+                    .frame(maxWidth: .infinity)
+
+                    if let panel = viewModel.visiblePanel {
+                        Rectangle().fill(theme.colors.border).frame(width: 1)
+
+                        Group {
+                            if panel == .layers {
+                                CanvasWorkspaceLayersPanel(viewModel: viewModel)
+                            } else {
+                                CanvasWorkspaceInspector(viewModel: viewModel)
+                            }
+                        }
+                        .frame(width: min(320, geometry.size.width * 0.52))
+                        .background(theme.colors.surface)
+                    }
+                }
+            }
+        }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: viewModel.visiblePanel)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("native-canvas-workspace-editor")
+    }
+    #else
+    private var mobileEditor: some View {
+        canvasViewport
+            .safeAreaInset(edge: .leading, spacing: 0) {
+                if viewModel.isLayersPanelPresented {
+                    CanvasWorkspaceLayersPanel(viewModel: viewModel)
+                        .frame(width: 280)
+                        .padding(.leading, 12)
+                        .padding(.vertical, 12)
+                        .transition(.move(edge: .leading).combined(with: .opacity))
+                }
+            }
+            .safeAreaInset(edge: .trailing, spacing: 0) {
+                if viewModel.isInspectorPresented {
+                    CanvasWorkspaceInspector(viewModel: viewModel)
+                        .frame(width: 350)
+                        .padding(.trailing, 12)
+                        .padding(.vertical, 12)
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                }
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if !viewModel.isInspectorPresented {
+                    Button("Ask Agent", systemImage: "sparkles") {
+                        viewModel.showAgentChat(focusComposer: true)
+                    }
+                    .appSecondaryButton()
+                    .padding(8)
+                }
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                editorToolbar
+            }
+            .animation(.snappy, value: viewModel.isInspectorPresented)
+            .animation(.snappy, value: viewModel.isLayersPanelPresented)
+            .accessibilityIdentifier("native-canvas-workspace-editor")
+    }
+    #endif
+
+    private var canvasViewport: some View {
         ZStack(alignment: .topTrailing) {
             nativeCanvas
+
+            #if os(macOS)
+            if viewModel.document?.elements.isEmpty == true,
+               !viewModel.isLoadingDocument, viewModel.pageError == nil, inputTool == .select {
+                emptyCanvas
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            #endif
 
             CanvasRegionCaptureSource(handle: regionCaptureHandle)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -43,7 +145,9 @@ struct CanvasWorkspaceEditorView: View {
                 regionSelectionOverlay
             }
 
+            #if !os(macOS)
             floatingCanvasControls
+            #endif
 
             if viewModel.isMiniMapPresented {
                 CanvasWorkspaceMiniMap(
@@ -52,42 +156,18 @@ struct CanvasWorkspaceEditorView: View {
                     viewport: viewport,
                     zoom: effectiveZoom
                 )
+                #if os(macOS)
+                    .frame(width: 138, height: 100)
+                    .padding(14)
+                #else
                     .frame(width: 190, height: 132)
                     .padding(.trailing, 16)
                     .padding(.top, 72)
+                #endif
                     .transition(.opacity)
             }
         }
-        .safeAreaInset(edge: .leading, spacing: 0) {
-            if viewModel.isLayersPanelPresented {
-                CanvasWorkspaceLayersPanel(viewModel: viewModel)
-                    .frame(width: 280)
-                    .padding(.leading, 12)
-                    .padding(.vertical, 12)
-                    .transition(.move(edge: .leading).combined(with: .opacity))
-            }
-        }
-        .safeAreaInset(edge: .trailing, spacing: 0) {
-            if viewModel.isInspectorPresented {
-                CanvasWorkspaceInspector(viewModel: viewModel, prompt: $prompt)
-                    .frame(width: 350)
-                    .padding(.trailing, 12)
-                    .padding(.vertical, 12)
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
-            }
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if !viewModel.isInspectorPresented {
-                compactComposer
-            }
-        }
-        .safeAreaInset(edge: .top, spacing: 0) {
-            editorToolbar
-        }
-        .animation(.snappy, value: viewModel.isInspectorPresented)
-        .animation(.snappy, value: viewModel.isLayersPanelPresented)
-        .animation(.easeInOut(duration: 0.18), value: viewModel.isMiniMapPresented)
-        .accessibilityIdentifier("native-canvas-workspace-editor")
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: viewModel.isMiniMapPresented)
     }
 
     @ViewBuilder
@@ -128,7 +208,11 @@ struct CanvasWorkspaceEditorView: View {
                 cursorLocation = nil
             }
         }
+        #if os(macOS)
+        .scrollIndicators(.never)
+        #else
         .scrollIndicators(.hidden)
+        #endif
         .scrollDisabled(inputTool != .select)
     }
 
@@ -250,26 +334,51 @@ struct CanvasWorkspaceEditorView: View {
     }
     #endif
 
+    private var zoomControls: some View {
+        CanvasZoomPill(
+            zoom: effectiveZoom,
+            canZoomOut: zoom > minimumZoom,
+            canZoomIn: zoom < maximumZoom,
+            onZoomOut: { setZoom(zoom - 0.15) },
+            onReset: { setZoom(1) },
+            onZoomIn: { setZoom(zoom + 0.15) }
+        )
+    }
+
+    #if os(macOS)
+    private var desktopCanvasControls: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                CanvasInputToolPill(selection: $inputTool)
+                Spacer(minLength: 0)
+                zoomControls
+            }
+            VStack(spacing: 4) {
+                CanvasInputToolPill(selection: $inputTool)
+                zoomControls
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 4)
+        .background(theme.colors.surface)
+        .overlay(alignment: .top) { theme.colors.border.frame(height: 1) }
+    }
+    #else
     private var floatingCanvasControls: some View {
         VStack {
             Spacer()
             HStack(alignment: .bottom) {
                 CanvasInputToolPill(selection: $inputTool)
                 Spacer()
-                CanvasZoomPill(
-                    zoom: effectiveZoom,
-                    canZoomOut: zoom > minimumZoom,
-                    canZoomIn: zoom < maximumZoom,
-                    onZoomOut: { setZoom(zoom - 0.15) },
-                    onReset: { setZoom(1) },
-                    onZoomIn: { setZoom(zoom + 0.15) }
-                )
+                zoomControls
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 16)
         }
         .allowsHitTesting(true)
     }
+    #endif
 
     private var regionSelectionOverlay: some View {
         GeometryReader { proxy in
@@ -361,16 +470,13 @@ struct CanvasWorkspaceEditorView: View {
 
     private func sendRegionRequest() {
         guard let request = regionRequest,
-              request.pngData != nil,
+              let pngData = request.pngData,
               !request.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         Task {
-            await viewModel.sendPrompt(
-                request.prompt,
-                regionAction: request.action,
-                regionPNG: request.pngData
-            )
-            cancelRegionRequest()
-            inputTool = .select
+            if await viewModel.sendRegionPrompt(request.prompt, action: request.action, pngData: pngData) {
+                cancelRegionRequest()
+                inputTool = .select
+            }
         }
     }
 
@@ -423,6 +529,167 @@ struct CanvasWorkspaceEditorView: View {
         return viewModel.widgetHTML[id]
     }
 
+    private var addElementMenu: some View {
+        Menu {
+            Button("Sticky Note", systemImage: "note.text") { Task { await viewModel.addElement(.sticky) } }
+            Button("Text", systemImage: "textformat") { Task { await viewModel.addElement(.text) } }
+            Button("Shape", systemImage: "square.on.circle") { Task { await viewModel.addElement(.shape) } }
+            Button("Frame", systemImage: "rectangle.dashed") { Task { await viewModel.addElement(.frame) } }
+        } label: {
+            Label("Add", systemImage: "plus")
+        }
+        .disabled(viewModel.document == nil)
+    }
+
+    private var deleteElementButton: some View {
+        Button("Delete", systemImage: "trash", role: .destructive) {
+            Task { await viewModel.deleteSelectedElement() }
+        }
+        .disabled(viewModel.selectedElementID == nil)
+        .labelStyle(.iconOnly)
+        .help("Delete selected element")
+    }
+
+    #if os(macOS)
+    private var desktopToolbar: some View {
+        ViewThatFits(in: .horizontal) {
+            desktopToolbarRow(compact: false)
+            desktopToolbarRow(compact: true)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .frame(minHeight: 54)
+        .background(theme.colors.surface)
+    }
+
+    private func desktopToolbarRow(compact: Bool) -> some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(viewModel.title)
+                    .font(.system(size: 17, weight: .semibold))
+                    .lineLimit(1)
+                    .accessibilityAddTraits(.isHeader)
+
+                HStack(spacing: 6) {
+                    if let document = viewModel.document, !compact {
+                        Text("r\(document.revision)")
+                            .font(.caption.monospacedDigit())
+                            .accessibilityLabel("Revision \(document.revision)")
+                    }
+                    Text(viewModel.editorStatus)
+                        .lineLimit(1)
+                }
+                .font(.caption)
+                .foregroundStyle(theme.colors.textMuted)
+            }
+            .layoutPriority(-1)
+
+            Spacer(minLength: 0)
+
+            addElementMenu
+                .controlSize(.small)
+            if viewModel.selectedElementID != nil {
+                deleteElementButton
+                    .buttonStyle(.borderless)
+            }
+
+            theme.colors.border.frame(width: 1, height: 20)
+
+            HStack(spacing: 4) {
+                desktopViewButton("Mini Map", icon: "map", isOn: viewModel.isMiniMapPresented, compact: true) {
+                    viewModel.isMiniMapPresented.toggle()
+                }
+                desktopViewButton("Layers", icon: "square.3.layers.3d", isOn: viewModel.visiblePanel == .layers, compact: compact) {
+                    viewModel.togglePanel(.layers)
+                }
+                .accessibilityIdentifier("canvas-workspace-toggle-layers")
+                desktopViewButton("Agent", icon: "sparkles", isOn: viewModel.visiblePanel == .agent, compact: compact) {
+                    viewModel.togglePanel(.agent)
+                }
+                .accessibilityIdentifier("canvas-workspace-toggle-agent")
+            }
+        }
+    }
+
+    private func desktopViewButton(
+        _ title: LocalizedStringKey,
+        icon: String,
+        isOn: Bool,
+        compact: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                if !compact { Text(title) }
+            }
+            .font(.callout.weight(.medium))
+            .padding(.horizontal, compact ? 7 : 9)
+            .frame(minHeight: 28)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(isOn ? theme.colors.textPrimary : theme.colors.textMuted)
+        .background(isOn ? theme.colors.surfaceRaised : .clear, in: RoundedRectangle(cornerRadius: 6))
+        .help(Text(title))
+        .accessibilityLabel(Text(title))
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+
+    private var emptyCanvas: some View {
+        VStack(spacing: 17) {
+            VStack(spacing: 6) {
+                Image(systemName: "rectangle.dashed")
+                    .font(.system(size: 28, weight: .light))
+                    .foregroundStyle(theme.colors.textMuted)
+                    .accessibilityHidden(true)
+                Text("Empty canvas")
+                    .font(.system(size: 22, weight: .semibold))
+                    .multilineTextAlignment(.center)
+            }
+            .allowsHitTesting(false)
+
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { emptyCanvasActions }
+                VStack(spacing: 8) { emptyCanvasActions }
+            }
+        }
+        .padding(14)
+    }
+
+    @ViewBuilder
+    private var emptyCanvasActions: some View {
+        Button("Add a note", systemImage: "plus") {
+            Task {
+                await viewModel.addElement(.sticky)
+                if let note = visibleElements.first(where: { $0.id == viewModel.selectedElementID }) {
+                    revealNote(note.bounds)
+                }
+            }
+        }
+        .appPrimaryButton()
+        .accessibilityIdentifier("canvas-workspace-add-note")
+
+        if viewModel.visiblePanel != .agent {
+            Button("Ask Agent", systemImage: "sparkles") {
+                viewModel.showAgentChat(focusComposer: true)
+            }
+            .appSecondaryButton()
+            .buttonBorderShape(.roundedRectangle(radius: 8))
+            .controlSize(.large)
+            .accessibilityIdentifier("canvas-workspace-ask-agent")
+        }
+    }
+
+    private func revealNote(_ bounds: CanvasWorkspaceRect) {
+        let fitZoom = min(1, (viewport.size.width - 32) / bounds.width, (viewport.size.height - 32) / bounds.height)
+        applyZoom(
+            clampedZoom(fitZoom),
+            around: CGPoint(x: viewport.size.width / 2, y: viewport.size.height / 2),
+            canvasPoint: CGPoint(x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2)
+        )
+    }
+    #else
     private var editorToolbar: some View {
         HStack(spacing: 10) {
             Text(viewModel.title)
@@ -433,20 +700,8 @@ struct CanvasWorkspaceEditorView: View {
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
 
-            Menu {
-                Button("Sticky Note", systemImage: "note.text") { Task { await viewModel.addElement(.sticky) } }
-                Button("Text", systemImage: "textformat") { Task { await viewModel.addElement(.text) } }
-                Button("Shape", systemImage: "square.on.circle") { Task { await viewModel.addElement(.shape) } }
-                Button("Frame", systemImage: "rectangle.dashed") { Task { await viewModel.addElement(.frame) } }
-            } label: {
-                Label("Add", systemImage: "plus")
-            }
-
-            Button("Delete", systemImage: "trash", role: .destructive) {
-                Task { await viewModel.deleteSelectedElement() }
-            }
-            .disabled(viewModel.selectedElementID == nil)
-            .labelStyle(.iconOnly)
+            addElementMenu
+            deleteElementButton
 
             Spacer()
 
@@ -488,46 +743,7 @@ struct CanvasWorkspaceEditorView: View {
         .overlay(alignment: .bottom) { Divider() }
     }
 
-    private var compactComposer: some View {
-        HStack(spacing: 10) {
-            agentPicker
-            TextField("Ask an agent to build on this canvas…", text: $prompt, axis: .vertical)
-                .lineLimit(1...4)
-                .textFieldStyle(.plain)
-                .onSubmit(sendPrompt)
-            Button(action: sendPrompt) {
-                Image(systemName: "arrow.up")
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || viewModel.isSendingPrompt)
-        }
-        .padding(10)
-        .background(.regularMaterial)
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
-        .padding(12)
-        .frame(maxWidth: 760)
-    }
-
-    private var agentPicker: some View {
-        Picker("Agent", selection: Binding(
-            get: { viewModel.selectedAgentID ?? "" },
-            set: { viewModel.selectAgent($0) }
-        )) {
-            ForEach(viewModel.agents) { agent in
-                Text(agent.displayName).tag(agent.id)
-            }
-        }
-        .labelsHidden()
-        .frame(maxWidth: 180)
-    }
-
-    private func sendPrompt() {
-        let content = prompt
-        guard !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        prompt = ""
-        Task { await viewModel.sendPrompt(content) }
-    }
+    #endif
 }
 
 private struct CanvasViewport: Equatable {
@@ -823,6 +1039,7 @@ private struct CanvasRegionCaptureSource: NSViewRepresentable {
 
 private struct CanvasInputToolPill: View {
     @Binding var selection: CanvasInputTool
+    @Environment(\.theme) private var theme
 
     var body: some View {
         HStack(spacing: 4) {
@@ -836,17 +1053,24 @@ private struct CanvasInputToolPill: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                #if os(macOS)
+                .foregroundStyle(selection == tool ? theme.colors.textPrimary : theme.colors.textMuted)
+                .background(selection == tool ? theme.colors.surfaceRaised : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+                #else
                 .foregroundStyle(selection == tool ? Color.white : Color.primary)
                 .background(selection == tool ? Color.accentColor : Color.clear, in: Capsule())
+                #endif
                 .help(tool.rawValue.capitalized)
                 .accessibilityLabel(tool.rawValue.capitalized)
                 .accessibilityAddTraits(selection == tool ? .isSelected : [])
             }
         }
+        #if !os(macOS)
         .padding(5)
         .background(.regularMaterial, in: Capsule())
         .overlay { Capsule().stroke(Color.secondary.opacity(0.18), lineWidth: 1) }
         .shadow(color: .black.opacity(0.14), radius: 10, y: 4)
+        #endif
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Canvas input tools")
     }
@@ -876,23 +1100,34 @@ private struct CanvasZoomPill: View {
                 .accessibilityLabel("Zoom In")
         }
         .buttonStyle(.borderless)
+        #if !os(macOS)
         .padding(.horizontal, 6)
         .frame(height: 40)
         .background(.regularMaterial, in: Capsule())
         .overlay { Capsule().stroke(Color.secondary.opacity(0.18), lineWidth: 1) }
         .shadow(color: .black.opacity(0.14), radius: 10, y: 4)
+        #endif
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Canvas zoom")
     }
 }
 
 private struct CanvasWorkspaceGrid: View {
+    @Environment(\.theme) private var theme
+
     var body: some View {
         Canvas { context, size in
             let step: CGFloat = 24
+            #if os(macOS)
+            let dotColor = theme.colors.textMuted.opacity(0.22)
+            let dotSize = 1.0
+            #else
+            let dotColor = Color.secondary.opacity(0.24)
+            let dotSize = 1.5
+            #endif
             for x in stride(from: 0, through: size.width, by: step) {
                 for y in stride(from: 0, through: size.height, by: step) {
-                    context.fill(Path(ellipseIn: CGRect(x: x, y: y, width: 1.5, height: 1.5)), with: .color(.secondary.opacity(0.24)))
+                    context.fill(Path(ellipseIn: CGRect(x: x, y: y, width: dotSize, height: dotSize)), with: .color(dotColor))
                 }
             }
         }
@@ -1158,12 +1393,16 @@ private struct CanvasWorkspaceMiniMap: View {
             }
         }
         .padding(8)
+        #if os(macOS)
+        .desktopPanel(cornerRadius: 8)
+        #else
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .stroke(Color.secondary.opacity(0.18), lineWidth: 1)
         }
         .shadow(color: .black.opacity(0.1), radius: 10, y: 3)
+        #endif
         .accessibilityLabel("Workspace Mini Map")
         .accessibilityValue("Current view at \(Int(zoom * 100)) percent zoom")
     }

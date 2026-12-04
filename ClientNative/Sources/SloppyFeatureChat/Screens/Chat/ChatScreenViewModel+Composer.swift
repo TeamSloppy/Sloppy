@@ -67,7 +67,7 @@ extension ChatScreenViewModel {
                     try await loadComposerSuggestions(query: query, agentId: agent.id, projectId: projectID, scope: scope)
                 }
                 guard !Task.isCancelled, composerSuggestionRequestID == requestID, composerCatalogScope == scope else { return }
-                registerComposerReferences(suggestions.compactMap(\.reference))
+                registerComposerReferences(suggestions.compactMap(\.reference).filter { !$0.isMessageReference })
                 setComposerSuggestions(suggestions)
                 composerSuggestionState = .ready
             } catch {
@@ -97,8 +97,12 @@ extension ChatScreenViewModel {
             cursorOffset: composerSuggestionCursorOffset
         ) else { return }
         let application = query.applying(suggestion, to: composerDraft.text)
-        if let reference = suggestion.reference { registerComposerReferences([reference]) }
+        let start = query.range.lowerBound.utf16Offset(in: composerDraft.text)
         composerDraft.text = application.text
+        if var reference = suggestion.reference {
+            if reference.isMessageReference { reference.location = start }
+            registerComposerReferences([reference])
+        }
         let insertionPoint = composerDraft.text.index(
             composerDraft.text.startIndex,
             offsetBy: application.cursorOffset

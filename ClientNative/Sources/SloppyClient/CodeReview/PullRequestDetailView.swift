@@ -170,7 +170,7 @@ struct PullRequestDetailView: View {
                 Image(systemName: "arrow.triangle.branch").foregroundStyle(stateColor)
                 Text(item.title).font(.callout.weight(.medium)).lineLimit(1)
                 Spacer(minLength: 12)
-                modePicker.frame(width: 150)
+                modePicker
                 moreMenu.frame(width: 32, height: 32)
             }
             .padding(.horizontal, 14)
@@ -190,11 +190,18 @@ struct PullRequestDetailView: View {
     }
 
     private var modePicker: some View {
+#if os(macOS)
+        CapsuleSegmentedControl("View", selection: $mode, values: Mode.allCases,
+                                identifier: { $0 == .summary ? "code-review-mode-summary" : "code-review-mode-code" }) {
+            Text($0.rawValue)
+        }
+#else
         Picker("View", selection: $mode) {
             ForEach(Mode.allCases) { mode in Text(mode.rawValue).tag(mode) }
         }
         .labelsHidden()
         .pickerStyle(.segmented)
+#endif
     }
 
     private var moreMenu: some View {
@@ -666,10 +673,17 @@ struct PullRequestDetailView: View {
     }
 
     private var segmentedDiffLayoutPicker: some View {
+#if os(macOS)
+        CapsuleSegmentedControl("Diff layout", selection: diffLayoutBinding, values: CodeReviewDiffLayout.allCases,
+                                identifier: { "code-review-layout-\($0.rawValue)" }) {
+            Text($0.title)
+        }
+#else
         diffLayoutOptions
-        .labelsHidden()
-        .pickerStyle(.segmented)
-        .frame(width: 220)
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .frame(width: 220)
+#endif
     }
 
     private var reviewCount: Int {

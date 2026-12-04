@@ -50,6 +50,7 @@ final class WorkspaceBrowserToolRuntime: NSObject {
     var onCloseWindow: (() -> Void)?
 #endif
     var onStateChange: (@MainActor (WKWebView, String?) -> Void)?
+    var onNavigationFailure: (@MainActor (BrowserNavigationDiagnostic?) -> Void)?
     var onNavigationFinished: (@MainActor (WKWebView) -> Void)?
     var onDownload: (@MainActor (WKDownload) -> Void)?
     var onOpenLinkInNewTab: (@MainActor (URL) -> Void)?
@@ -62,7 +63,18 @@ final class WorkspaceBrowserToolRuntime: NSObject {
         UIApplication.shared.open(url)
 #endif
     }
-    private var navigationError: Error?
+    private var navigationError: Error? {
+        didSet { publishNavigationFailure(navigationError) }
+    }
+
+    private func publishNavigationFailure(_ error: (any Error)?) {
+        if let error {
+            guard !WorkspaceBrowserNavigationFailure.isCancellation(error) else { return }
+            onNavigationFailure?(BrowserNavigationDiagnostic(error))
+        } else {
+            onNavigationFailure?(nil)
+        }
+    }
     private var navigationPending = false
     private var titleObservation: NSKeyValueObservation?
     private var loadingObservations: [NSKeyValueObservation] = []
@@ -339,6 +351,7 @@ final class WorkspaceBrowserToolRuntime: NSObject {
         contentBlocker?.detach(from: webView)
         activity.detach()
         onStateChange = nil
+        onNavigationFailure = nil
         onNavigationFinished = nil
         onDownload = nil
         onOpenLinkInNewTab = nil
@@ -454,7 +467,14 @@ extension WorkspaceBrowserToolRuntime: WKNavigationDelegate, WKUIDelegate, Works
         Task {
             defer { endOperation() }
             do { _ = try await open(url: address) }
-            catch { onStateChange?(webView, WorkspaceBrowserNavigationFailure.message(for: error)) }
+            catch {
+                // The delegate already publishes WebKit failures. Invalid input and
+                // other errors thrown before a delegate failure still need an event.
+                if navigationError == nil || (error as? WorkspaceBrowserRuntimeError)?.isInvalidURL == true {
+                    publishNavigationFailure(error)
+                }
+                onStateChange?(webView, WorkspaceBrowserNavigationFailure.message(for: error))
+            }
         }
     }
     func reload() { navigationError = nil; webView.reload() }
@@ -481,6 +501,7 @@ extension WorkspaceBrowserToolRuntime: WKNavigationDelegate, WKUIDelegate, Works
 #endif
         navigationPending = false
         onStateChange?(webView, nil)
+        publishNavigationFailure(nil)
         onNavigationFinished?(webView)
     }
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
@@ -584,6 +605,7 @@ extension WorkspaceBrowserToolRuntime: WKNavigationDelegate, WKUIDelegate, Works
     private func receive(_ download: WKDownload) {
         navigationPending = false
         onStateChange?(webView, nil)
+        publishNavigationFailure(nil)
         onDownload?(download)
     }
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
@@ -623,6 +645,11 @@ enum WorkspaceBrowserRuntimeError: Error, LocalizedError {
     case permissionDenied(String)
     case timeLimit(String)
     case evaluationFailed(String)
+    var isInvalidURL: Bool {
+        if case .invalidURL = self { return true }
+        return false
+    }
+
     var errorDescription: String? {
         switch self {
         case .permissionDenied(let message): message

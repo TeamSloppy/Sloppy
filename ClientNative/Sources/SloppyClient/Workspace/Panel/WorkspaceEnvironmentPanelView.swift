@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import SloppyClientCore
 import SloppyClientUI
 import SloppyFeatureChat
@@ -454,12 +455,173 @@ struct WorkspaceEnvironmentPanelView: View {
     }
 }
 
-#Preview {
-    WorkspaceEnvironmentPanelView(
-        viewModel: WorkspacePanelViewModel(
-            apiClient: SloppyAPIClient(baseURL: URL(string: "http://localhost:25101")!)
-        ),
-        onOpenTerminal: {}
-    )
-    .frame(width: 380, height: 720)
+#if os(macOS)
+@MainActor
+struct WorkspaceChatSources: View {
+    let chat: ChatScreenViewModel
+    let onOpenAttachment: @MainActor (ChatAttachment) -> Void
+    @Environment(\.theme) private var theme
+    @Environment(\.openCanvasInSidePanel) private var openCanvas
+    @State private var canvases: [String: CanvasWorkspaceSummary] = [:]
+    @State private var choices: [CanvasWorkspaceSummary] = []
+    @State private var showsPicker = false
+    @State private var showsFileImporter = false
+    @State private var showsAll = false
+    @State private var isLoading = false
+    @State private var isAttaching = false
+    @State private var error: String?
+
+    private var api: SloppyAPIClient { SloppyAPIClient(endpoint: chat.sessionEndpoint) }
+    private var files: [ChatAttachment] { DesktopChatOutputs.attachments(in: chat.transcript.messages, fromUser: true) }
+    private var linkedIDs: [String] { chat.workspaceIdsForSources }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Sources").font(.callout.weight(.medium))
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                Menu {
+                    Button("Add files…", systemImage: "doc.badge.plus") { showsFileImporter = true }
+                    Button("Attach canvas…", systemImage: "square.grid.2x2") { showsPicker = true }
+                        .disabled(!chat.canAttachCanvasToChat)
+                } label: {
+                    Image(systemName: "plus").frame(width: 24, height: 24)
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .accessibilityLabel("Add source")
+                .accessibilityIdentifier("chat.sources.add")
+                .popover(isPresented: $showsPicker) { picker }
+            }
+            .foregroundStyle(theme.colors.textSecondary)
+
+            ForEach(showsAll ? linkedIDs : Array(linkedIDs.prefix(4)), id: \.self) { workspaceID in
+                Button {
+                    Task { await open(workspaceID) }
+                } label: {
+                    sourceLabel(canvases[workspaceID]?.title ?? "Canvas", icon: "square.grid.2x2")
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Opens in the side panel")
+                .accessibilityIdentifier("chat.sources.canvas.\(workspaceID)")
+            }
+            ForEach(showsAll ? files : Array(files.prefix(max(0, 4 - linkedIDs.count))), id: \.id) { attachment in
+                Button {
+                    onOpenAttachment(attachment)
+                } label: {
+                    sourceLabel(attachment.name, icon: attachment.mimeType.hasPrefix("image/") ? "photo" : "doc")
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("chat.sources.file.\(attachment.id)")
+            }
+            if linkedIDs.count + files.count > 4 {
+                Button(showsAll ? "Show fewer sources" : "Show all sources") { showsAll.toggle() }
+                    .buttonStyle(.plain)
+                    .font(.caption)
+                    .foregroundStyle(theme.colors.textMuted)
+            }
+            if let error, !showsPicker {
+                Text(error).font(.caption).foregroundStyle(theme.colors.textMuted)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .desktopPanel()
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("chat.sources")
+        .task(id: linkedIDs) {
+            let ids = linkedIDs
+            var fetched: [String: CanvasWorkspaceSummary] = [:]
+            for id in ids {
+                if Task.isCancelled { return }
+                fetched[id] = try? await api.fetchCanvasWorkspace(id: id)
+            }
+            if !Task.isCancelled { canvases = fetched }
+        }
+        .onChange(of: chat.selectedSessionId) { _, _ in
+            showsPicker = false
+            showsAll = false
+            error = nil
+        }
+        .fileImporter(isPresented: $showsFileImporter, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            if case .success(let urls) = result { chat.attachFileURLs(urls) }
+        }
+    }
+
+    private func sourceLabel(_ title: String, icon: String) -> some View {
+        Label(title, systemImage: icon)
+            .font(.callout)
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .help(title)
+    }
+
+    private var picker: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Attach canvas").font(.headline)
+            if isLoading {
+                ProgressView().controlSize(.small)
+            } else if choices.isEmpty {
+                Text("No canvases available").foregroundStyle(.secondary)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(choices) { canvas in
+                            Button {
+                                Task { await attach(canvas.id) }
+                            } label: {
+                                sourceLabel(canvas.title, icon: linkedIDs.contains(canvas.id) ? "checkmark" : "square.grid.2x2")
+                            }
+                            .buttonStyle(.borderless)
+                            .disabled(isAttaching || linkedIDs.contains(canvas.id))
+                        }
+                    }
+                }
+                .frame(maxHeight: 225)
+            }
+            if let error { Text(error).font(.caption).foregroundStyle(.secondary) }
+        }
+        .padding(14)
+        .frame(width: 260)
+        .task {
+            isLoading = true
+            error = nil
+            defer { isLoading = false }
+            do {
+                choices = try await api.fetchCanvasWorkspaces()
+            } catch is CancellationError {
+                return
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
+    }
+
+    private func attach(_ workspaceID: String) async {
+        isAttaching = true
+        error = nil
+        defer { isAttaching = false }
+        do {
+            try await chat.attachCanvas(workspaceID)
+            showsPicker = false
+        } catch is CancellationError {
+            return
+        } catch { self.error = error.localizedDescription }
+    }
+
+    private func open(_ workspaceID: String) async {
+        do {
+            let canvas: CanvasWorkspaceSummary
+            if let loaded = canvases[workspaceID] {
+                canvas = loaded
+            } else {
+                canvas = try await api.fetchCanvasWorkspace(id: workspaceID)
+            }
+            if linkedIDs.contains(workspaceID) { openCanvas?(canvas, chat.sessionEndpoint) }
+        } catch { self.error = error.localizedDescription }
+    }
 }
+#endif

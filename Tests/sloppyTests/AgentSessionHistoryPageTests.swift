@@ -67,6 +67,13 @@ struct AgentSessionHistoryPageTests {
         ])
         let answered = try fixture.store.loadSessionPage(agentID: "agent", sessionID: fixture.session.id, limit: 1)
         #expect(answered.stateEvents?.compactMap(\.inputRequest).isEmpty == true)
+        #expect(answered.stateEvents?.compactMap(\.inputResponse).isEmpty == true)
+        let requestPage = try fixture.store.loadSessionPage(agentID: "agent", sessionID: fixture.session.id, limit: 2,
+            before: try #require(answered.historyPage?.nextBefore))
+        #expect(requestPage.events.compactMap(\.inputRequest).first?.id == request.id)
+        #expect(requestPage.events.compactMap(\.inputResponse).isEmpty)
+        #expect(requestPage.stateEvents?.compactMap(\.inputResponse).first?.requestId == request.id)
+
     }
 
     @Test func sessionStatusRouteReturnsOnlyControlState() async throws {

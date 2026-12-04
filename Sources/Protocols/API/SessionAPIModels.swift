@@ -179,6 +179,12 @@ public struct AgentSessionSummary: Codable, Sendable, Equatable {
     public var taskId: String?
     /// Optional workspace scope (Dashboard workspace chats).
     public var workspaceId: String?
+    public var workspaceIds: [String]?
+
+    public var linkedWorkspaceIds: [String] {
+        var seen = Set<String>()
+        return ([workspaceId].compactMap { $0 } + (workspaceIds ?? [])).filter { seen.insert($0).inserted }
+    }
 
     public var isWorker: Bool {
         kind == .worker || kind == .longChatWorker
@@ -197,7 +203,8 @@ public struct AgentSessionSummary: Codable, Sendable, Equatable {
         userTurnCount: Int = 0,
         projectId: String? = nil,
         taskId: String? = nil,
-        workspaceId: String? = nil
+        workspaceId: String? = nil,
+        workspaceIds: [String]? = nil
     ) {
         self.id = id
         self.agentId = agentId
@@ -212,6 +219,7 @@ public struct AgentSessionSummary: Codable, Sendable, Equatable {
         self.projectId = projectId
         self.taskId = taskId
         self.workspaceId = workspaceId
+        self.workspaceIds = workspaceIds
     }
 
     enum CodingKeys: String, CodingKey {
@@ -228,6 +236,7 @@ public struct AgentSessionSummary: Codable, Sendable, Equatable {
         case projectId
         case taskId
         case workspaceId
+        case workspaceIds
     }
 
     public init(from decoder: Decoder) throws {
@@ -245,6 +254,7 @@ public struct AgentSessionSummary: Codable, Sendable, Equatable {
         projectId = try container.decodeIfPresent(String.self, forKey: .projectId)
         taskId = try container.decodeIfPresent(String.self, forKey: .taskId)
         workspaceId = try container.decodeIfPresent(String.self, forKey: .workspaceId)
+        workspaceIds = try container.decodeIfPresent([String].self, forKey: .workspaceIds)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -262,6 +272,7 @@ public struct AgentSessionSummary: Codable, Sendable, Equatable {
         try container.encodeIfPresent(projectId, forKey: .projectId)
         try container.encodeIfPresent(taskId, forKey: .taskId)
         try container.encodeIfPresent(workspaceId, forKey: .workspaceId)
+        try container.encodeIfPresent(workspaceIds, forKey: .workspaceIds)
     }
 }
 
@@ -339,6 +350,8 @@ public struct AgentSessionMessage: Codable, Sendable, Equatable {
     public var uiSurface: AgentUISurfaceSnapshot?
     public var supportsA2UI: Bool?
     public var uiAction: AgentUISubmission?
+    /// Text fallback for clients that do not project structured input events.
+    public var inputRequestId: String?
 
     public init(
         id: String = UUID().uuidString,
@@ -350,7 +363,8 @@ public struct AgentSessionMessage: Codable, Sendable, Equatable {
         sessionReferences: [AgentSessionReference]? = nil,
         uiSurface: AgentUISurfaceSnapshot? = nil,
         supportsA2UI: Bool? = nil,
-        uiAction: AgentUISubmission? = nil
+        uiAction: AgentUISubmission? = nil,
+        inputRequestId: String? = nil
     ) {
         self.id = id
         self.role = role
@@ -362,10 +376,11 @@ public struct AgentSessionMessage: Codable, Sendable, Equatable {
         self.uiSurface = uiSurface
         self.supportsA2UI = supportsA2UI
         self.uiAction = uiAction
+        self.inputRequestId = inputRequestId
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, role, segments, createdAt, userId, peerOrigin, sessionReferences, uiSurface, supportsA2UI, uiAction
+        case id, role, segments, createdAt, userId, peerOrigin, sessionReferences, uiSurface, supportsA2UI, uiAction, inputRequestId
     }
 
     public init(from decoder: Decoder) throws {
@@ -381,6 +396,7 @@ public struct AgentSessionMessage: Codable, Sendable, Equatable {
         uiSurface = try? values.decode(AgentUISurfaceSnapshot.self, forKey: .uiSurface)
         supportsA2UI = try values.decodeIfPresent(Bool.self, forKey: .supportsA2UI)
         uiAction = try? values.decode(AgentUISubmission.self, forKey: .uiAction)
+        inputRequestId = try values.decodeIfPresent(String.self, forKey: .inputRequestId)
     }
 }
 
@@ -816,6 +832,7 @@ public struct AgentSessionMetadataEvent: Codable, Sendable, Equatable {
     public var projectId: String?
     public var taskId: String?
     public var workspaceId: String?
+    public var workspaceIds: [String]?
     /// True when Sloppy may derive the display title from session messages.
     public var titleIsAutomatic: Bool
 
@@ -827,6 +844,7 @@ public struct AgentSessionMetadataEvent: Codable, Sendable, Equatable {
         projectId: String? = nil,
         taskId: String? = nil,
         workspaceId: String? = nil,
+        workspaceIds: [String]? = nil,
         titleIsAutomatic: Bool = false
     ) {
         self.title = title
@@ -836,6 +854,7 @@ public struct AgentSessionMetadataEvent: Codable, Sendable, Equatable {
         self.projectId = projectId
         self.taskId = taskId
         self.workspaceId = workspaceId
+        self.workspaceIds = workspaceIds
         self.titleIsAutomatic = titleIsAutomatic
     }
 
@@ -847,6 +866,7 @@ public struct AgentSessionMetadataEvent: Codable, Sendable, Equatable {
         case projectId
         case taskId
         case workspaceId
+        case workspaceIds
         case titleIsAutomatic
     }
 
@@ -859,6 +879,7 @@ public struct AgentSessionMetadataEvent: Codable, Sendable, Equatable {
         projectId = try container.decodeIfPresent(String.self, forKey: .projectId)
         taskId = try container.decodeIfPresent(String.self, forKey: .taskId)
         workspaceId = try container.decodeIfPresent(String.self, forKey: .workspaceId)
+        workspaceIds = try container.decodeIfPresent([String].self, forKey: .workspaceIds)
         titleIsAutomatic = try container.decodeIfPresent(Bool.self, forKey: .titleIsAutomatic) ?? false
     }
 }

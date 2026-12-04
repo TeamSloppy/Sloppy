@@ -10,6 +10,7 @@ struct SidebarAgentsSection: View {
     var errorMessage: String? = nil
     let onSelect: @MainActor (APIAgentRecord) -> Void
     let onInfo: @MainActor (APIAgentRecord) -> Void
+    @Environment(\.openURL) private var openURL
 
     @Environment(\.theme) private var theme
 
@@ -26,7 +27,10 @@ struct SidebarAgentsSection: View {
                     agent: agent,
                     isSelected: selectedAgentID == agent.id,
                     onSelect: { onSelect(agent) },
-                    onInfo: { onInfo(agent) }
+                    onInfo: { onInfo(agent) },
+                    onAttention: {
+                        if let url = DeepLink.proactivity(agentId: agent.id, findingId: nil).url { openURL(url) }
+                    }
                 )
             }
 
@@ -57,6 +61,7 @@ private struct SidebarAgentRow: View {
     let isSelected: Bool
     let onSelect: @MainActor () -> Void
     let onInfo: @MainActor () -> Void
+    let onAttention: @MainActor () -> Void
 
     @Environment(\.theme) private var theme
     @State private var isHovered = false
@@ -84,6 +89,8 @@ private struct SidebarAgentRow: View {
         .contextMenu {
             Button("Info", systemImage: "info.circle", action: onInfo)
                 .accessibilityIdentifier("sidebar.agent.info.\(agent.id)")
+            Button("Proactive Attention", systemImage: "bell.badge", action: onAttention)
+                .accessibilityIdentifier("sidebar.agent.attention.\(agent.id)")
         }
         .help(agent.displayName)
         .accessibilityLabel(agent.displayName)

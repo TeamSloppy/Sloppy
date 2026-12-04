@@ -11,6 +11,14 @@ Sloppy can watch tasks and pull requests without starting their execution. A per
 
 Tasks include those already imported through task sync. PRs include authored open requests and requests for the connected user's review. Sources use their existing connections; the attention service does not create new credentials or subscriptions.
 
+## Agent notes and public opportunities
+
+In ClientNative, open **Proactive Attention** from the context menu of an agent in the **Agents** sidebar. A regular click still selects the agent. Each agent has its own note and heartbeat rules. Notes are not shared across agents or with Long Chat topics; save conflicts preserve the local draft.
+
+To try opportunity discovery, enable Proactive Attention and **Search public sources**, write a note (or explicitly allow use of just this agent’s scoped memory), and configure public query phrases (for example `Swift conference call for proposals`). The semantic decision model can choose one of those exact phrases or skip a check. Only explicitly configured phrases go to the search provider; notes go to the configured decision and review models, not into search queries. Do not put private information in public phrases. This source can be enabled without watching a task project or review provider.
+
+Discovery checks at most once every six hours per agent. Add exact public HTTPS organizer pages under **Approved organizer pages**. Core checks matching search results without redirects, and only reports an explicitly open call with a future ISO 8601 deadline found on the page. Unmatched or ambiguous pages are not presented as confirmed. Use **Don’t suggest … again** to mute the matching public query for this agent; use **Allow … again** on the finding in the agent’s **All history** to undo it. The process cannot contact anyone or submit a proposal. Search failures appear in source health rather than as an empty result.
+
 ## Findings and notifications
 
 Dashboard's **Attention** tab and ClientNative's **Proactivity** screen show what happened, why it matters and a proposed next step. You can open the source, discuss the finding in its background session, mark it read, snooze it for 24 hours or dismiss its current revision. A changed source may produce a new finding; source outages do not resolve existing findings.
@@ -31,3 +39,8 @@ Deep review has only the `heartbeat.report` tool. It cannot modify tasks, execut
 - `GET /v1/agents/:agentId/proactivity/settings`: heartbeat settings, instructions and available models.
 - `PUT /v1/agents/:agentId/proactivity/settings`: update heartbeat settings and optional `heartbeatMarkdown`, preserving the rest of the agent configuration.
 - `POST /v1/agents/:agentId/proactivity/findings/:findingId/action`: `{ "action": "read" | "snooze" | "dismiss" }`.
+
+- `GET /v1/agents/:agentId/proactivity/notes`: the agent note and its revision.
+- `PUT /v1/agents/:agentId/proactivity/notes`: `{ "markdown": "…", "expectedRevision": 0 }`; stale updates return HTTP 409.
+
+Architecture: [Approved organizer-page verification](../architecture/adr/0013-scope-proactive-organizer-fetches.md).

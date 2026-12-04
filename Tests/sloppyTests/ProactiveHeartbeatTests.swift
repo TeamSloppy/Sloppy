@@ -58,6 +58,74 @@ private func tick(_ engine: ProactiveHeartbeatService, now: Date = proactiveNow,
 
 @Suite("Proactive heartbeat")
 struct ProactiveHeartbeatTests {
+    @Test func agentNotesAreIsolatedVersionedAndPersisted() async throws {
+        let store = InMemoryPersistenceStore()
+        let engine = makeProactiveEngine(ProactiveFixture(), store: store)
+        let initial = try await engine.notes(agentID: "a")
+        #expect(initial == ProactiveNotes())
+        let saved = try await engine.updateNotes(agentID: "a", update: .init(markdown: "Past talks", expectedRevision: 0))
+        #expect(saved.revision == 1)
+        await #expect(throws: ProactiveHeartbeatError.noteConflict) {
+            try await engine.updateNotes(agentID: "a", update: .init(markdown: "Stale", expectedRevision: 0))
+        }
+        let recovered = makeProactiveEngine(ProactiveFixture(), store: store)
+        #expect(try await recovered.notes(agentID: "a") == saved)
+        #expect(try await recovered.notes(agentID: "b") == ProactiveNotes())
+    }
+
+    @Test func opportunitiesUseExistingInboxAndSurviveRepeatedChecks() async throws {
+        let fixture = ProactiveFixture(collection: .init())
+        let store = InMemoryPersistenceStore()
+        var source = ProactiveSource(id: "opportunity:cfp", kind: .opportunity, title: "Swift CFP", url: "https://example.com/cfp")
+        source.opportunityQuery = "Swift CFP"
+        source.opportunityDeadline = proactiveNow.addingTimeInterval(100_000)
+        let opportunity = ProactiveSnapshot(source: source,
+            scope: "opportunities", revision: "1", summary: "Public lead", updatedAt: nil)
+        let makeEngine: @Sendable () -> ProactiveHeartbeatService = {
+            .init(store: store, collect: { _, _ in .init() }, choose: { _, _ in try await fixture.choose() },
+                  analyze: { _, sources, model in try await fixture.analyze(sources, model: model) },
+                  deliver: { _, findings in await fixture.deliver(findings) },
+                  discover: { _, settings, notes in
+                      notes.markdown == "Past talks" && settings.opportunitySearchTerms == ["Swift CFP"]
+                          ? .init(snapshots: [opportunity]) : .init()
+                  })
+        }
+        let engine = makeEngine()
+        _ = try await engine.updateNotes(agentID: "a", update: .init(markdown: "Past talks", expectedRevision: 0))
+        var settings = proactiveHeartbeat
+        settings.proactive.projectIds = []
+        try await tick(engine, settings: settings)
+        #expect(try await engine.inbox(agentID: "a").findings.isEmpty)
+        settings.proactive.opportunitySearchEnabled = true
+        settings.proactive.opportunitySearchTerms = ["Swift CFP"]
+        try await tick(engine, now: proactiveNow.addingTimeInterval(1_800), settings: settings)
+        let findings = try await engine.inbox(agentID: "a").findings
+        #expect(findings.map(\.source.id) == ["opportunity:cfp"])
+        try await tick(makeEngine(), now: proactiveNow.addingTimeInterval(25_200), settings: settings)
+        let recovered = makeEngine()
+        #expect(try await recovered.inbox(agentID: "a").findings.map(\.id) == findings.map(\.id))
+        let id = try #require(findings.first?.id)
+        _ = try await recovered.act(agentID: "a", findingID: id, action: .muteSimilar, now: proactiveNow)
+        let restarted = makeEngine()
+        try await tick(restarted, now: proactiveNow.addingTimeInterval(50_400), settings: settings)
+        let muted = try await restarted.inbox(agentID: "a")
+        #expect(muted.mutedOpportunityQueries == ["Swift CFP"])
+        #expect(muted.findings.allSatisfy { $0.dismissedAt != nil })
+        #expect(try await restarted.inbox(agentID: "b").mutedOpportunityQueries == nil)
+        _ = try await restarted.act(agentID: "a", findingID: id, action: .unmuteSimilar)
+        #expect(try await makeEngine().inbox(agentID: "a").mutedOpportunityQueries == [])
+    }
+
+    @Test func organizerEvidenceUsesOnlyExplicitFutureDatesAndPublicPageURLs() throws {
+        let page = "Closed: 2020-01-01T10:00:00Z; Open: 2099-12-01T12:30:00+03:00; Event: December 20"
+        let dates = ProactiveOpportunityPage.futureDates(in: page, now: proactiveNow)
+        #expect(Set(dates.keys) == ["2099-12-01T12:30:00+03:00"])
+        #expect(ProactiveOpportunityPage.canonicalURL("https://example.com/cfp?tracking=1#apply")?.absoluteString == "https://example.com/cfp")
+        for raw in ["http://example.com/cfp", "https://localhost/cfp", "https://127.0.0.1/cfp", "https://user@example.com/cfp"] {
+            #expect(ProactiveOpportunityPage.canonicalURL(raw) == nil)
+        }
+    }
+
     @Test func legacySettingsAndNewDefaults() throws {
         let old = try JSONDecoder().decode(AgentHeartbeatSettings.self, from: Data("{\"enabled\":true,\"intervalMinutes\":5}".utf8))
         #expect(old.mode == .checklist)

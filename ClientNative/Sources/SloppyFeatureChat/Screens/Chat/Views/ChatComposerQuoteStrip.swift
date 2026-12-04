@@ -7,6 +7,8 @@ struct ChatComposerQuoteStrip: View {
     let remove: @MainActor (ChatComposerQuote.ID) -> Void
     var edit: @MainActor (UUID) -> Bool = { _ in false }
     var finish: @MainActor (UUID) -> Void = { _ in }
+    var fallbackID: UUID? = nil
+    var consumeFallback: @MainActor () -> Void = {}
 #if os(macOS)
     @State private var editingID: UUID?
     @Environment(\.theme) private var theme
@@ -54,6 +56,11 @@ struct ChatComposerQuoteStrip: View {
             }
         }
         .accessibilityIdentifier("chat.composer.quotes")
+        .onChange(of: fallbackID, initial: true) { _, id in
+            guard let id, quotes.contains(where: { $0.id == id }) else { return }
+            editingID = id
+            consumeFallback()
+        }
         .onChange(of: quotes.map(\.id)) { old, new in
             if new.count > old.count, let quote = quotes.last, quote.source == nil {
                 _ = edit(quote.id)

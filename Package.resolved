@@ -1,5 +1,5 @@
 {
-  "originHash" : "5d421b0e943a37ee9523a8f2a51da9415fb120524c99d4004c20206f18a2c4ca",
+  "originHash" : "dae2a5a77ff311fc3007fd91abd174b0170ab6e3e7d3e5682d971e8fb6a5878c",
   "pins" : [
     {
       "identity" : "async-http-client",

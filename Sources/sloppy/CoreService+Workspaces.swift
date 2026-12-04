@@ -2,6 +2,32 @@ import Foundation
 import Protocols
 
 extension CoreService {
+    func attachCanvasToSession(
+        workspaceID: String, agentID: String, sessionID: String, userID: String, isAdmin: Bool
+    ) async throws -> AgentSessionSummary {
+        let session = try getAgentSession(agentID: agentID, sessionID: sessionID).summary
+        try await grantSessionAgentAccessToCanvas(workspaceID: workspaceID, agentID: session.agentId,
+                                                  userID: userID, isAdmin: isAdmin)
+        do {
+            return try sessionStore.attachSessionWorkspace(agentID: session.agentId, sessionID: session.id, workspaceID: workspaceID)
+        } catch {
+            throw mapSessionStoreError(error)
+        }
+    }
+
+    func grantSessionAgentAccessToCanvas(workspaceID: String, agentID: String, userID: String, isAdmin: Bool) async throws {
+        let agent = try getAgent(id: agentID)
+        let canvas = try await getCanvasWorkspace(id: workspaceID, principalKind: .user,
+                                                  principalId: userID, isAdmin: isAdmin)
+        guard !canvas.isArchived else { throw WorkspaceError.invalidPayload }
+        if await workspaceRole(workspaceId: canvas.id, principalKind: .agent, principalId: agent.id) == nil {
+            _ = try await saveCanvasWorkspaceMember(
+                WorkspaceMember(workspaceId: canvas.id, principalKind: .agent, principalId: agent.id, role: .editor),
+                actorKind: .user, actorId: userID, isAdmin: isAdmin
+            )
+        }
+    }
+
     func listCanvasWorkspaces(
         principalKind: WorkspacePrincipalKind,
         principalId: String,

@@ -19,7 +19,7 @@ struct CanvasWorkspaceCreateSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Workspace") {
+                Section("Canvas") {
                     TextField("Name", text: $title)
                         .focused($isTitleFocused)
                     TextField("Description", text: $workspaceDescription, axis: .vertical)
@@ -29,7 +29,7 @@ struct CanvasWorkspaceCreateSheet: View {
                 if let projectName = viewModel.projectName {
                     Section("Project") {
                         Label(projectName, systemImage: "folder")
-                        Text("The new workspace will be linked to this project.")
+                        Text("The canvas will be linked to this project.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -39,7 +39,7 @@ struct CanvasWorkspaceCreateSheet: View {
                             CanvasWorkspaceViewModel.personalWorkspaceName,
                             systemImage: "person.crop.circle"
                         )
-                        Text("The new workspace will be kept in your personal workspace.")
+                        Text("The canvas will be added to Personal Canvases.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -54,7 +54,7 @@ struct CanvasWorkspaceCreateSheet: View {
             }
             .formStyle(.grouped)
             .mobileScreenBackground()
-            .navigationTitle("New Workspace")
+            .navigationTitle("New Canvas")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") {

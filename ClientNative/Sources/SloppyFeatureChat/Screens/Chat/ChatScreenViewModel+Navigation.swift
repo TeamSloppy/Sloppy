@@ -42,6 +42,11 @@ extension ChatScreenViewModel {
     }
 
     func switchAgent(_ agent: APIAgentRecord) {
+        if let workspaceContext {
+            guard selectedAgent?.id != agent.id else { return }
+            activateDraft(agent: agent, contextTitle: workspaceContext.title)
+            return
+        }
         disconnectCurrentSession()
         saveActiveComposerDraft()
         selectedAgent = agent
@@ -75,12 +80,13 @@ extension ChatScreenViewModel {
         syncComposerDraft(toSessionId: nil, projectId: projectId, taskId: taskId, agentId: agent.id)
         requestComposerFocus()
         Task { @MainActor in
-            let sessionTitle = taskId.map(taskSessionTitle(for:))
+            let sessionTitle = workspaceContext?.title ?? taskId.map(taskSessionTitle(for:))
             guard let summary = try? await apiClient.createAgentSession(
                 agentId: agent.id,
                 title: sessionTitle,
                 projectId: projectId,
                 taskId: taskId,
+                workspaceId: workspaceContext?.id,
                 separateChat: true
             ) else { return }
             upsertSessionSummary(summary)
@@ -92,7 +98,7 @@ extension ChatScreenViewModel {
             if let draftKey { storeComposerDraft(nil, for: draftKey) }
             selectedSessionId = summary.id
             rememberCurrentModelSelection(agentId: agent.id, sessionId: summary.id)
-            settings.lastSessionId = summary.id
+            if workspaceContext == nil { settings.lastSessionId = summary.id }
             await connectToSession(agentId: agent.id, sessionId: summary.id)
         }
     }
@@ -105,7 +111,7 @@ extension ChatScreenViewModel {
         if let nextAgent, selectedAgent?.id != nextAgent.id {
             disconnectCurrentSession()
             selectedAgent = nextAgent
-            settings.lastAgentId = nextAgent.id
+            if workspaceContext == nil { settings.lastAgentId = nextAgent.id }
         }
 
         selectSession(
@@ -126,7 +132,7 @@ extension ChatScreenViewModel {
         let session = sessions.first(where: { $0.id == sessionId })
             ?? sessionCatalog.first(where: { $0.id == sessionId })
         let resolvedContextTitle = contextTitle ?? session.map(displayTitle) ?? activeContextTitle
-        let resolvedProjectId = session?.projectId ?? projectId
+        let resolvedProjectId = workspaceContext?.projectId ?? session?.projectId ?? projectId
         let resolvedTaskId = session?.taskId ?? taskId
         saveActiveComposerDraft()
         disconnectCurrentSession()
@@ -138,9 +144,9 @@ extension ChatScreenViewModel {
         activeContextTitle = resolvedContextTitle
         activeProjectId = resolvedProjectId
         activeTaskId = resolvedTaskId
-        settings.lastSessionId = sessionId
-        if let resolvedProjectId {
-            settings.lastProjectId = resolvedProjectId
+        if workspaceContext == nil {
+            settings.lastSessionId = sessionId
+            if let resolvedProjectId { settings.lastProjectId = resolvedProjectId }
         }
         syncComposerDraft(
             toSessionId: sessionId,
@@ -211,19 +217,21 @@ extension ChatScreenViewModel {
     }
 
     func activateDraft(agent: APIAgentRecord, contextTitle: String?) {
-        createsSeparateProjectChat = false
+        createsSeparateProjectChat = workspaceContext != nil
         disconnectCurrentSession()
         saveActiveComposerDraft()
         selectedAgent = agent
         selectedSessionId = nil
         restoreModelSelection(agentId: agent.id, sessionId: nil)
         transcript.clear()
-        activeContextTitle = contextTitle
-        activeProjectId = nil
+        activeContextTitle = workspaceContext?.title ?? contextTitle
+        activeProjectId = workspaceContext?.projectId
         activeTaskId = nil
-        settings.lastAgentId = agent.id
-        settings.lastSessionId = nil
-        syncComposerDraft(toSessionId: nil, projectId: nil, taskId: nil, agentId: agent.id)
+        if workspaceContext == nil {
+            settings.lastAgentId = agent.id
+            settings.lastSessionId = nil
+        }
+        syncComposerDraft(toSessionId: nil, projectId: activeProjectId, taskId: nil, agentId: agent.id)
         requestComposerFocus()
 
         Task { @MainActor in

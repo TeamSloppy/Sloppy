@@ -36,6 +36,7 @@ struct AppKitChatComposerTextEditor: NSViewRepresentable {
     var references: [ChatComposerReference] = []
     var openReference: (@MainActor (ChatComposerReference) -> Void)? = nil
     var registerReferences: @MainActor ([ChatComposerReference]) -> Void = { _ in }
+    var synchronizeReferences: (@MainActor ([ChatComposerReference]) -> Void)? = nil
     var onSuggestionContextChanged: (@MainActor (String, Int?) -> Void)? = nil
     var onCommittedText: (@MainActor (String) -> Void)? = nil
     var acceptPromptSuggestion: (@MainActor () -> Bool)? = nil
@@ -117,7 +118,8 @@ struct AppKitChatComposerTextEditor: NSViewRepresentable {
         if canReplaceText {
             let presentation = ComposerReferencePresentation.attributed(text, references: references, style: style)
             let didReplaceText = textView.rawText != text || textView.string != presentation.string
-                || textView.referenceMetadata != references || !textView.matchesStyle(style)
+                || ComposerReferenceProjection(textView.attributedString()).references
+                    != ComposerReferenceProjection(presentation).references || !textView.matchesStyle(style)
             if didReplaceText {
                 textView.setStyledText(text, style: style, references: references, presentation: presentation)
             } else {
@@ -230,7 +232,6 @@ struct AppKitChatComposerTextEditor: NSViewRepresentable {
             }
             let updatedText = textView.rawText
             let updatedRange = textView.rawSelectedRange
-            parent.registerReferences(textView.inlineReferences)
             parent.cursorOffsetChanged(
                 ChatComposerNativeSelection.characterOffset(
                     forUTF16Location: updatedRange.location,
@@ -238,6 +239,11 @@ struct AppKitChatComposerTextEditor: NSViewRepresentable {
                 )
             )
             parent.text = updatedText
+            if let synchronize = parent.synchronizeReferences {
+                synchronize(textView.inlineReferences)
+            } else {
+                parent.registerReferences(textView.inlineReferences)
+            }
             parent.selection = ChatComposerNativeSelection.textSelection(
                 from: updatedRange,
                 in: updatedText
@@ -434,23 +440,13 @@ final class ComposerNSTextView: NSTextView {
     var onPasteAttachment: (@MainActor () -> Bool)?
     var onOpenReference: (@MainActor (ChatComposerReference) -> Void)?
     var onImportReferences: (@MainActor ([ChatComposerReference]) -> Void)?
-    private(set) var referenceMetadata: [ChatComposerReference] = []
 
     var rawText: String { ComposerReferenceProjection(attributedString()).rawText }
     var rawSelectedRange: NSRange { ComposerReferenceProjection(attributedString()).rawRange(selectedRange()) }
     func displayRange(for rawRange: NSRange) -> NSRange {
         ComposerReferenceProjection(attributedString()).displayRange(rawRange)
     }
-    var inlineReferences: [ChatComposerReference] {
-        Self.references(in: attributedString())
-    }
-    private static func references(in text: NSAttributedString) -> [ChatComposerReference] {
-        var values: [ChatComposerReference] = []
-        text.enumerateAttribute(.attachment, in: NSRange(location: 0, length: text.length)) { value, _, _ in
-            if let attachment = value as? ComposerReferenceAttachment { values.append(attachment.reference) }
-        }
-        return values
-    }
+    var inlineReferences: [ChatComposerReference] { ComposerReferenceProjection(attributedString()).references }
 
     private var appliedStyle: AppKitComposerTextStyle?
     func matchesStyle(_ style: AppKitComposerTextStyle) -> Bool { appliedStyle == style }
@@ -550,9 +546,15 @@ final class ComposerNSTextView: NSTextView {
         let pasteboard = NSPasteboard.general
         if let data = pasteboard.data(forType: Self.referencePasteboardType),
            let references = try? JSONDecoder().decode([ChatComposerReference].self, from: data),
-           let text = pasteboard.string(forType: .string) {
-            onImportReferences?(references)
-            insertText(text, replacementRange: selectedRange())
+           let text = pasteboard.string(forType: .string),
+           let style = appliedStyle {
+            onImportReferences?(references.filter { !$0.isMessageReference })
+            let attributed = ComposerReferencePresentation.attributed(text, references: references, style: style)
+            let range = selectedRange()
+            guard shouldChangeText(in: range, replacementString: attributed.string) else { return }
+            textStorage?.replaceCharacters(in: range, with: attributed)
+            setSelectedRange(NSRange(location: range.location + attributed.length, length: 0))
+            didChangeText()
             return
         }
         if Self.pasteboardContainsAttachment(.general),
@@ -568,7 +570,7 @@ final class ComposerNSTextView: NSTextView {
     override func writeSelection(to pasteboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
         let selected = attributedString().attributedSubstring(from: selectedRange())
         if type == .string { return pasteboard.setString(ComposerReferenceProjection(selected).rawText, forType: .string) }
-        if type == Self.referencePasteboardType, let data = try? JSONEncoder().encode(Self.references(in: selected)) {
+        if type == Self.referencePasteboardType, let data = try? JSONEncoder().encode(ComposerReferenceProjection(selected).references) {
             return pasteboard.setData(data, forType: type)
         }
         return super.writeSelection(to: pasteboard, type: type)
@@ -616,7 +618,6 @@ final class ComposerNSTextView: NSTextView {
         let selectedRange = rawSelectedRange
         let value = presentation ?? ComposerReferencePresentation.attributed(text, references: references, style: style)
         textStorage?.setAttributedString(value)
-        referenceMetadata = references
         appliedStyle = style
         typingAttributes = style.baseAttributes
         setSelectedRange(displayRange(for: clamped(selectedRange, for: text)))

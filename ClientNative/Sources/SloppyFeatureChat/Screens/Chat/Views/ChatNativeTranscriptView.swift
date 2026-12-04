@@ -21,15 +21,24 @@ struct ChatTranscriptNativeItem: Identifiable, Equatable {
         )
         case changeSummary(ProjectWorkingTreeSourceControlResponse)
         case thinking(label: String, details: String?)
-        case inputRequest(
-            request: ChatPlanInputRequest,
+        case inputExchange(
+            ChatInputExchange,
+            isActive: Bool,
             isSubmitting: Bool,
-            errorMessage: String?
+            errorMessage: String?,
+            bottomSpacing: CGFloat
         )
     }
 
     let id: String
     let content: Content
+
+    var isConversationEntry: Bool {
+        switch content {
+        case .entry, .inputExchange: true
+        default: false
+        }
+    }
 }
 
 @MainActor

@@ -12,6 +12,9 @@ public struct AgentProactivityScreen: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var heartbeat = AgentHeartbeatSettings()
     @State private var instructions = ""
+    @State private var publicSearchTerms = ""
+    @State private var organizerPages = ""
+    @State private var supportsOpportunitySearch = false
     @State private var models: [ChatModelOption] = []
     @State private var projects: [APIProjectRecord] = []
     @State private var providers: [CodeReviewProviderDescriptor] = []
@@ -38,6 +41,10 @@ public struct AgentProactivityScreen: View {
                         } else {
                             configuration
                             history
+                        }
+                        DisclosureGroup("Agent notes") {
+                            AgentProactiveNotesEditor(agentID: agentID, apiClient: apiClient)
+                                .id("\(agentID):\(apiClient.baseURL.absoluteString)")
                         }
                     } else if error != nil { Button("Retry") { Task { await load() } } }
                     else { ProgressView("Loading attention…").frame(maxWidth: .infinity) }
@@ -83,15 +90,19 @@ public struct AgentProactivityScreen: View {
                 }
                 rowDivider
                 settingRow("Behavior") {
-                    Picker("Behavior", selection: $heartbeat.mode) {
+                    Picker("Behavior", selection: Binding(
+                        get: { heartbeat.mode },
+                        set: { mode in
+                            guard heartbeat.mode != mode else { return }
+                            heartbeat.mode = mode
+                            heartbeat.intervalMinutes = mode == .proactive ? 30 : 5
+                        }
+                    )) {
                         Text("Checklist").tag(AgentHeartbeatMode.checklist)
                         Text("Proactive attention").tag(AgentHeartbeatMode.proactive)
                     }
                     .labelsHidden()
                     .tint(theme.colors.textPrimary)
-                    .onChange(of: heartbeat.mode) { _, mode in
-                        heartbeat.intervalMinutes = mode == .proactive ? 30 : 5
-                    }
                 }
                 rowDivider
                 settingRow("Check interval") {
@@ -118,6 +129,7 @@ public struct AgentProactivityScreen: View {
                     .font(.caption)
                     .foregroundStyle(theme.colors.textSecondary)
                     .padding(.horizontal, 4)
+                if supportsOpportunitySearch { opportunitySettings }
                 settingsGroup("Projects to watch", icon: "folder") {
                     if projects.isEmpty { emptySetting("No projects available.") }
                     ForEach(Array(projects.enumerated()), id: \.element.id) { index, project in
@@ -197,8 +209,58 @@ public struct AgentProactivityScreen: View {
             }
             .appPrimaryButton()
             .tint(theme.colors.accent)
-            .disabled(saving)
+            .disabled(saving || (heartbeat.mode == .proactive && heartbeat.proactive.opportunitySearchEnabled == true && searchTerms.isEmpty))
             .accessibilityIdentifier("proactivity.save")
+        }
+    }
+
+    private var searchTerms: [String] {
+        publicSearchTerms.split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+    }
+
+    private var opportunitySettings: some View {
+        settingsGroup("Opportunities from notes", icon: "sparkle.magnifyingglass") {
+            settingRow("Search public sources") {
+                Toggle("Search public sources", isOn: Binding(
+                    get: { heartbeat.proactive.opportunitySearchEnabled == true },
+                    set: { heartbeat.proactive.opportunitySearchEnabled = $0 }
+                ))
+                .labelsHidden()
+                .tint(theme.colors.accent)
+                .accessibilityIdentifier("proactivity.opportunities.enabled")
+            }
+            if heartbeat.proactive.opportunitySearchEnabled == true {
+                rowDivider
+                settingRow("Also use this agent’s memory") {
+                    Toggle("Also use this agent’s memory", isOn: Binding(
+                        get: { heartbeat.proactive.readAgentMemory == true },
+                        set: { heartbeat.proactive.readAgentMemory = $0 }
+                    ))
+                    .labelsHidden()
+                    .tint(theme.colors.accent)
+                    .accessibilityIdentifier("proactivity.opportunities.memory")
+                }
+                rowDivider
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Approved public search terms").font(.subheadline)
+                    Text("One search phrase per line. These phrases may be sent to a search provider. Do not include private information.")
+                        .font(.caption).foregroundStyle(theme.colors.textSecondary)
+                    TextEditor(text: $publicSearchTerms)
+                        .font(.subheadline)
+                        .frame(minHeight: 75)
+                        .accessibilityLabel("Approved public search terms")
+                        .accessibilityIdentifier("proactivity.opportunities.terms")
+                    Text("Approved organizer pages").font(.subheadline)
+                    Text("One exact public HTTPS page per line. Only matching results can be checked; redirects are not followed.")
+                        .font(.caption).foregroundStyle(theme.colors.textSecondary)
+                    TextEditor(text: $organizerPages)
+                        .font(.subheadline)
+                        .frame(minHeight: 65)
+                        .accessibilityLabel("Approved organizer pages")
+                }.padding(16)
+            }
         }
     }
 
@@ -282,8 +344,8 @@ public struct AgentProactivityScreen: View {
     private func findingCard(_ finding: ProactiveFinding) -> some View {
         VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 10) {
-                Label(finding.source.kind == .task ? "Task" : "Pull request",
-                      systemImage: finding.source.kind == .task ? "checklist" : "arrow.triangle.branch")
+                Label(finding.source.kind.attentionLabel,
+                      systemImage: finding.source.kind.attentionIcon)
                     .font(.caption).foregroundStyle(theme.colors.textSecondary)
                 Text(finding.source.title).font(.headline)
                 Text(finding.outcome == .needsInput ? "Your input is needed" : "Suggested action")
@@ -333,6 +395,12 @@ public struct AgentProactivityScreen: View {
     }
 
     @ViewBuilder private func findingActions(_ finding: ProactiveFinding) -> some View {
+        if let query = finding.source.opportunityQuery {
+            let muted = inbox.mutedOpportunityQueries?.contains(query) == true
+            Button(muted ? "Allow ‘\(query)’ again" : "Don't suggest ‘\(query)’ again", systemImage: muted ? "bell" : "bell.slash") {
+                Task { await act(finding, muted ? .unmuteSimilar : .muteSimilar) }
+            }.disabled(actionID == finding.id)
+        }
         Button { Task { await act(finding, .read) } } label: { Label("Mark read", systemImage: "checkmark") }
             .disabled(finding.readAt != nil || actionID == finding.id)
         Button { Task { await act(finding, .snooze) } } label: { Label("Snooze 24 hours", systemImage: "clock") }
@@ -357,7 +425,15 @@ public struct AgentProactivityScreen: View {
             let values = try await (configuration, projects, providers, inbox)
             heartbeat = values.0.heartbeat; instructions = values.0.heartbeatMarkdown; models = values.0.availableModels
             self.projects = values.1.filter { $0.isArchived != true }; self.providers = values.2; self.inbox = values.3
-            error = nil; loaded = true
+            publicSearchTerms = (heartbeat.proactive.opportunitySearchTerms ?? []).joined(separator: "\n")
+            organizerPages = (heartbeat.proactive.opportunitySourceURLs ?? []).joined(separator: "\n")
+            loaded = true
+            do {
+                _ = try await apiClient.fetchProactiveNotes(agentId: agentID)
+                supportsOpportunitySearch = true
+            } catch is CancellationError { return }
+            catch { supportsOpportunitySearch = false }
+            error = nil
         } catch is CancellationError { return }
         catch { self.error = error.localizedDescription }
     }
@@ -371,7 +447,13 @@ public struct AgentProactivityScreen: View {
     private func save() async {
         saving = true; defer { saving = false }
         do {
-            let result = try await apiClient.updateProactiveSettings(agentId: agentID, request: .init(heartbeat: heartbeat, heartbeatMarkdown: instructions))
+            var updated = heartbeat
+            if supportsOpportunitySearch {
+                updated.proactive.opportunitySearchTerms = searchTerms
+                updated.proactive.opportunitySourceURLs = organizerPages.split(whereSeparator: \.isNewline)
+                    .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            }
+            let result = try await apiClient.updateProactiveSettings(agentId: agentID, request: .init(heartbeat: updated, heartbeatMarkdown: instructions))
             heartbeat = result.heartbeat; instructions = result.heartbeatMarkdown; error = nil
         } catch { self.error = error.localizedDescription }
     }
@@ -380,5 +462,109 @@ public struct AgentProactivityScreen: View {
         actionID = finding.id; defer { actionID = nil }
         do { _ = try await apiClient.updateProactiveFinding(agentId: agentID, findingId: finding.id, action: action); await refreshInbox() }
         catch { self.error = error.localizedDescription }
+    }
+}
+
+extension ProactiveSource.Kind {
+    var attentionLabel: String {
+        switch self {
+        case .task: "Task"
+        case .pullRequest: "Pull request"
+        case .opportunity: "Opportunity"
+        }
+    }
+
+    var attentionIcon: String {
+        switch self {
+        case .task: "checklist"
+        case .pullRequest: "arrow.triangle.branch"
+        case .opportunity: "sparkle.magnifyingglass"
+        }
+    }
+}
+
+@MainActor
+private struct AgentProactiveNotesEditor: View {
+    let agentID: String
+    let apiClient: SloppyAPIClient
+    @State private var base: ProactiveNotes?
+    @State private var draft = ""
+    @State private var busy = false
+    @State private var conflict = false
+    @State private var latest: ProactiveNotes?
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Context for this agent’s opportunity checks. Notes do not grant permission to take action.")
+                .font(.caption).foregroundStyle(.secondary)
+            if base != nil {
+                TextEditor(text: $draft)
+                    .frame(minHeight: 120)
+                    .disabled(busy)
+                    .accessibilityLabel("Agent notes")
+                    .accessibilityIdentifier("proactivity.notes.editor")
+                if conflict {
+                    Text("The saved notes changed. Your draft is still here.").font(.callout)
+                    if let latest {
+                        Text("Latest saved notes").font(.caption.weight(.semibold))
+                        Text(latest.markdown.isEmpty ? "No saved text." : latest.markdown)
+                            .font(.callout).textSelection(.enabled)
+                        Button("Keep editing my draft") {
+                            base = latest
+                            self.latest = nil
+                            conflict = false
+                        }.disabled(busy)
+                    } else {
+                        Button("Load latest notes") { Task { await loadLatest() } }.disabled(busy)
+                    }
+                }
+                Button("Save notes") { Task { await save() } }
+                    .disabled(busy || conflict || draft == base?.markdown)
+                    .accessibilityIdentifier("proactivity.notes.save")
+            } else if !busy {
+                Button("Load notes") { Task { await loadLatest() } }
+            }
+            if busy { ProgressView().controlSize(.small).accessibilityLabel("Updating notes") }
+            if let error { Text(error).font(.caption).foregroundStyle(.secondary) }
+        }
+        .padding(.vertical, 12)
+        .task { if base == nil { await loadLatest() } }
+    }
+
+    private func loadLatest() async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            let notes = try await apiClient.fetchProactiveNotes(agentId: agentID)
+            if conflict { latest = notes }
+            else { base = notes; draft = notes.markdown }
+            error = nil
+        } catch is CancellationError { return }
+        catch { self.error = error.localizedDescription }
+    }
+
+    private func save() async {
+        guard !busy, !conflict, let base, draft != base.markdown else { return }
+        busy = true
+        do {
+            let saved = try await apiClient.updateProactiveNotes(
+                agentId: agentID, request: .init(markdown: draft, expectedRevision: base.revision)
+            )
+            self.base = saved
+            draft = saved.markdown
+            error = nil
+        } catch APIError.httpError(statusCode: 409, body: _) {
+            conflict = true
+            latest = nil
+            error = nil
+            busy = false
+            await loadLatest()
+            return
+        } catch is CancellationError {
+            // No saved revision was confirmed; retain the draft.
+        } catch { self.error = error.localizedDescription }
+        busy = false
     }
 }

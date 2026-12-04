@@ -1904,7 +1904,10 @@ final class MainViewModel {
         return ChatTabState(viewModel: viewModel)
     }
 
-    func makeStandaloneChatViewModel(endpoint: SloppyInstanceEndpoint? = nil) -> ChatScreenViewModel {
+    func makeStandaloneChatViewModel(
+        endpoint: SloppyInstanceEndpoint? = nil,
+        workspaceContext: ChatWorkspaceContext? = nil
+    ) -> ChatScreenViewModel {
         let resolvedEndpoint = endpoint ?? self.endpoint
         let sourceInstanceID = settings.discoveredInstances.first(where: { $0.endpoint == resolvedEndpoint })?.id
         let apiClient = resolvedEndpoint == self.endpoint ? self.apiClient : SloppyAPIClient(endpoint: resolvedEndpoint)
@@ -1916,6 +1919,7 @@ final class MainViewModel {
             settings: settings,
             connectionMonitor: connectionMonitor,
             restoresLastSession: false,
+            workspaceContext: workspaceContext,
             onSessionSummaryChange: { [weak self] summary in
                 var tagged = summary
                 tagged.sourceInstanceID = sourceInstanceID
@@ -1923,7 +1927,7 @@ final class MainViewModel {
                 self?.synchronizeSidebarSessionCatalog()
             },
             responseNotificationScheduler: responseNotificationScheduler,
-            onOpenSettings: { destination in self.onOpenSettings(destination) }
+            onOpenSettings: { [weak self] destination in self?.onOpenSettings(destination) }
         )
 #if os(macOS)
         viewModel.onOpenWorkerSession = { [weak self] session, chat in
@@ -1974,7 +1978,10 @@ final class MainViewModel {
             ),
             workspaceViewModel: CanvasWorkspaceViewModel(
                 baseURL: baseURL,
-                apiClient: SloppyAPIClient(endpoint: projectEndpoint)
+                apiClient: SloppyAPIClient(endpoint: projectEndpoint),
+                makeChat: { [weak self] context in
+                    self?.makeStandaloneChatViewModel(endpoint: projectEndpoint, workspaceContext: context)
+                }
             ),
             automationViewModel: ProjectAutomationViewModel(
                 apiClient: SloppyAPIClient(endpoint: projectEndpoint)

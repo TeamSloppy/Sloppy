@@ -14,6 +14,10 @@ private struct WorkspaceArchiveRequest: Decodable {
     let archived: Bool
 }
 
+private struct WorkspaceAttachRequest: Decodable {
+    let workspaceId: String
+}
+
 private struct WorkspaceTemplatesResponse: Encodable {
     let templates: [WorkspaceTemplate]
 }
@@ -36,6 +40,27 @@ struct WorkspacesAPIRouter: APIRouter {
     }
 
     func configure(on router: CoreRouterRegistrar) {
+        router.put("/v1/agents/:agentId/sessions/:sessionId/workspace", metadata: RouteMetadata(summary: "Attach canvas to chat", description: "Links a canvas to an agent chat", tags: ["Workspaces", "Agents"])) { request in
+            guard let body = request.body, let payload = CoreRouter.decode(body, as: WorkspaceAttachRequest.self) else {
+                return CoreRouter.json(status: HTTPStatus.badRequest, payload: ["error": ErrorCode.invalidBody])
+            }
+            if await service.identityAuthEnabled(), await CoreRouter.identityActor(for: request, service: service) == nil {
+                return CoreRouter.json(status: HTTPStatus.unauthorized, payload: ["error": "unauthorized"])
+            }
+            let context = await actorContext(request)
+            do {
+                let summary = try await service.attachCanvasToSession(
+                    workspaceID: payload.workspaceId, agentID: request.pathParam("agentId") ?? "",
+                    sessionID: request.pathParam("sessionId") ?? "", userID: context.actor.id, isAdmin: context.isAdmin
+                )
+                return CoreRouter.encodable(status: HTTPStatus.ok, payload: summary)
+            } catch let error as CoreService.AgentSessionError {
+                return CoreRouter.agentSessionErrorResponse(error, fallback: ErrorCode.sessionNotFound)
+            } catch {
+                return workspaceErrorResponse(error)
+            }
+        }
+
         router.get("/v1/workspaces", metadata: RouteMetadata(summary: "List workspaces", description: "Lists canvas workspaces visible to the current identity", tags: ["Workspaces"])) { request in
             let context = await actorContext(request)
             let records = await service.listCanvasWorkspaces(

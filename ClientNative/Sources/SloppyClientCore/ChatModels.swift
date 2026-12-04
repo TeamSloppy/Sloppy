@@ -168,6 +168,9 @@ public struct ChatMessage: Codable, Sendable, Equatable, Identifiable {
     public var peerOrigin: ChatSessionPeerOrigin?
     public var sessionReferences: [ChatSessionReference]?
 
+    public var inputRequestId: String?
+    public var inputExchange: ChatInputExchange?
+
     public var textContent: String {
         segments.filter { $0.kind == .text }.compactMap { $0.text }.joined()
     }
@@ -300,17 +303,56 @@ public struct ChatPlanInputResponse: Codable, Sendable, Equatable {
     public var status: ChatPlanInputResponseStatus
     public var answers: [ChatPlanInputAnswer]
     public var userId: String
+    public var autoApproved: Bool?
 
     public init(
         requestId: String,
         status: ChatPlanInputResponseStatus,
         answers: [ChatPlanInputAnswer],
-        userId: String
+        userId: String,
+        autoApproved: Bool? = nil
     ) {
         self.requestId = requestId
         self.status = status
         self.answers = answers
         self.userId = userId
+        self.autoApproved = autoApproved
+    }
+}
+
+/// A single transcript row anchored to its request, even after the answer arrives.
+public struct ChatInputExchange: Codable, Sendable, Equatable {
+    public struct Answer: Identifiable, Equatable {
+        public let id: String
+        public let title: String
+        public let value: String
+    }
+
+    public var request: ChatPlanInputRequest
+    public var response: ChatPlanInputResponse?
+
+    public init(request: ChatPlanInputRequest, response: ChatPlanInputResponse? = nil) {
+        self.request = request
+        self.response = response
+    }
+
+    public static func messageID(for requestID: String) -> String { "input-request:\(requestID)" }
+
+    public func message(at date: Date) -> ChatMessage {
+        var message = ChatMessage(id: Self.messageID(for: request.id), role: .assistant, segments: [], createdAt: date)
+        message.inputExchange = self
+        return message
+    }
+
+    public var answers: [Answer] {
+        guard response?.status == .answered, let response else { return [] }
+        return request.questions.compactMap { question in
+            guard let answer = response.answers.first(where: { $0.questionId == question.id }),
+                  let value = answer.customAnswer ?? question.options.first(where: { $0.id == answer.selectedOptionId })?.label
+            else { return nil }
+            let header = question.header?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return Answer(id: question.id, title: header.flatMap { $0.isEmpty ? nil : $0 } ?? question.question, value: value)
+        }
     }
 }
 
@@ -327,6 +369,7 @@ public struct ChatSessionSummary: Codable, Sendable, Equatable, Identifiable {
     public var projectId: String?
     public var taskId: String?
     public var workspaceId: String?
+    public var workspaceIds: [String]?
     public var sourceInstanceID: String?
     public var parentSessionId: String?
 
@@ -340,6 +383,7 @@ public struct ChatSessionSummary: Codable, Sendable, Equatable, Identifiable {
         projectId: String? = nil,
         taskId: String? = nil,
         workspaceId: String? = nil,
+        workspaceIds: [String]? = nil,
         sourceInstanceID: String? = nil,
         parentSessionId: String? = nil
     ) {
@@ -352,8 +396,14 @@ public struct ChatSessionSummary: Codable, Sendable, Equatable, Identifiable {
         self.projectId = projectId
         self.taskId = taskId
         self.workspaceId = workspaceId
+        self.workspaceIds = workspaceIds
         self.sourceInstanceID = sourceInstanceID
         self.parentSessionId = parentSessionId
+    }
+
+    public var linkedWorkspaceIds: [String] {
+        var seen = Set<String>()
+        return ([workspaceId].compactMap { $0 } + (workspaceIds ?? [])).filter { seen.insert($0).inserted }
     }
 
     /// Presents the conversation name without rewriting persisted or user-defined titles.
@@ -433,6 +483,7 @@ public struct ChatSessionDetail: Decodable, Sendable {
     public var summary: ChatSessionSummary
     public var events: [ChatEventEnvelope]
     private var directMessages: [ChatMessage]
+    var cachedInputRows: [ChatMessage]?
     public var historyPage: ChatSessionHistoryPage?
     public var stateEvents: [ChatEventEnvelope]?
 
@@ -454,14 +505,32 @@ public struct ChatSessionDetail: Decodable, Sendable {
             return event.message
         }
 
-        guard !directMessages.isEmpty else {
-            return eventMessages
-        }
-        guard let progressMessage = eventMessages.last(where: { $0.id == "build-progress-current" }) else {
+        guard !directMessages.isEmpty else { return eventMessages }
+        guard let progress = eventMessages.last(where: { $0.id == "build-progress-current" }) else {
             return directMessages
         }
-        return (directMessages.filter { $0.id != progressMessage.id } + [progressMessage])
-            .sorted { $0.createdAt < $1.createdAt }
+        return (directMessages.filter { $0.id != progress.id } + [progress]).sorted { $0.createdAt < $1.createdAt }
+    }
+
+    public var transcriptMessages: [ChatMessage] {
+        let messages = messages.filter { $0.inputRequestId == nil }
+        let inputRows = inputTranscriptRows
+        guard !inputRows.isEmpty else { return messages }
+        return (messages + inputRows).sorted { $0.createdAt < $1.createdAt }
+    }
+
+    var inputTranscriptRows: [ChatMessage] {
+        if let cachedInputRows { return cachedInputRows }
+        let inputEvents = events + (stateEvents ?? [])
+        var responses: [String: ChatPlanInputResponse] = [:]
+        for event in inputEvents {
+            if let response = event.inputResponse { responses[response.requestId] = response }
+        }
+        var requestIDs = Set<String>()
+        return events.compactMap { event in
+            guard let request = event.inputRequest, requestIDs.insert(request.id).inserted else { return nil }
+            return ChatInputExchange(request: request, response: responses[request.id]).message(at: event.createdAt)
+        }
     }
 
     public var latestRunStatus: ChatRunStatusEvent? {
@@ -496,7 +565,7 @@ public struct ChatSessionDetail: Decodable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case summary, events, messages, historyPage, stateEvents
+        case summary, events, messages, historyPage, stateEvents, cachedInputRows
     }
 
     public init(from decoder: Decoder) throws {
@@ -504,6 +573,7 @@ public struct ChatSessionDetail: Decodable, Sendable {
         summary = try container.decode(ChatSessionSummary.self, forKey: .summary)
         events = try container.decodeIfPresent([ChatEventEnvelope].self, forKey: .events) ?? []
         directMessages = try container.decodeIfPresent([ChatMessage].self, forKey: .messages) ?? []
+        cachedInputRows = try container.decodeIfPresent([ChatMessage].self, forKey: .cachedInputRows)
         historyPage = try container.decodeIfPresent(ChatSessionHistoryPage.self, forKey: .historyPage)
         stateEvents = try container.decodeIfPresent([ChatEventEnvelope].self, forKey: .stateEvents)
     }

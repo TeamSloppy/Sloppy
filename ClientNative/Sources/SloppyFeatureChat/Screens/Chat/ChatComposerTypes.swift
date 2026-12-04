@@ -1,4 +1,5 @@
 import Foundation
+import SloppyMessageContent
 import Observation
 import SloppyClientCore
 import SloppyClientUI
@@ -86,8 +87,10 @@ public struct ChatComposerQuote: Identifiable, Sendable, Equatable {
     }
 
     static func messageContent(
-        _ content: String, quotes: [Self], attachments: [ChatComposerAttachment] = []
+        _ content: String, quotes: [Self], attachments: [ChatComposerAttachment] = [],
+        references: [ChatComposerReference] = []
     ) -> String {
+        let content = MessageReferences.attaching(references.compactMap(\.messageReference), to: content)
         let textAnnotations = quotes.map {
             ChatSentAnnotations.Annotation(
                 selectedText: $0.text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n"),
@@ -146,9 +149,10 @@ struct StoredComposerDraft {
     var references: [ChatComposerReference] = []
 
     func followed(by later: Self) -> Self {
-        Self(text: [text, later.text].filter { !$0.isEmpty }.joined(separator: "\n\n"),
-             attachments: attachments + later.attachments, quotes: quotes + later.quotes,
-             references: references + later.references)
+        let separator = text.isEmpty || later.text.isEmpty ? "" : "\n\n"
+        return Self(text: text + separator + later.text,
+                    attachments: attachments + later.attachments, quotes: quotes + later.quotes,
+                    references: references + later.references.map { $0.shifted(by: text.utf16.count + separator.utf16.count) })
     }
 }
 
