@@ -250,7 +250,7 @@ final class WorkspaceDeviceSession: NSObject, WKNavigationDelegate {
         return LocalDeviceBridge.failure(message)
     }
 
-    func perform(_ input: WorkspaceDeviceInput, target: DeviceFrameSource) async throws {
+    func perform(_ input: WorkspaceDeviceInput, target: DeviceFrameSource, agentName: String? = nil) async throws {
         guard controlError == nil, let baseURL, targetID == target.id, Self.validDeviceID(target.id) else {
             throw LocalDeviceBridge.failure("Start the target device in Devices before sending input.")
         }
@@ -291,10 +291,102 @@ final class WorkspaceDeviceSession: NSObject, WKNavigationDelegate {
             }
         }
         inputOperation = command
+        let markerID = UUID().uuidString
+        let showsTouch = platform == .iOS && agentName != nil
+        if showsTouch, let agentName {
+            showAgentTouch(input, targetID: target.id, name: agentName, markerID: markerID, origin: baseURL)
+        }
         defer { if generation == token { inputOperation = nil } }
-        try await withTaskCancellationHandler { try await command.value } onCancel: { command.cancel() }
+        do {
+            try await withTaskCancellationHandler { try await command.value } onCancel: { command.cancel() }
+        } catch {
+            if showsTouch, generation == token { updateAgentTouch(markerID, finished: false) }
+            throw error
+        }
         guard generation == token else { throw CancellationError() }
+        if showsTouch { updateAgentTouch(markerID, finished: true) }
     }
+
+    private func showAgentTouch(_ input: WorkspaceDeviceInput, targetID: String, name: String, markerID: String, origin: URL) {
+        let start: WorkspaceDeviceInput.Point
+        let end: WorkspaceDeviceInput.Point
+        let duration: Int
+        switch input {
+        case .tap(let point): (start, end, duration) = (point, point, 0)
+        case .swipe(let from, let to, let milliseconds): (start, end, duration) = (from, to, milliseconds)
+        case .text: return
+        }
+        // serve-sim 0.1.46 uses this exact container to normalize manual touches.
+        // Do not guess from the enclosing web view: toolbars, rotation and letterboxing change the rect.
+        webView.callAsyncJavaScript(Self.agentTouchScript, arguments: [
+            "target": targetID, "nickname": String(name.prefix(64)), "markerID": markerID,
+            "origin": origin.absoluteString, "x": start.x, "y": start.y,
+            "endX": end.x, "endY": end.y, "duration": duration,
+        ], in: nil, in: .page, completionHandler: nil)
+    }
+
+    private func updateAgentTouch(_ markerID: String, finished: Bool) {
+        webView.callAsyncJavaScript("""
+        const dot = document.getElementById(markerID);
+        if (finished) dot?.dispatchEvent(new Event('sloppy-touch-finished'));
+        else dot?.remove();
+        """, arguments: ["markerID": markerID, "finished": finished], in: nil, in: .page, completionHandler: nil)
+    }
+
+    static let agentTouchScript = """
+    const sameDevice = () => {
+      const config = window.__SIM_PREVIEW__;
+      const selected = new URL(location.href).searchParams.get('device');
+      return location.origin === new URL(origin).origin && config?.device === target &&
+        (!selected || selected === target);
+    };
+    if (!sameDevice()) return false;
+    const indicators = document.querySelectorAll('[data-testid="touch-indicator"]');
+    const screen = indicators.length === 1 ? indicators[0].parentElement : null;
+    if (!screen || !screen.clientWidth || !screen.clientHeight) return false;
+    screen.querySelector('[data-sloppy-agent-touch]')?.remove();
+    const dot = document.createElement('div');
+    dot.id = markerID;
+    dot.dataset.sloppyAgentTouch = '';
+    dot.setAttribute('aria-hidden', 'true');
+    dot.style.cssText = 'pointer-events:none;position:absolute;z-index:1000;width:18px;height:18px;' +
+      'border:2px solid white;border-radius:50%;background:#1671d9;transform:translate(-50%,-50%);' +
+      'box-shadow:0 0 0 3px #1671d966;box-sizing:border-box';
+    const label = document.createElement('span');
+    label.textContent = nickname;
+    label.style.cssText = 'position:absolute;pointer-events:none;color:white;background:#20261e;' +
+      'padding:3px 6px;border-radius:10px;font:600 12px system-ui;max-width:100px;' +
+      'overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+    dot.append(label);
+    screen.append(dot);
+    const started = performance.now();
+    let expires = started + duration + 1000;
+    let finished = false;
+    const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const draw = () => {
+      const now = performance.now();
+      if (!dot.isConnected || !sameDevice() || now >= expires) {
+        dot.remove();
+        return;
+      }
+      const progress = finished || !duration || reducedMotion ? 1 : Math.min(1, (now - started) / duration);
+      const px = x + (endX - x) * progress;
+      const py = y + (endY - y) * progress;
+      dot.style.left = `${px * 100}%`;
+      dot.style.top = `${py * 100}%`;
+      label.style.left = px < 0.55 ? '19px' : 'auto';
+      label.style.right = px < 0.55 ? 'auto' : '19px';
+      label.style.top = py < 0.9 ? '0' : '-12px';
+    };
+    const frame = () => { draw(); if (dot.isConnected) requestAnimationFrame(frame); };
+    dot.addEventListener('sloppy-touch-finished', () => {
+      finished = true;
+      expires = performance.now() + 1000;
+      draw();
+    }, { once: true });
+    frame();
+    return true;
+    """
 
     private static func simulatorHardwareKeyboardDisabled(deviceID: String) -> Bool {
         guard let preferences = UserDefaults(suiteName: "com.apple.iphonesimulator") else { return false }

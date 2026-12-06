@@ -17,13 +17,20 @@ struct PlatformMainSidebar: View {
     @Environment(\.userInterfaceIdiom) private var idiom
     @Environment(\.theme) private var theme
     @State private var searchText = ""
+    @FocusState private var isSearchFocused: Bool
     @State private var isAgentsPresented = false
     @State private var textSearchPresentation: IOSInboxSearchPresentation?
     @State private var presentedProject: IOSProjectPresentation?
     @State private var inboxNavigationPath = NavigationPath()
 
     var body: some View {
-        mainTabs
+        VStack(spacing: 0) {
+            mainTabs
+            if idiom == .phone, showsPhoneTabBar {
+                phoneTabBar
+            }
+        }
+        .background(theme.colors.background.ignoresSafeArea())
         .onChange(of: viewModel.sessionDeepLinkNavigationSerial) { _, _ in
             inboxNavigationPath = NavigationPath()
             inboxNavigationPath.append(MainSidebarSelection.chats)
@@ -64,6 +71,7 @@ struct PlatformMainSidebar: View {
                             placement: .navigationBarDrawer(displayMode: .always),
                             prompt: "Search all messages and projects"
                         )
+                        .searchFocused($isSearchFocused)
                         .toolbar {
                             ToolbarItem(placement: .topBarLeading) {
                                 settingsButton
@@ -74,7 +82,8 @@ struct PlatformMainSidebar: View {
                             }
                         }
                 }
-                .modifier(IOSComposerContainer(composer: mobileComposer, viewModel: composerViewModel, allowsAutomaticFocus: isChatDestination))
+                .modifier(IOSComposerContainer(composer: mobileComposer, viewModel: composerViewModel,
+                    allowsAutomaticFocus: isChatDestination, usesCustomPhoneTabBar: true))
                 .environment(\.isChatComposerInset, true)
             }
 
@@ -82,6 +91,7 @@ struct PlatformMainSidebar: View {
                 NavigationStack {
                     AttentionScreen(inbox: viewModel.attentionInbox)
                         .mobileWorkBrowseNavigationBar()
+                        .toolbar(idiom == .phone ? .hidden : .automatic, for: .tabBar)
                 }
             }
             .badge(viewModel.attentionInbox.unreadCount)
@@ -95,6 +105,7 @@ struct PlatformMainSidebar: View {
                         onSendReview: { detail, submission in try await viewModel.sendPullRequestReview(detail, submission: submission) }
                     )
                     .mobileWorkBrowseNavigationBar()
+                    .toolbar(idiom == .phone ? .hidden : .automatic, for: .tabBar)
                 }
             }
 
@@ -105,13 +116,81 @@ struct PlatformMainSidebar: View {
                             .mobileWorkBrowseNavigationBar()
                     }
                     .mobileScreenBackground()
-                    .modifier(IOSComposerContainer(composer: mobileComposer, viewModel: composerViewModel))
+                    .modifier(IOSComposerContainer(composer: mobileComposer, viewModel: composerViewModel,
+                        usesCustomPhoneTabBar: true))
                 } else {
                     Color.clear.mobileScreenBackground()
                 }
             }
         }
+        .toolbar(idiom == .phone ? .hidden : .automatic, for: .tabBar)
         .background(theme.colors.background.ignoresSafeArea())
+    }
+
+    private var showsPhoneTabBar: Bool {
+        switch viewModel.selectedAppSection {
+        case .chats:
+            !isChatDestination && !composerViewModel.isMobileComposerExpanded && !isSearchFocused
+        case .workspace:
+            !composerViewModel.isMobileComposerExpanded
+        default:
+            true
+        }
+    }
+
+    private var phoneTabBar: some View {
+        HStack(spacing: 8) {
+            phoneTab(.chats, title: "Inbox", symbol: "tray", selectedSymbol: "tray.fill")
+            phoneTab(.attention, title: "Attention", symbol: "bell", selectedSymbol: "bell.fill",
+                     unreadCount: viewModel.attentionInbox.unreadCount)
+            phoneTab(.pullRequests, title: "Pull Requests", symbol: "arrow.triangle.branch")
+            phoneTab(.workspace, title: "Workspace", symbol: "square.grid.2x2", selectedSymbol: "square.grid.2x2.fill")
+        }
+        .padding(.vertical, 4)
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("App tabs")
+    }
+
+    private func phoneTab(
+        _ section: MainAppSection,
+        title: LocalizedStringKey,
+        symbol: String,
+        selectedSymbol: String? = nil,
+        unreadCount: Int = 0
+    ) -> some View {
+        let isSelected = viewModel.selectedAppSection == section
+        return Button {
+            if isSelected, section == .chats {
+                inboxNavigationPath = NavigationPath()
+            } else {
+                viewModel.selectAppSection(section)
+            }
+        } label: {
+            Image(systemName: isSelected ? selectedSymbol ?? symbol : symbol)
+                .font(.system(size: 21, weight: .semibold))
+                .foregroundStyle(isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                .overlay(alignment: .topTrailing) {
+                    if unreadCount > 0 {
+                        Text(unreadCount > 99 ? "99+" : unreadCount.formatted())
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 4)
+                            .frame(minHeight: 14)
+                            .background(.red, in: Capsule())
+                            .offset(x: 12, y: -7)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .frame(width: 56, height: 44)
+                .background(isSelected ? Color.accentColor.opacity(0.13) : .clear, in: Capsule())
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityValue(unreadCount > 0 ? Text("\(unreadCount) unread") : Text(""))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityIdentifier("app-tab.\(section.rawValue)")
     }
 
     private var composerViewModel: ChatScreenViewModel {
@@ -243,8 +322,10 @@ struct IOSComposerContainer: ViewModifier {
     let composer: @MainActor () -> AnyView
     let viewModel: ChatScreenViewModel
     var allowsAutomaticFocus = false
+    var usesCustomPhoneTabBar = false
     @Environment(\.userInterfaceIdiom) private var idiom
     @Environment(\.theme) private var theme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     func body(content: Content) -> some View {
         GeometryReader { geometry in
@@ -263,6 +344,11 @@ struct IOSComposerContainer: ViewModifier {
                     }
                 if idiom == .phone {
                     composer()
+                        .background(alignment: .bottom) {
+                            if !viewModel.isMobileComposerExpanded {
+                                composerEdgeBlur(bottomInset: allowsAutomaticFocus ? geometry.safeAreaInsets.bottom : 0)
+                            }
+                        }
                         .environment(\.allowsAutomaticComposerFocus, allowsAutomaticFocus)
                         .environment(\.mobileComposerAvailableHeight, max(196, geometry.size.height - theme.spacing.s))
                 } else {
@@ -274,7 +360,40 @@ struct IOSComposerContainer: ViewModifier {
             }
         }
         .background(theme.colors.background.ignoresSafeArea())
-        .toolbar(viewModel.isMobileComposerExpanded ? .hidden : .automatic, for: .tabBar)
+        .toolbar((idiom == .phone && usesCustomPhoneTabBar) || viewModel.isMobileComposerExpanded ? .hidden : .automatic, for: .tabBar)
+    }
+
+    private func composerEdgeBlur(bottomInset: CGFloat) -> some View {
+        let panelHeight = viewModel.composerPanelHeight ?? ChatComposerView.phonePanelHeight
+        let coveredHeight = panelHeight + theme.spacing.s + bottomInset
+        let fadeHeight: CGFloat = 40
+        return ZStack {
+            if !reduceTransparency {
+                Rectangle().fill(.ultraThinMaterial)
+            }
+            LinearGradient(
+                stops: [
+                    .init(color: theme.colors.background.opacity(reduceTransparency ? 1 : 0.18), location: 0),
+                    .init(color: theme.colors.background, location: (fadeHeight + panelHeight) / (fadeHeight + coveredHeight)),
+                    .init(color: theme.colors.background, location: 1),
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        }
+        .frame(height: coveredHeight + fadeHeight)
+        .mask {
+            LinearGradient(
+                stops: [.init(color: .clear, location: 0),
+                        .init(color: .black, location: fadeHeight / (coveredHeight + fadeHeight)),
+                        .init(color: .black, location: 1)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        }
+        .offset(y: bottomInset)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 

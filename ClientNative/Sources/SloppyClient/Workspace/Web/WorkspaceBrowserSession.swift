@@ -13,6 +13,7 @@ final class WorkspaceBrowserSession {
         }
     }
     var agentPaletteID: String?
+    var agentName: String?
     weak var workspace: BrowserWorkspaceState?
     private var boundPage: WorkspaceWebViewModel?
     let binding: WorkspaceBrowserBinding
@@ -26,10 +27,12 @@ final class WorkspaceBrowserSession {
 
     init(apiClient: SloppyAPIClient, agentID: String, sessionID: String,
          viewModel: WorkspaceWebViewModel? = nil, workspace: BrowserWorkspaceState? = nil, agentPaletteID: String? = nil,
+         agentName: String? = nil,
          devices: WorkspaceDeviceToolRuntime? = nil, present: @escaping @MainActor () -> Void) {
         self.apiClient = apiClient
         self.viewModel = viewModel ?? WorkspaceWebViewModel()
         self.agentPaletteID = agentPaletteID
+        self.agentName = agentName
         self.workspace = workspace
         self.devices = devices
         var capabilities = workspace == nil ? [] : ["tabs_v1", "groups_v1", "organizer_v1"]
@@ -91,7 +94,7 @@ final class WorkspaceBrowserSession {
             guard let devices else {
                 return .init(binding: binding, commandId: command.id, error: "This chat has no macOS Devices connection. Open it in Work on the macOS client.")
             }
-            return await devices.execute(command, binding: binding)
+            return await devices.execute(command, binding: binding, agentName: agentName)
         }
         if command.name == "create_note" || command.name == "create_todo" {
             do { return .init(binding: binding, commandId: command.id, data: try executeOrganizer(command.name, input: command.input)) }
@@ -108,7 +111,8 @@ final class WorkspaceBrowserSession {
             let runtime = pageModel.ensureBrowserRuntime()
             runtime.agentID = binding.agentId
             runtime.agentPaletteID = agentPaletteID
-            defer { runtime.agentID = nil; runtime.agentPointer.clear() }
+            runtime.agentName = agentName
+            defer { runtime.agentID = nil; runtime.agentName = nil }
             if let pageID = command.input.pageId, pageID != runtime.pageID {
                 throw WorkspaceBrowserRuntimeError.invalidArguments
             }

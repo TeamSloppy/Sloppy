@@ -28,7 +28,7 @@ final class WorkspaceDeviceToolRuntime {
 #endif
     }
 
-    func execute(_ command: WorkspaceBrowserCommand, binding: WorkspaceBrowserBinding) async -> WorkspaceBrowserCompletion {
+    func execute(_ command: WorkspaceBrowserCommand, binding: WorkspaceBrowserBinding, agentName: String? = nil) async -> WorkspaceBrowserCompletion {
 #if os(macOS)
         do {
             let input = command.input
@@ -76,7 +76,7 @@ final class WorkspaceDeviceToolRuntime {
                         guard input.deviceId == active.id else {
                             throw LocalDeviceBridge.failure("Pass the active targetId before sending device input.")
                         }
-                        try await session.perform(WorkspaceDeviceInput(input), target: active)
+                        try await session.perform(WorkspaceDeviceInput(input), target: active, agentName: agentName ?? binding.agentId)
                     }
                 }
             default: throw LocalDeviceBridge.failure("Choose a supported Devices operation.")

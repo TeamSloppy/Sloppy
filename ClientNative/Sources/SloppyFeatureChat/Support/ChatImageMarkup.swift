@@ -81,7 +81,7 @@ public struct ChatImageStroke: Identifiable, Sendable, Equatable, Codable {
     }
 }
 
-public struct ChatImageMarkup: Sendable, Equatable {
+public struct ChatImageMarkup: Sendable, Equatable, Codable {
     public let strokes: [ChatImageStroke]
     public let pngData: Data
 }

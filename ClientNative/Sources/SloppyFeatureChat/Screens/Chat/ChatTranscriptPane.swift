@@ -74,6 +74,10 @@ struct ChatTranscriptPane: View {
                 onReachedTop: viewModel.loadEarlierMessages,
                 renderer: renderNativeItem
             )
+#if os(iOS)
+            // Let UIKit's scroll-edge effect sample the messages behind the native bar.
+            .ignoresSafeArea(.container, edges: idiom == .phone ? .top : [])
+#endif
             .overlay(alignment: .bottom) {
                 if let agentID = viewModel.selectedAgent?.id, let sessionID = viewModel.selectedSessionId {
                     ChatUISurfacesView(apiClient: viewModel.apiClient, agentID: agentID, sessionID: sessionID)

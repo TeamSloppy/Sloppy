@@ -120,7 +120,8 @@ struct ChatAnnotationTests {
     @Test("source ranges survive draft switching and queued delivery")
     @MainActor
     func anchoredDraftAndQueue() throws {
-        let api = SloppyAPIClient()
+        let baseURL = try #require(URL(string: "https://annotations-\(UUID().uuidString).invalid"))
+        let api = SloppyAPIClient(baseURL: baseURL)
         let model = ChatScreenViewModel(apiClient: api, cacheStore: ClientCacheStore(path: ":memory:"),
             settings: ClientSettings(), connectionMonitor: ConnectionMonitor(baseURL: api.baseURL),
             restoresLastSession: false, responseNotificationScheduler: AnnotationTestNotifications(),
@@ -131,6 +132,10 @@ struct ChatAnnotationTests {
             messageID: "message-1", segmentIndex: 2,
             location: TextAnnotationLocation(scope: "root/1", content: text, range: range)))
         model.syncComposerDraft(toSessionId: "one", projectId: nil, taskId: nil, agentId: "agent")
+        defer {
+            model.syncComposerDraft(toSessionId: "one", projectId: nil, taskId: nil, agentId: "agent")
+            model.clearActiveComposerDraft()
+        }
         model.composerQuotes = [quote]
         model.saveActiveComposerDraft()
         model.syncComposerDraft(toSessionId: "two", projectId: nil, taskId: nil, agentId: "agent")
@@ -145,12 +150,17 @@ struct ChatAnnotationTests {
     @Test("browser annotations preserve page context and never enter a different draft")
     @MainActor
     func browserAnnotationDeliveryAndEditing() throws {
-        let api = SloppyAPIClient()
+        let baseURL = try #require(URL(string: "https://annotations-\(UUID().uuidString).invalid"))
+        let api = SloppyAPIClient(baseURL: baseURL)
         let model = ChatScreenViewModel(apiClient: api, cacheStore: ClientCacheStore(path: ":memory:"),
             settings: ClientSettings(), connectionMonitor: ConnectionMonitor(baseURL: api.baseURL),
             restoresLastSession: false, responseNotificationScheduler: AnnotationTestNotifications(),
             onOpenSettings: { _ in })
         model.syncComposerDraft(toSessionId: "one", projectId: nil, taskId: nil, agentId: "agent")
+        defer {
+            model.syncComposerDraft(toSessionId: "one", projectId: nil, taskId: nil, agentId: "agent")
+            model.clearActiveComposerDraft()
+        }
         let receiver = model.makeBrowserAnnotationReceiver()
         let url = try #require(URL(string: "http://localhost:8765/editor"))
         let note = ChatImageAnnotation(region: .init(x: 0.2, y: 0.3, width: 0.1, height: 0.2), comment: "Enlarge",
@@ -183,12 +193,17 @@ struct ChatAnnotationTests {
     @Test("device captures keep markup and reject a changed destination or oversized export")
     @MainActor
     func deviceCaptureDelivery() throws {
-        let api = SloppyAPIClient()
+        let baseURL = try #require(URL(string: "https://annotations-\(UUID().uuidString).invalid"))
+        let api = SloppyAPIClient(baseURL: baseURL)
         let model = ChatScreenViewModel(apiClient: api, cacheStore: ClientCacheStore(path: ":memory:"),
             settings: ClientSettings(), connectionMonitor: ConnectionMonitor(baseURL: api.baseURL),
             restoresLastSession: false, responseNotificationScheduler: AnnotationTestNotifications(),
             onOpenSettings: { _ in })
         model.syncComposerDraft(toSessionId: "one", projectId: nil, taskId: nil, agentId: "agent")
+        defer {
+            model.syncComposerDraft(toSessionId: "one", projectId: nil, taskId: nil, agentId: "agent")
+            model.clearActiveComposerDraft()
+        }
         let receive = model.makeImageAnnotationReceiver()
         var capture = ChatComposerAttachment(name: "iOS devices.png", mimeType: "image/png", data: Data([1, 2, 3]))
         capture.markup = ChatImageMarkup(strokes: [], pngData: Data([4, 5, 6]))

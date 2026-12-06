@@ -527,7 +527,7 @@ public struct ChatComposerView: View {
         .frame(height: currentPanelHeight)
         .highPriorityGesture(phoneTabGesture, including: tabActions != nil || isExpandedPhoneLayout ? .all : .subviews)
         .background(
-            theme.colors.surfaceRaised.opacity(0.65 as CGFloat),
+            theme.colors.surfaceRaised.opacity(compactPhoneGlass ? 0.18 : 0.65),
             in: RoundedRectangle(cornerRadius: isExpandedPhoneLayout ? Self.expandedPhonePanelRadius : Self.phonePanelHeight / 2)
         )
         .backportGlassEffect(
@@ -542,6 +542,14 @@ public struct ChatComposerView: View {
                 ? "chat.composer.expanded"
                 : "chat.composer.compact"
         )
+    }
+
+    private var compactPhoneGlass: Bool {
+#if os(iOS)
+        idiom == .phone && !isExpandedPhoneLayout
+#else
+        false
+#endif
     }
 
     private var composerAddMenu: some View {

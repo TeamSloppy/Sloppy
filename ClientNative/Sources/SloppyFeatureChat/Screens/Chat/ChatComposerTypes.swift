@@ -14,7 +14,7 @@ public enum ChatComposerDictationPhase: Sendable, Equatable {
     case transcribing
 }
 
-public struct ChatComposerAttachment: Identifiable, Sendable, Equatable {
+public struct ChatComposerAttachment: Identifiable, Sendable, Equatable, Codable {
     public let id: UUID
     public let name: String
     public let mimeType: String
@@ -64,11 +64,27 @@ public struct ChatComposerAttachment: Identifiable, Sendable, Equatable {
     }
 }
 
-public struct ChatComposerQuote: Identifiable, Sendable, Equatable {
-    public struct Source: Sendable, Equatable {
+public struct ChatComposerQuote: Identifiable, Sendable, Equatable, Codable {
+    public struct Source: Sendable, Equatable, Codable {
         public let messageID: String
         public let segmentIndex: Int
-        public let location: TextAnnotationLocation
+        public var location: TextAnnotationLocation {
+            TextAnnotationLocation(scope: scope, content: content, range: NSRange(location: offset, length: length))
+        }
+
+        private let scope: String
+        private let content: String
+        private let offset: Int
+        private let length: Int
+
+        init(messageID: String, segmentIndex: Int, location: TextAnnotationLocation) {
+            self.messageID = messageID
+            self.segmentIndex = segmentIndex
+            self.scope = location.scope
+            self.content = location.content
+            self.offset = location.range.location
+            self.length = location.range.length
+        }
     }
 
     public let id: UUID

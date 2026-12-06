@@ -262,6 +262,8 @@ struct SloppyClientApp: App {
             )
             .theme(.sloppyDark)
             .preferredColorScheme(.dark)
+        } else if ProcessInfo.processInfo.arguments.contains("--mobile-work-ui-fixture") {
+            MobileWorkChromeFixture()
         } else if ProcessInfo.processInfo.arguments.contains("--review-ui-fixture") || ProcessInfo.processInfo.arguments.contains("--composer-ui-fixture") {
             CodeReviewMobileFixture()
         } else {

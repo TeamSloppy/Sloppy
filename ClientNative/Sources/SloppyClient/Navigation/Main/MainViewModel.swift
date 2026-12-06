@@ -475,6 +475,7 @@ final class MainViewModel {
             return
         }
         if let existing = browserSessions[tabID], existing.binding.sessionId == sessionID, existing.binding.agentId == agentID {
+            existing.agentName = chat.selectedAgent?.displayName
             workspacePanelViewModel.webViewModel = existing.viewModel
             existing.start()
             return
@@ -492,6 +493,7 @@ final class MainViewModel {
             apiClient: SloppyAPIClient(endpoint: chat.sessionEndpoint),
             agentID: agentID,
             sessionID: sessionID,
+            agentName: chat.selectedAgent?.displayName,
             devices: devices
         ) { [weak self] in
             guard let self, let browser = self.browserSessions[tabID], browser.binding.sessionId == sessionID else { return }

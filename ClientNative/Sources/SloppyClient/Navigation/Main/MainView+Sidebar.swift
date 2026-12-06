@@ -53,7 +53,7 @@ extension MainView {
                 AnyView(
                     contentArea()
 #if os(iOS)
-                        .toolbar(activeChatViewModel == nil ? .visible : .hidden, for: .tabBar)
+                        .toolbar(idiom == .phone || activeChatViewModel != nil ? .hidden : .visible, for: .tabBar)
                         .navigationBarTitleDisplayMode(.inline)
 #endif
                         .onAppear {

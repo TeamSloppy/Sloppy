@@ -123,6 +123,7 @@ final class BrowserAgentChatState {
            connection.binding.agentId == agentID, connection.binding.sessionId == sessionID, browser.isBrowsing {
             if let page { connection.viewModel = page }
             connection.agentPaletteID = chat.selectedAgent?.pet?.visual?.paletteId
+            connection.agentName = chat.selectedAgent?.displayName
             return
         }
         let previous = browserConnection
@@ -138,7 +139,8 @@ final class BrowserAgentChatState {
               let sessionID, chat.selectedSessionId == sessionID else { return }
         connectionStopTask = nil
         let connection = WorkspaceBrowserSession(apiClient: apiClient, agentID: agentID, sessionID: sessionID,
-            viewModel: page, workspace: browser, agentPaletteID: chat.selectedAgent?.pet?.visual?.paletteId) { [weak self, weak browser] in
+            viewModel: page, workspace: browser, agentPaletteID: chat.selectedAgent?.pet?.visual?.paletteId,
+            agentName: chat.selectedAgent?.displayName) { [weak self, weak browser] in
                 guard let browser, browser.isBrowsing,
                       let page = self?.browserConnection?.viewModel,
                       let tab = browser.tabs.first(where: { browser.pages[$0.id] === page }) else { return }

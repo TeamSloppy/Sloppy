@@ -65,6 +65,11 @@ struct UIKitChatTranscriptCollection: UIViewRepresentable {
         let collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
         collectionView.backgroundColor = .clear
         collectionView.alwaysBounceVertical = true
+        #if os(iOS)
+        if #available(iOS 26, *), UIDevice.current.userInterfaceIdiom == .phone {
+            collectionView.topEdgeEffect.style = .soft
+        }
+        #endif
         #if !os(visionOS)
         collectionView.keyboardDismissMode = .interactive
         #endif

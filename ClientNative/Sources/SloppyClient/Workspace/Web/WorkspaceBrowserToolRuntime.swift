@@ -37,6 +37,7 @@ final class WorkspaceBrowserToolRuntime: NSObject {
     let agentPointer = BrowserAgentPointer()
     var agentID: String?
     var agentPaletteID: String?
+    var agentName: String?
     let activity: BrowserPageActivityMonitor
     let contentBlocker: BrowserContentBlocker?
     private(set) var activeOperations = 0
@@ -265,7 +266,7 @@ final class WorkspaceBrowserToolRuntime: NSObject {
         defer { endOperation() }
         guard x.isFinite, y.isFinite else { throw WorkspaceBrowserRuntimeError.invalidArguments }
         try await perform("window.scrollTo(\(x), \(y)); true;")
-        if let agentID { agentPointer.show(in: webView, point: CGPoint(x: 0.5, y: 0.5), action: .scroll, agentID: agentID, paletteID: agentPaletteID) }
+        if let agentID { agentPointer.show(in: webView, point: CGPoint(x: 0.5, y: 0.5), action: .scroll, agentID: agentID, paletteID: agentPaletteID, agentName: agentName) }
         return .init(ok: true, message: "Scrolled to \(x),\(y)")
     }
 
@@ -374,7 +375,7 @@ final class WorkspaceBrowserToolRuntime: NSObject {
         """)
         guard let point = try await webView.evaluateJavaScript(script) as? [String: Double],
               let x = point["x"], let y = point["y"] else { return }
-        agentPointer.show(in: webView, point: CGPoint(x: x, y: y), action: action, agentID: agentID, paletteID: agentPaletteID)
+        agentPointer.show(in: webView, point: CGPoint(x: x, y: y), action: action, agentID: agentID, paletteID: agentPaletteID, agentName: agentName)
         try await Task.sleep(for: .milliseconds(160))
     }
 

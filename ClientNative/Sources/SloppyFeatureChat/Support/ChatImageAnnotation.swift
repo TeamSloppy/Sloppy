@@ -1,7 +1,7 @@
 import Foundation
 
 /// Coordinates are normalized against the displayed image, with a top-left origin.
-public struct ChatImageRegion: Sendable, Equatable {
+public struct ChatImageRegion: Sendable, Equatable, Codable {
     public let x: Double
     public let y: Double
     public let width: Double
@@ -49,8 +49,8 @@ public struct ChatImageRegion: Sendable, Equatable {
     }
 }
 
-public struct ChatImageAnnotation: Identifiable, Sendable, Equatable {
-    public struct BrowserSource: Sendable, Equatable {
+public struct ChatImageAnnotation: Identifiable, Sendable, Equatable, Codable {
+    public struct BrowserSource: Sendable, Equatable, Codable {
         public let url: URL
         public let title: String
         public let selector: String?

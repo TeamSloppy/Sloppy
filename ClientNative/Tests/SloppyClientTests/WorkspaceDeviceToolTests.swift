@@ -45,8 +45,9 @@ struct WorkspaceDeviceToolTests {
         let start = try await execute(startInput)
         #expect(start.error == nil)
         let tab = try #require(dock.selectedTab)
+        let capturesPointer = environment["SLOPPY_AGENT_POINTER_ARTIFACTS"] != nil && platform == "iOS"
         dock.hide()
-        window.contentView = nil
+        if !capturesPointer { window.contentView = nil }
         var status = start.data?.devicePreview
         let deadline = ContinuousClock.now + .seconds(325)
         while status?.state == .starting, ContinuousClock.now < deadline {
@@ -64,6 +65,68 @@ struct WorkspaceDeviceToolTests {
         #expect(captured.pixelsWide > 100)
         let output = environment["SLOPPY_AGENT_DEVICE_SCREENSHOT"].map { URL(fileURLWithPath: $0) }
         if let output { try baseline.write(to: output) }
+        if let directory = environment["SLOPPY_AGENT_POINTER_ARTIFACTS"], platform == "iOS" {
+            func capturePreview(_ name: String) async throws {
+                let image = try await session.webView.takeSnapshot(configuration: nil)
+                let bitmap = try #require(image.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:)))
+                let data = try #require(bitmap.representation(using: .png, properties: [:]))
+                try data.write(to: URL(fileURLWithPath: directory).appendingPathComponent("\(name).png"))
+            }
+            let deadline = ContinuousClock.now + .seconds(20)
+            while ContinuousClock.now < deadline {
+                if (try? await session.webView.evaluateJavaScript("!!document.querySelector('[data-testid=touch-indicator]')")) as? Bool == true { break }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            try #require(session.isLoaded && session.webView.window === window)
+            try await Task.sleep(for: .milliseconds(500))
+            let tap = try command(["operation": "tap", "deviceId": target, "x": 0.45, "y": 0.55])
+            let tapped = await runtime.execute(tap, binding: binding, agentName: "Yadev")
+            try #require(tapped.error == nil, "\(tapped.error ?? "")")
+            let selector = "document.querySelector('[data-sloppy-agent-touch]')"
+            let label = try await session.webView.evaluateJavaScript("\(selector)?.textContent ?? ''") as? String
+            try #require(label == "Yadev")
+            let hitTesting = try await session.webView.evaluateJavaScript("getComputedStyle(\(selector)).pointerEvents") as? String
+            #expect(hitTesting == "none")
+            try await Task.sleep(for: .milliseconds(100))
+            try await capturePreview("device-tap")
+            let swipe = try command(["operation": "swipe", "deviceId": target, "x": 0.6, "y": 0.75,
+                "endX": 0.3, "endY": 0.3, "durationMs": 800])
+            let swiping = Task { await runtime.execute(swipe, binding: binding, agentName: "Yadev") }
+            try await Task.sleep(for: .milliseconds(250))
+            let early = try await session.webView.evaluateJavaScript("parseFloat(\(selector)?.style.top ?? '0')") as? Double
+            try #require(early.map { $0 > 30 && $0 < 75 } == true)
+            try await capturePreview("device-swiping")
+            let swiped = await swiping.value
+            try #require(swiped.error == nil, "\(swiped.error ?? "")")
+            try await Task.sleep(for: .milliseconds(50))
+            let end = try await session.webView.evaluateJavaScript("parseFloat(\(selector)?.style.top ?? '0')") as? Double
+            #expect(end == 30)
+            if let other = environment["SLOPPY_AGENT_POINTER_OTHER_DEVICE"] {
+                let otherDevice = try #require(inventory.data?.devicePreview?.devices.first { $0.id == other })
+                let otherName = String(otherDevice.name[..<(otherDevice.name.range(of: " (iOS", options: .backwards)?.lowerBound ?? otherDevice.name.endIndex)])
+                let encodedName = String(decoding: try JSONEncoder().encode(otherName), as: UTF8.self)
+                _ = try await session.webView.evaluateJavaScript("document.querySelector('[aria-label=\"Open devices sidebar\"]')?.click(); true")
+                let selected = try await session.webView.evaluateJavaScript("""
+                (() => {
+                    const row = Array.from(document.querySelectorAll('[role="button"][aria-pressed]')).find(row =>
+                      Array.from(row.querySelectorAll('div')).some(child => child.textContent === \(encodedName)));
+                    if (!row) return false;
+                    row.click();
+                    return new URL(location.href).searchParams.get('device');
+                })();
+                """) as? String
+                try #require(selected == other)
+                try await Task.sleep(for: .milliseconds(80))
+                let visible = try await session.webView.evaluateJavaScript("!!\(selector)") as? Bool
+                #expect(visible == false)
+                try await capturePreview("device-other-selection")
+            }
+            try await Task.sleep(for: .seconds(1))
+            let visible = try await session.webView.evaluateJavaScript("!!\(selector)") as? Bool
+            #expect(visible == false)
+            dock.hide()
+            window.contentView = nil
+        }
         if let input = environment["SLOPPY_AGENT_DEVICE_ACTIONS"] {
             let actions = try #require(JSONSerialization.jsonObject(with: Data(input.utf8)) as? [[String: Any]])
             var previous = baseline

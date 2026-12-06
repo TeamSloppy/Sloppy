@@ -132,6 +132,45 @@ struct CodeReviewMobileFixture: View {
 
 }
 
+/// Exercises the actual phone navigation and composer without a connected Core.
+@MainActor
+struct MobileWorkChromeFixture: View {
+    @State private var work: MainViewModel
+    @State private var canvas: CanvasWorkspaceViewModel
+
+    init() {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [CodeReviewFixtureURLProtocol.self]
+        let api = SloppyAPIClient(baseURL: URL(string: "https://mobile-review-ui.invalid")!,
+            session: URLSession(configuration: configuration), authSessionStore: AuthSessionStore(persistence: .memory))
+        let model = MainViewModel(endpoint: api.endpoint, settings: ClientSettings(),
+            connectionMonitor: ConnectionMonitor(baseURL: api.baseURL),
+            cacheStore: ClientCacheStore(path: ":memory:"), apiClient: api,
+            onOpenSettings: { _ in }, onOpenWorkspace: {})
+        model.chatViewModel.mergeSessionSummary(.init(id: "chrome-chat", agentId: "qa", title: "Mobile layout review"))
+        _work = State(initialValue: model)
+        _canvas = State(initialValue: CanvasWorkspaceViewModel(apiClient: api))
+    }
+
+    private var chat: ChatScreenViewModel {
+        work.selectedTabID.flatMap { work.tabStates[$0]?.chatState?.viewModel } ?? work.chatViewModel
+    }
+
+    var body: some View {
+        let isLight = ProcessInfo.processInfo.arguments.contains("--light")
+        PlatformMainSidebar(viewModel: work, isOverlay: false, canvasWorkspaceViewModel: canvas,
+            mobileComposer: {
+                AnyView(ChatComposerOverlay(viewModel: chat, contentWidth: ChatComposerView.panelWidth,
+                    composerBottomInset: 8, tabs: [], tabActions: nil))
+            }, navigationDestination: { _ in
+                AnyView(ChatScreen(viewModel: chat, showsContextToolbar: false)
+                    .navigationBarTitleDisplayMode(.inline))
+            })
+            .theme(isLight ? .sloppyLight : .sloppyDark)
+            .preferredColorScheme(isLight ? .light : .dark)
+    }
+}
+
 private final class CodeReviewFixtureURLProtocol: URLProtocol, @unchecked Sendable {
     private static let searchBody = "В старом чате сохранён важный ответ про поиск: deployment checklist."
     private static var searchHit: [String: Any] {
@@ -172,6 +211,15 @@ private final class CodeReviewFixtureURLProtocol: URLProtocol, @unchecked Sendab
             json = String(decoding: (try? JSONSerialization.data(withJSONObject: response)) ?? Data(), as: UTF8.self)
         } else if request.url?.path == "/v1/search/document" {
             json = String(decoding: (try? JSONSerialization.data(withJSONObject: ["hit": Self.searchHit, "text": Self.searchBody])) ?? Data(), as: UTF8.self)
+        } else if request.url?.path == "/v1/agents/qa/sessions/chrome-chat" {
+            let messages: [[String: Any]] = (1...24).map { index in
+                ["id": "chrome-message-\(index)", "role": index.isMultiple(of: 3) ? "user" : "assistant",
+                 "segments": [["kind": "text", "text": "\(index). Checking how conversation content scrolls beneath the navigation and composer without obscuring their controls."]],
+                 "createdAt": "2026-10-26T12:00:\(index + 10)Z"]
+            }
+            let session: [String: Any] = ["id": "chrome-chat", "agentId": "qa", "title": "Mobile layout review",
+                "messageCount": messages.count, "updatedAt": "2026-10-26T12:00:34Z", "kind": "chat"]
+            json = String(decoding: (try? JSONSerialization.data(withJSONObject: ["summary": session, "messages": messages])) ?? Data(), as: UTF8.self)
         } else if request.url?.path == "/v1/agents/qa/sessions/search-chat" {
             json = #"{"summary":{"id":"search-chat","agentId":"qa","title":"Release checklist","messageCount":1,"updatedAt":"2026-10-26T12:00:00Z","kind":"chat"},"messages":[{"id":"search-message","role":"assistant","segments":[{"kind":"text","text":"В старом чате сохранён важный ответ про поиск: deployment checklist."}],"createdAt":"2026-10-26T12:00:00Z"}]}"#
         } else if request.url?.path == "/v1/node/mesh/nodes" {

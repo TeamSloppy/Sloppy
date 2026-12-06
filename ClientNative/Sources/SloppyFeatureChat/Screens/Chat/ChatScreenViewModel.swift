@@ -436,6 +436,7 @@ public final class ChatScreenViewModel {
     @ObservationIgnored var sessionLoadGeneration = 0
     @ObservationIgnored var pendingProjectDraft: StoredComposerDraft?
     @ObservationIgnored var composerDraftsByKey: [String: StoredComposerDraft] = [:]
+    @ObservationIgnored var unsavedComposerContentKeys: Set<String> = []
     @ObservationIgnored var activeComposerDraftKey: String?
     @ObservationIgnored var isRestoringComposerDraft = false
     @ObservationIgnored var pendingComposerQuotes: [ChatComposerQuote] = []

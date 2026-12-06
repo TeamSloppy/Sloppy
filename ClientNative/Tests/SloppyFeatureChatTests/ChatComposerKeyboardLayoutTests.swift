@@ -55,6 +55,10 @@ struct MobileComposerPresentationTests {
         writer.syncComposerDraft(toSessionId: "first", projectId: "project", taskId: nil, agentId: "agent")
         writer.composerDraft.text = "Keep @src\n"
         writer.composerDraft.registerReferences([reference])
+        writer.attachData(Data([0x01, 0x02]), suggestedName: "draft.bin", mimeType: "application/octet-stream")
+        writer.addQuoteToComposer("Quoted text")
+        let quote = try #require(writer.composerQuotes.first)
+        writer.updateComposerQuote(id: quote.id, comment: "Unsent comment")
 
         let reopened = makeModel(baseURL: baseURL)
         reopened.syncComposerDraft(toSessionId: "other", projectId: "project", taskId: nil, agentId: "agent")
@@ -62,16 +66,42 @@ struct MobileComposerPresentationTests {
         reopened.syncComposerDraft(toSessionId: "first", projectId: "project", taskId: nil, agentId: "agent")
         #expect(reopened.composerDraft.text == "Keep @src\n")
         #expect(reopened.composerDraft.references == [reference])
+        #expect(reopened.composerAttachments == writer.composerAttachments)
+        #expect(reopened.composerQuotes == writer.composerQuotes)
 
         let otherServer = makeModel(baseURL: otherURL)
         otherServer.syncComposerDraft(toSessionId: "first", projectId: "project", taskId: nil, agentId: "agent")
         #expect(otherServer.composerDraft.text.isEmpty)
+        #expect(otherServer.composerAttachments.isEmpty)
+        #expect(otherServer.composerQuotes.isEmpty)
 
         reopened.clearActiveComposerDraft()
         let afterSending = makeModel(baseURL: baseURL)
         afterSending.syncComposerDraft(toSessionId: "first", projectId: "project", taskId: nil, agentId: "agent")
         #expect(afterSending.composerDraft.text.isEmpty)
         #expect(afterSending.composerDraft.references.isEmpty)
+        #expect(afterSending.composerAttachments.isEmpty)
+        #expect(afterSending.composerQuotes.isEmpty)
+    }
+
+    @Test func attachmentAndQuoteOnlyDraftMigratesWhenAgentLoads() throws {
+        let baseURL = try #require(URL(string: "https://draft-\(UUID().uuidString).invalid"))
+        let writer = makeModel(baseURL: baseURL)
+        writer.syncComposerDraft(toSessionId: nil, projectId: "project", taskId: nil, agentId: nil)
+        writer.attachData(Data([42]), suggestedName: "only.bin", mimeType: "application/octet-stream")
+        writer.addQuoteToComposer("Only a quote")
+
+        let reopened = makeModel(baseURL: baseURL)
+        reopened.syncComposerDraft(toSessionId: nil, projectId: "project", taskId: nil, agentId: "agent")
+        #expect(reopened.composerDraft.text.isEmpty)
+        #expect(reopened.composerAttachments == writer.composerAttachments)
+        #expect(reopened.composerQuotes == writer.composerQuotes)
+        reopened.clearActiveComposerDraft()
+
+        let afterClearing = makeModel(baseURL: baseURL)
+        afterClearing.syncComposerDraft(toSessionId: nil, projectId: "project", taskId: nil, agentId: "agent")
+        #expect(afterClearing.composerAttachments.isEmpty)
+        #expect(afterClearing.composerQuotes.isEmpty)
     }
 
     @Test func composerFocusRequestsAreConsumedOnceAndCancelledOnContextSwitch() {

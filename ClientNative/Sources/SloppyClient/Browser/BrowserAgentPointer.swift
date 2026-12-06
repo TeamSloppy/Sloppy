@@ -15,6 +15,7 @@ final class BrowserAgentPointerState {
     var point: CGPoint?
     var action = Action.click
     var agentID = "sloppy"
+    var agentName: String?
     var paletteID: String?
 }
 
@@ -30,7 +31,7 @@ final class BrowserAgentPointer {
     private var host: UIHostingController<BrowserAgentPointerOverlay>?
 #endif
 
-    func show(in webView: WKWebView, point: CGPoint, action: BrowserAgentPointerState.Action, agentID: String, paletteID: String?) {
+    func show(in webView: WKWebView, point: CGPoint, action: BrowserAgentPointerState.Action, agentID: String, paletteID: String?, agentName: String? = nil) {
         guard point.x.isFinite, point.y.isFinite, (0...1).contains(point.x), (0...1).contains(point.y) else { clear(); return }
         if self.webView !== webView {
             detach()
@@ -52,6 +53,7 @@ final class BrowserAgentPointer {
 #endif
         }
         state.agentID = agentID
+        state.agentName = agentName
         state.paletteID = paletteID
         state.action = action
         state.point = point
@@ -78,7 +80,6 @@ final class BrowserAgentPointer {
 @MainActor
 struct BrowserAgentPointerOverlay: View {
     let state: BrowserAgentPointerState
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
@@ -97,9 +98,16 @@ struct BrowserAgentPointerOverlay: View {
                         .foregroundStyle(.white)
                         .shadow(color: .black.opacity(0.6), radius: 1)
                         .offset(x: x - 3, y: y - 3)
-                    AgentBotAvatar(agentID: state.agentID, size: 28, paletteID: state.paletteID,
-                                   emotion: .idle, isAnimated: !reduceMotion)
-                        .offset(x: x + (point.x > 0.8 ? -40 : 20), y: min(y + 15, geometry.size.height - 30))
+                    Text(state.agentName ?? state.agentID)
+                        .font(.system(size: 12, weight: .semibold))
+                        .lineLimit(1)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 4)
+                        .foregroundStyle(.white)
+                        .background(.black.opacity(reduceTransparency ? 1 : 0.86), in: Capsule())
+                        .frame(width: min(112, geometry.size.width), alignment: point.x > 0.7 ? .trailing : .leading)
+                        .offset(x: max(0, min(geometry.size.width - 112, point.x > 0.7 ? x - 118 : x + 17)),
+                                y: max(0, min(y + 15, geometry.size.height - 24)))
                 }
             }
         }
