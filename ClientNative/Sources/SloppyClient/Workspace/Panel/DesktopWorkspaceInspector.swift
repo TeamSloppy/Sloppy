@@ -79,7 +79,10 @@ struct DesktopWorkspaceInspector: View {
                 if let usage = chat?.contextUsage {
                     block("Context", trailing: "\(usage.percentage)%") {
                         ProgressView(value: usage.fraction)
-                            .tint(theme.colors.textSecondary)
+                            .progressViewStyle(ContextProgressStyle(
+                                fill: Self.contextProgressTint(for: usage.percentage, neutral: theme.colors.textSecondary),
+                                track: theme.colors.textSecondary.opacity(0.14)
+                            ))
                             .accessibilityLabel("Model context")
                             .accessibilityValue("\(usage.percentage) percent")
                         Text("\(usage.usedTokens.formatted()) of \(usage.limitTokens.formatted()) tokens")
@@ -160,6 +163,14 @@ struct DesktopWorkspaceInspector: View {
         }
     }
 
+    static func contextProgressTint(for percentage: Int, neutral: Color) -> Color {
+        switch percentage {
+        case 90...: .red
+        case 60...: .yellow
+        default: neutral
+        }
+    }
+
     private var environment: WorkspaceEnvironmentPanelView {
         WorkspaceEnvironmentPanelView(viewModel: panel, onOpenTerminal: { onOpenTool(.terminal) })
     }
@@ -231,6 +242,23 @@ struct DesktopWorkspaceInspector: View {
         case .pending: "circle"
         case .skipped: "minus.circle"
         }
+    }
+}
+
+// The native macOS linear style ignores the tint in the inspector.
+private struct ContextProgressStyle: ProgressViewStyle {
+    let fill: Color
+    let track: Color
+
+    func makeBody(configuration: Configuration) -> some View {
+        GeometryReader { geometry in
+            ZStack(alignment: .leading) {
+                Capsule().fill(track)
+                Capsule().fill(fill)
+                    .frame(width: geometry.size.width * (configuration.fractionCompleted ?? 0))
+            }
+        }
+        .frame(height: 8)
     }
 }
 

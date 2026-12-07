@@ -2,19 +2,11 @@ import Foundation
 import Observation
 import SwiftUI
 import WebKit
+import SloppyClientCore
 
-enum BrowserSearchEngine: String, Codable, CaseIterable, Identifiable {
-    case google, duckDuckGo, bing, yandex
-    var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .google: "Google"
-        case .duckDuckGo: "DuckDuckGo"
-        case .bing: "Bing"
-        case .yandex: "Yandex"
-        }
-    }
+typealias BrowserSearchEngine = SloppyClientCore.BrowserSearchEngine
 
+extension BrowserSearchEngine {
     func destination(for input: String) -> URL? {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
@@ -27,18 +19,7 @@ enum BrowserSearchEngine: String, Codable, CaseIterable, Identifiable {
            WorkspaceBrowserAddress.isLoopback(host) || host.contains(".") || host.hasPrefix("[") {
             return Self.websiteURL(candidate)
         }
-        let endpoint: String = switch self {
-        case .google: "https://www.google.com/search"
-        case .duckDuckGo: "https://duckduckgo.com/"
-        case .bing: "https://www.bing.com/search"
-        case .yandex: "https://yandex.com/search/"
-        }
-        var components = URLComponents(string: endpoint)
-        components?.queryItems = [URLQueryItem(name: self == .yandex ? "text" : "q", value: text)]
-        // Search endpoints interpret a literal plus as a space in form-style query strings.
-        let encodedQuery = components?.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
-        components?.percentEncodedQuery = encodedQuery
-        return components?.url
+        return searchURL(for: text)
     }
 
     static func websiteURL(_ url: URL?) -> URL? {
@@ -122,6 +103,7 @@ final class BrowserWorkspaceState {
     private(set) var selectedID: UUID?
     private(set) var selectedTabIDs: Set<UUID> = []
     private(set) var splits: [BrowserSplitGroup] = []
+    let hasRestoredMode: Bool
     var isBrowsing = false {
         didSet {
             if isBrowsing { prepareVisiblePages() }
@@ -156,6 +138,7 @@ final class BrowserWorkspaceState {
 #endif
         let saved = defaults.data(forKey: Self.storageKey)
             .flatMap { try? JSONDecoder().decode(Snapshot.self, from: $0) }
+        hasRestoredMode = saved != nil
         let restoredGroups = saved?.groups ?? []
         groups = restoredGroups
         var seen = Set<UUID>()

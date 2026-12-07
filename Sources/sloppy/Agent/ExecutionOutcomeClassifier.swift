@@ -1,10 +1,12 @@
 import AgentRuntime
 import Foundation
 import Protocols
+import SloppyRuntime
 
 enum ExecutionOutcomeClassifier {
     static func toolResult(_ result: ToolInvocationResult) -> ExecutionOutcome {
-        if result.error?.code == MCPToolOutcomeUnknown.code {
+        if result.error?.code == MCPToolOutcomeUnknown.code
+            || (!result.ok && SessionToolRecovery.timedOutWithUnknownEffects(tool: result.tool, errorCode: result.error?.code)) {
             return .init(state: .interrupted, category: .unknown, code: result.error?.code, requiresReconciliation: true)
         }
         return .init(state: result.ok ? .completed : .failed, category: result.ok ? nil : .tool,

@@ -36,6 +36,8 @@ struct ComposerMenuItem: View {
 struct ChatTextField: View {
     @Bindable var draft: ChatComposerDraft
     let submit: @MainActor () -> Void
+    var fillsEditorHeight = false
+    var onEditorContentHeightChanged: (CGFloat) -> Void = { _ in }
     var onFocusChanged: @MainActor (Bool) -> Void = { _ in }
 
     @Environment(\.allowsAutomaticComposerFocus) private var allowsAutomaticComposerFocus
@@ -70,7 +72,8 @@ struct ChatTextField: View {
             mentionColor: c.accent,
             tagColor: c.accentAcid
         )
-            .frame(height: editorHeight)
+            .frame(height: fillsEditorHeight ? nil : editorHeight)
+            .frame(maxHeight: fillsEditorHeight ? .infinity : nil, alignment: .top)
 #if os(macOS)
             .padding(.horizontal, 0)
 #else
@@ -87,6 +90,9 @@ struct ChatTextField: View {
             #endif
             .clipped()
             .layoutPriority(1)
+            .onChange(of: editorHeight) { _, height in
+                onEditorContentHeightChanged(height)
+            }
             .onChange(of: viewModel.composerFocusResetToken) { _, _ in
                 isTextFieldFocused = false
             }
@@ -179,6 +185,7 @@ struct ChatTextField: View {
             mentionColor: mentionColor,
             tagColor: tagColor,
             maximumVisibleLines: Constants.maximumVisibleLines,
+            tracksUncappedHeight: fillsEditorHeight,
             textContainerInset: EdgeInsets(
                 top: Constants.editorContentVerticalInset,
                 leading: idiom == .phone ? 0 : Constants.editorContentHorizontalInset,

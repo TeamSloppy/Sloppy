@@ -15,6 +15,7 @@ struct MobileBrowserAddressPager: View {
     let isCompact: Bool
     let onActivate: () -> Void
     let glassNamespace: Namespace.ID
+    let heroNamespace: Namespace.ID
     @Environment(\.theme) private var theme
 
     private var selectedPageID: MobileBrowserPageID { state.selectedID.map(MobileBrowserPageID.tab) ?? .home }
@@ -30,7 +31,7 @@ struct MobileBrowserAddressPager: View {
                     GlassEffectContainer(spacing: 0) {
                         ZStack(alignment: .leading) {
                             ForEach(pageIDs, id: \.self) { pageID in
-                                bubble(for: pageID)
+                                heroBubble(for: pageID)
                                     .frame(width: geometry.size.width, height: geometry.size.height)
                                     .offset(x: swipe?.addressOffset(for: pageID, bubbleWidth: geometry.size.width) ?? 0)
                                     .allowsHitTesting(pageID == selectedPageID)
@@ -43,6 +44,16 @@ struct MobileBrowserAddressPager: View {
             }
             .mask { Rectangle().padding(.vertical, -32) }
             .contentShape(Rectangle())
+    }
+
+    @ViewBuilder
+    private func heroBubble(for pageID: MobileBrowserPageID) -> some View {
+        if pageID == selectedPageID {
+            bubble(for: pageID)
+                .matchedTransitionSource(id: MobileBrowserHeroSource.address, in: heroNamespace)
+        } else {
+            bubble(for: pageID)
+        }
     }
 
     @ViewBuilder

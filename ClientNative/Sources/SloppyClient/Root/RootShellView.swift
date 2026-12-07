@@ -122,6 +122,9 @@ private struct RootShellContent: View {
     @State var viewModel: RootShellViewModel
     @Environment(\.safeAreaInsets) private var safeAreaInsets
     @Environment(\.theme) private var theme
+    #if os(macOS)
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    #endif
 
     var body: some View {
         @Bindable var rootViewModel = viewModel
@@ -230,13 +233,6 @@ private struct RootShellContent: View {
             }
 #endif
 
-            if let banner = rootViewModel.activeBanner {
-                NotificationBanner(item: banner)
-                    .onTapGesture { rootViewModel.openActiveNotification() }
-                    .frame(width: 320)
-                    .padding(theme.spacing.m)
-            }
-
             #if os(macOS)
             WindowDragHandleStrip(height: max(0, safeAreaInsets.top))
                 .frame(height: max(0, safeAreaInsets.top))
@@ -245,6 +241,18 @@ private struct RootShellContent: View {
             #endif
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        #if os(macOS)
+        .overlay(alignment: .top) { desktopNotificationOverlay }
+        #else
+        .overlay(alignment: .topLeading) {
+            if let banner = rootViewModel.activeBanner {
+                NotificationBanner(item: banner)
+                    .onTapGesture { rootViewModel.openActiveNotification() }
+                    .frame(width: 320)
+                    .padding(theme.spacing.m)
+            }
+        }
+        #endif
         .onAppear {
             rootViewModel.startDesktopWindowIntegration()
         }
@@ -272,6 +280,21 @@ private struct RootShellContent: View {
             .frame(minWidth: 320, minHeight: 500)
         }
     }
+
+    #if os(macOS)
+    private var desktopNotificationOverlay: some View {
+        let open: (() -> Void)? = viewModel.activeBannerURL == nil ? nil : { viewModel.openActiveNotification() }
+        return ZStack {
+            if let banner = viewModel.activeBanner {
+                NotificationBanner(item: banner, onOpen: open, onDismiss: { viewModel.dismissActiveNotification() })
+                    .frame(maxWidth: 420)
+                    .padding(theme.spacing.m)
+                    .transition(.opacity)
+            }
+        }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: viewModel.activeBanner != nil)
+    }
+    #endif
 
 #if os(iOS)
     @ViewBuilder

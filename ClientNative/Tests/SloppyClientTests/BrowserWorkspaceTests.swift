@@ -10,6 +10,38 @@ struct BrowserWorkspaceTests {
         return (try #require(UserDefaults(suiteName: name)), name)
     }
 
+    @Test func workspaceOmniboxKeepsDirectWebAddressesOutOfSearch() {
+        for (input, expected) in [
+            ("https://example.com/path?q=1#heading", "https://example.com/path?q=1#heading"),
+            ("example.com", "https://example.com"),
+            ("localhost:8080/path", "http://localhost:8080/path"),
+            ("[::1]:8080/path", "http://[::1]:8080/path"),
+            ("http://intranet/path", "http://intranet/path"),
+            ("about:blank", "about:blank"),
+        ] {
+            #expect(WorkspaceBrowserAddress.resolveOmnibox(input, engine: .yandex)?.absoluteString == expected)
+        }
+        for input in [" ", "https://", "file:///tmp/test", "ftp://example.com", "mailto:a@example.com", "javascript:123"] {
+            #expect(WorkspaceBrowserAddress.resolveOmnibox(input, engine: .google) == nil)
+        }
+    }
+
+    @Test func workspaceOmniboxUsesSavedEngineAndEncodesTheQuery() throws {
+        let (defaults, name) = try defaults()
+        defer { defaults.removePersistentDomain(forName: name) }
+        #expect(BrowserSearchEngine.workspacePreference(in: defaults) == .google)
+        defaults.set(BrowserSearchEngine.yandex.rawValue, forKey: BrowserSearchEngine.workspacePreferenceKey)
+        let restoredDefaults = try #require(UserDefaults(suiteName: name))
+        let engine = BrowserSearchEngine.workspacePreference(in: restoredDefaults)
+        let url = try #require(WorkspaceBrowserAddress.resolveOmnibox("  Swift C++ & café  ", engine: engine))
+        let parts = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false))
+        #expect(parts.host == "yandex.com")
+        #expect(parts.queryItems == [URLQueryItem(name: "text", value: "Swift C++ & café")])
+        #expect(parts.percentEncodedQuery?.contains("C%2B%2B") == true)
+        defaults.set("unknown", forKey: BrowserSearchEngine.workspacePreferenceKey)
+        #expect(BrowserSearchEngine.workspacePreference(in: defaults) == .google)
+    }
+
     @Test func tabSwipesRequireADeliberateHorizontalGesture() {
         #expect(BrowserTabSwipeDirection.resolve(horizontal: -80, vertical: 10) == .next)
         #expect(BrowserTabSwipeDirection.resolve(horizontal: 80, vertical: -10) == .previous)

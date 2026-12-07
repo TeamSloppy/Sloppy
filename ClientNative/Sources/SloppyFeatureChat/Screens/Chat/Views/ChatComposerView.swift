@@ -97,6 +97,10 @@ public struct ChatComposerView: View {
     @Environment(\.theme) private var theme
     @Environment(\.chatUsesCompactLayout) private var usesCompactLayout
     @Environment(\.chatComposerConnectionActions) private var connectionActions
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @State private var phoneEditorContentHeight: CGFloat = 0
+    @State private var phoneHeaderHeight: CGFloat = 64
+    @State private var phoneFooterHeight: CGFloat = 52
     @Environment(\.mobileComposerAvailableHeight) private var mobileComposerAvailableHeight
 
     @Bindable public var draft: ChatComposerDraft
@@ -397,11 +401,14 @@ public struct ChatComposerView: View {
                         .frame(width: 36, height: 36)
                 }
             }
+            .frame(minWidth: 36, minHeight: 36)
+            .fixedSize()
             .foregroundStyle(isPrimary ? theme.colors.background : theme.colors.textSecondary)
             .background(isPrimary ? theme.colors.textPrimary : .clear, in: Capsule())
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .disabled(hasDraftPayload && !viewModel.canSubmitMessage)
         .accessibilityLabel(trailingActionLabel)
         .accessibilityIdentifier("chat.composer.trailing-action")
         .help(trailingActionLabel)
@@ -452,35 +459,42 @@ public struct ChatComposerView: View {
     private var mobileComposer: some View {
         VStack(alignment: .leading, spacing: 0) {
             if isExpandedPhoneLayout {
-                Button {
-                    viewModel.dismissComposerFocus()
-                } label: {
-                    Capsule()
-                        .fill(theme.colors.textMuted.opacity(0.35 as CGFloat))
-                        .frame(width: 36, height: 5)
-                        .frame(maxWidth: .infinity, minHeight: 24)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Collapse composer")
-                .simultaneousGesture(phoneTabGesture)
+                VStack(alignment: .leading, spacing: 0) {
+                    Button {
+                        viewModel.dismissComposerFocus()
+                    } label: {
+                        Capsule()
+                            .fill(theme.colors.textMuted.opacity(0.35 as CGFloat))
+                            .frame(width: 36, height: 5)
+                            .frame(maxWidth: .infinity, minHeight: 24)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Collapse composer")
+                    .simultaneousGesture(phoneTabGesture)
 
-                HStack(spacing: theme.spacing.m) {
-                    MobileComposerAgentPicker(
-                        selectedAgent: viewModel.selectedAgent,
-                        agents: viewModel.agents,
-                        selectedProjectID: viewModel.activeProjectIdForWorkspacePanel,
-                        selectedProjectName: viewModel.activeProjectNameForWorkspacePanel,
-                        projects: viewModel.projects,
-                        onSelectAgent: viewModel.pickAgent,
-                        onSelectProject: viewModel.pickProject,
-                        onSelectPersonal: viewModel.pickPersonal
-                    )
-                    MobileComposerServerPicker(endpoint: viewModel.sessionEndpoint)
-                    Spacer(minLength: 0)
+                    HStack(spacing: theme.spacing.m) {
+                        if viewModel.agents.isEmpty && viewModel.isLoadingInitialData {
+                            ComposerPickerSkeleton(width: 68, label: "Loading chat context")
+                        } else {
+                            MobileComposerAgentPicker(
+                                selectedAgent: viewModel.selectedAgent,
+                                agents: viewModel.agents,
+                                selectedProjectID: viewModel.activeProjectIdForWorkspacePanel,
+                                selectedProjectName: viewModel.activeProjectNameForWorkspacePanel,
+                                projects: viewModel.projects,
+                                onSelectAgent: viewModel.pickAgent,
+                                onSelectProject: viewModel.pickProject,
+                                onSelectPersonal: viewModel.pickPersonal
+                            )
+                        }
+                        MobileComposerServerPicker(endpoint: viewModel.sessionEndpoint)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, theme.spacing.m)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
                 }
-                .padding(.horizontal, theme.spacing.m)
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { phoneHeaderHeight = $0 }
             }
 
             HStack(spacing: theme.spacing.s) {
@@ -505,14 +519,18 @@ public struct ChatComposerView: View {
                 HStack(spacing: theme.spacing.s) {
                     composerAddMenu
 
-                    MobileComposerModelPicker(
-                        selectedModelId: viewModel.selectedModelId,
-                        models: viewModel.modelPickerOptions,
-                        selectedEffort: viewModel.selectedReasoningEffort,
-                        supportsReasoningEffort: selectedModelSupportsReasoningEffort,
-                        onSelectModel: viewModel.pickModel,
-                        onSelectEffort: viewModel.pickReasoningEffort
-                    )
+                    if !viewModel.hasLoadedModelCatalog && viewModel.isLoadingInitialData {
+                        ComposerPickerSkeleton(width: 64, label: "Loading models")
+                    } else {
+                        MobileComposerModelPicker(
+                            selectedModelId: viewModel.selectedModelId,
+                            models: viewModel.modelPickerOptions,
+                            selectedEffort: viewModel.selectedReasoningEffort,
+                            supportsReasoningEffort: selectedModelSupportsReasoningEffort,
+                            onSelectModel: viewModel.pickModel,
+                            onSelectEffort: viewModel.pickReasoningEffort
+                        )
+                    }
 
                     ChatApprovalModePicker(viewModel: viewModel)
 
@@ -521,17 +539,18 @@ public struct ChatComposerView: View {
                     trailingActionButton
                 }
                 .padding(theme.spacing.s)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { phoneFooterHeight = $0 }
                 .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
         }
         .frame(height: currentPanelHeight)
-        .highPriorityGesture(phoneTabGesture, including: tabActions != nil || isExpandedPhoneLayout ? .all : .subviews)
+        .highPriorityGesture(phoneTabGesture, including: !isExpandedPhoneLayout && tabActions != nil ? .all : .subviews)
         .background(
-            theme.colors.surfaceRaised.opacity(compactPhoneGlass ? 0.18 : 0.65),
+            theme.colors.surfaceRaised.opacity(compactPhoneGlass ? 0 : 0.65),
             in: RoundedRectangle(cornerRadius: isExpandedPhoneLayout ? Self.expandedPhonePanelRadius : Self.phonePanelHeight / 2)
         )
         .backportGlassEffect(
-            .regular.tint(theme.colors.surfaceRaised.opacity(0.3 as CGFloat)).interactive(),
+            (compactPhoneGlass ? Glass.clear : .regular.tint(theme.colors.surfaceRaised.opacity(0.3 as CGFloat))).interactive(),
             in: RoundedRectangle(
                 cornerRadius: isExpandedPhoneLayout ? Self.expandedPhonePanelRadius : Self.phonePanelHeight / 2,
                 style: .continuous
@@ -546,7 +565,7 @@ public struct ChatComposerView: View {
 
     private var compactPhoneGlass: Bool {
 #if os(iOS)
-        idiom == .phone && !isExpandedPhoneLayout
+        idiom == .phone && !isExpandedPhoneLayout && !reduceTransparency
 #else
         false
 #endif
@@ -593,6 +612,8 @@ public struct ChatComposerView: View {
         let field = ChatTextField(
             draft: draft,
             submit: submit,
+            fillsEditorHeight: isExpandedPhoneLayout,
+            onEditorContentHeightChanged: { phoneEditorContentHeight = $0 },
             onFocusChanged: updatePhoneComposerExpansion
         )
         if showsGlassBackground {
@@ -605,9 +626,12 @@ public struct ChatComposerView: View {
     private var currentPanelHeight: CGFloat {
         if viewModel.isShowingDictationComposer { return Self.panelHeight(for: idiom) }
         if isExpandedPhoneLayout {
-            return viewModel.isMobileComposerFullscreen
-                ? max(Self.expandedPhonePanelHeight, mobileComposerAvailableHeight)
-                : Self.expandedPhonePanelHeight
+            let availableHeight = mobileComposerAvailableHeight
+            if viewModel.isMobileComposerFullscreen { return availableHeight }
+            let maximumHeight = min(availableHeight, max(Self.expandedPhonePanelHeight, availableHeight * 2 / 3))
+            let fittingHeight = phoneHeaderHeight + max(Self.phoneFieldHeight, phoneEditorContentHeight + 2 * theme.spacing.s)
+                + phoneFooterHeight
+            return min(maximumHeight, max(Self.expandedPhonePanelHeight, fittingHeight))
         }
         return Self.panelHeight(for: idiom)
     }
@@ -623,6 +647,10 @@ public struct ChatComposerView: View {
 
     private var trimmedDraftText: String {
         draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var hasDraftPayload: Bool {
+        !trimmedDraftText.isEmpty || !viewModel.composerAttachments.isEmpty || !viewModel.composerQuotes.isEmpty
     }
 
     private var isSteeringAction: Bool {

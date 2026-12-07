@@ -19,11 +19,27 @@ struct ExecutionRecoveryTests {
         let call = call("unknown")
         let events = [user, checkpoint, call]
         #expect(SessionTurnRecovery.automatic(in: events, turnID: id, checkpointID: checkpoint.id) == nil)
-        #expect(SessionTurnRecovery.automatic(in: events + SessionToolRecovery.interruptionEvents(for: detail(events)),
-                                              turnID: id, checkpointID: checkpoint.id) == nil)
+        let interruption = SessionToolRecovery.interruptionEvents(for: detail(events))
+        #expect(SessionTurnRecovery.automatic(in: events + interruption, turnID: id, checkpointID: checkpoint.id) == nil)
         let result = AgentSessionEvent(agentId: "agent", sessionId: "session", type: .toolResult,
             toolResult: .init(tool: "files.write", ok: true, callEventId: call.id, executionOutcome: .completed))
         #expect(SessionTurnRecovery.automatic(in: events + [result], turnID: id, checkpointID: checkpoint.id) != nil)
+
+        let timedOut = AgentSessionEvent(agentId: "agent", sessionId: "session", type: .toolResult,
+            toolResult: .init(tool: "files.write", ok: false, callEventId: call.id,
+                executionOutcome: .init(state: .failed, category: .tool, code: "tool_timeout", retryable: true)))
+        #expect(SessionTurnRecovery.automatic(in: events + [timedOut], turnID: id, checkpointID: checkpoint.id) == nil)
+        #expect(SessionToolRecovery.result(for: call.id, in: events + [timedOut] + interruption)?.executionOutcome?.code == "tool_timeout")
+        let arguments = try #require(call.toolCall?.arguments)
+        #expect(SessionToolRecovery.requiresReconciliation(tool: "files.write", arguments: arguments, events: events + [timedOut]))
+    }
+
+    @Test("Only read-only tool timeouts have a known execution outcome")
+    func classifyToolTimeout() {
+        let error = ToolErrorPayload(code: "tool_timeout", message: "Timed out", retryable: true)
+        #expect(!ExecutionOutcomeClassifier.toolResult(.init(tool: "sessions.list", ok: false, error: error)).requiresReconciliation)
+        #expect(ExecutionOutcomeClassifier.toolResult(.init(tool: "runtime.exec", ok: false, error: error)).requiresReconciliation)
+        #expect(ExecutionOutcomeClassifier.toolResult(.init(tool: "agents.delegate_task", ok: false, error: error)).requiresReconciliation)
     }
 
     @Test("The restore endpoint resumes a persisted attempt after restart and acknowledges a duplicate")

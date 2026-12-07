@@ -2,6 +2,42 @@ import Foundation
 import Observation
 import SloppyRemoteProtocol
 
+public enum BrowserSearchEngine: String, Codable, CaseIterable, Identifiable, Sendable {
+    case google, duckDuckGo, bing, yandex
+    public var id: String { rawValue }
+    public var title: String {
+        switch self {
+        case .google: "Google"
+        case .duckDuckGo: "DuckDuckGo"
+        case .bing: "Bing"
+        case .yandex: "Yandex"
+        }
+    }
+
+    public static let workspacePreferenceKey = "client_workspace_browser_search_engine"
+
+    public static func workspacePreference(in defaults: UserDefaults = .standard) -> Self {
+        defaults.string(forKey: workspacePreferenceKey).flatMap(Self.init(rawValue:)) ?? .google
+    }
+
+    public func searchURL(for query: String) -> URL? {
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        let endpoint: String = switch self {
+        case .google: "https://www.google.com/search"
+        case .duckDuckGo: "https://duckduckgo.com/"
+        case .bing: "https://www.bing.com/search"
+        case .yandex: "https://yandex.com/search/"
+        }
+        var components = URLComponents(string: endpoint)
+        components?.queryItems = [URLQueryItem(name: self == .yandex ? "text" : "q", value: text)]
+        // Search endpoints interpret a literal plus as a space in form-style query strings.
+        let encodedQuery = components?.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        components?.percentEncodedQuery = encodedQuery
+        return components?.url
+    }
+}
+
 @Observable
 @MainActor
 public final class ClientSettings {

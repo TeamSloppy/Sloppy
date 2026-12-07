@@ -13,13 +13,25 @@ struct MobileBrowserLaunchTests {
         return (MobileBrowserLaunchState(browser: browser), defaults, name)
     }
 
-    @Test func launchesInBrowseEvenIfLastModeWasWork() throws {
+    @Test func firstLaunchDefaultsToBrowse() throws {
         let (launch, defaults, name) = try launch()
         defer { defaults.removePersistentDomain(forName: name) }
+        #expect(launch.browser.isBrowsing)
+    }
+
+    @Test func relaunchRestoresLastModeInBothDirections() throws {
+        let (launch, defaults, name) = try launch()
+        defer { defaults.removePersistentDomain(forName: name) }
+
         launch.browser.isBrowsing = false
-        let restored = MobileBrowserLaunchState(browser: BrowserWorkspaceState(defaults: defaults))
-        #expect(restored.browser.isBrowsing)
-        #expect(restored.pendingAction == nil)
+        let work = MobileBrowserLaunchState(browser: BrowserWorkspaceState(defaults: defaults))
+        #expect(!work.browser.isBrowsing)
+        #expect(work.pendingAction == nil)
+
+        work.showBrowser()
+        let browse = MobileBrowserLaunchState(browser: BrowserWorkspaceState(defaults: defaults))
+        #expect(browse.browser.isBrowsing)
+        #expect(browse.pendingAction == nil)
     }
 
     @Test func askingOfflinePreservesPromptAndReturningToBrowseCancelsTheHandoff() throws {

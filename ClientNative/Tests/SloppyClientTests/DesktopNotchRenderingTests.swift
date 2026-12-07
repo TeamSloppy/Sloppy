@@ -11,6 +11,43 @@ import SloppyUITestSupport
 @Suite("Desktop notch rendering", .serialized, .appKitUI, .appKitIsolation)
 @MainActor
 struct DesktopNotchRenderingTests {
+    @Test(arguments: [CGFloat(0), 200])
+    func newChatButtonAcceptsAClickOutsideTheGlyph(hardwareWidth: CGFloat) async throws {
+        AppKitTestAccessibility.enable()
+        let state = SloppyDesktopOverlayState()
+        state.notchGeometry = SloppyDesktopNotchGeometry(
+            hardwareWidth: hardwareWidth,
+            hardwareHeight: hardwareWidth > 0 ? 32 : 0
+        )
+        state.agents = [.init(id: "ada", displayName: "Ada")]
+        state.selectSection(.chats)
+        let size = SloppyDesktopNotchView.size(for: state)
+        let host = NSHostingView(rootView: SloppyDesktopNotchView(state: state, isPointerInsidePanel: { true }))
+        host.sizingOptions = []
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderFrontRegardless()
+        defer { window.contentView = nil; window.close() }
+        try await capture(host, name: "notch-new-chat")
+
+        let button = try #require(AppKitTestAccessibility.element(in: host, identifier: "notch.new-chat"))
+        let frame = try #require(AppKitTestAccessibility.frame(of: button))
+        #expect(frame.width >= 44)
+        #expect(frame.height >= state.notchGeometry.expandedHeaderHeight)
+
+        let point = window.convertPoint(fromScreen: NSPoint(x: frame.midX - 18, y: frame.midY))
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let event = try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+            window.sendEvent(event)
+            await Task.yield()
+        }
+        #expect(state.selectedChat?.agentID == "ada")
+    }
+
     @Test func subagentGroupsExpandAndOpenTheExactChildChat() async throws {
         AppKitTestAccessibility.enable()
         let state = SloppyDesktopOverlayState()

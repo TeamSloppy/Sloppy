@@ -1,7 +1,20 @@
 import Foundation
+import PluginSDK
 import Protocols
 
 public enum SessionToolRecovery {
+    private static let interruptionCode = "tool_execution_interrupted"
+
+    public static func timedOutWithUnknownEffects(tool: String, errorCode: String?) -> Bool {
+        errorCode == "tool_timeout" && !ToolConcurrencyPolicy.readOnlyToolIDs.contains(tool)
+    }
+
+    public static func hasUnknownEffects(_ result: AgentToolResultEvent) -> Bool {
+        result.executionOutcome?.requiresReconciliation == true
+            || (!result.ok && timedOutWithUnknownEffects(tool: result.tool,
+                errorCode: result.error?.code ?? result.executionOutcome?.code))
+    }
+
     public static func unresolvedCalls(in events: [AgentSessionEvent]) -> [AgentSessionEvent] {
         var pending: [AgentSessionEvent] = []
         for event in events where event.importOrigin == nil {
@@ -24,9 +37,9 @@ public enum SessionToolRecovery {
                 toolResult: AgentToolResultEvent(
                     tool: call.tool, ok: false,
                     data: .object(["requiresReconciliation": .bool(true), "callEventId": .string(event.id)]),
-                    error: .init(code: "tool_execution_interrupted", message: "Execution ended without a durable result. Side effects may already have occurred. Inspect the target before proceeding; do not replay this call.", retryable: false),
+                    error: .init(code: interruptionCode, message: "Execution ended without a durable result. Side effects may already have occurred. Inspect the target before proceeding; do not replay this call.", retryable: false),
                     callEventId: event.id,
-                    executionOutcome: .init(state: .interrupted, category: .unknown, code: "tool_execution_interrupted", requiresReconciliation: true)
+                    executionOutcome: .init(state: .interrupted, category: .unknown, code: interruptionCode, requiresReconciliation: true)
                 )
             )
         }
@@ -39,7 +52,7 @@ public enum SessionToolRecovery {
             return (event.id, call)
         }, uniquingKeysWith: { _, latest in latest })
         let interruptedCalls = Set(events.compactMap { event in
-            event.importOrigin == nil && event.toolResult?.executionOutcome?.requiresReconciliation == true
+            event.importOrigin == nil && event.toolResult.map(hasUnknownEffects) == true
                 ? event.toolResult?.callEventId : nil
         })
         return resultIndices(in: events).contains { id, index in
@@ -60,8 +73,8 @@ public enum SessionToolRecovery {
         var latest: [String: Int] = [:]
         for (index, event) in events.enumerated() where event.importOrigin == nil {
             guard let result = event.toolResult, let id = result.callEventId else { continue }
-            if result.executionOutcome?.requiresReconciliation == true, let prior = latest[id],
-               events[prior].toolResult?.executionOutcome?.requiresReconciliation != true { continue }
+            if hasUnknownEffects(result), let prior = latest[id], let priorResult = events[prior].toolResult,
+               !hasUnknownEffects(priorResult) || result.error?.code == interruptionCode { continue }
             latest[id] = index
         }
         return latest
@@ -72,13 +85,17 @@ public enum SessionToolRecovery {
     }
 
     public static func confirmedResults(in events: [AgentSessionEvent]) -> [(AgentToolCallEvent, AgentToolResultEvent)] {
+        matchingResults(in: events).filter { $0.1.ok && !hasUnknownEffects($0.1) }
+    }
+
+    public static func matchingResults(in events: [AgentSessionEvent]) -> [(AgentToolCallEvent, AgentToolResultEvent)] {
         let calls = Dictionary(events.compactMap { event -> (String, AgentToolCallEvent)? in
             guard event.importOrigin == nil, let call = event.toolCall else { return nil }
             return (event.id, call)
         }, uniquingKeysWith: { _, latest in latest })
         return resultIndices(in: events).values.sorted().compactMap { index in
             guard let result = events[index].toolResult, let id = result.callEventId,
-                  let call = calls[id], result.ok else { return nil }
+                  let call = calls[id], result.tool == call.tool else { return nil }
             return (call, result)
         }
     }

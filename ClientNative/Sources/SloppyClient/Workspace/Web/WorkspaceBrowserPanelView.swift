@@ -49,16 +49,16 @@ struct WorkspaceBrowserPanelView: View {
                 annotationButton
 
                 HStack(spacing: 4) {
-                    TextField("Enter a URL", text: $viewModel.addressText)
+                    TextField("Search or enter address", text: $viewModel.addressText)
                         .textFieldStyle(.plain)
                         .font(.system(size: 13))
                         .foregroundStyle(theme.colors.textPrimary)
                         .focused($isAddressFocused)
                         .onSubmit {
-                            viewModel.openAddress()
+                            viewModel.submitOmnibox()
                             isAddressFocused = false
                         }
-                        .accessibilityLabel("Browser address")
+                        .accessibilityLabel("Search or enter address")
                         .accessibilityIdentifier("workspace-browser-address")
 
                     navigationButton("arrow.up.right", title: "Open in default browser", enabled: externalBrowserURL != nil) {

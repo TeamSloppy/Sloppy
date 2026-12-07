@@ -17,6 +17,14 @@ public struct AppNotification: Codable, Sendable, Identifiable {
     public var timestamp: Date
     public var metadata: [String: String]
 
+    public var bannerMessage: String {
+        // Core prefixes each finding with its source title. A single finding
+        // already shows that title in the banner heading.
+        let prefix = title + ": "
+        guard type == .proactiveAttention, !title.isEmpty, message.hasPrefix(prefix) else { return message }
+        return String(message.dropFirst(prefix.count))
+    }
+
     public init(
         id: String = UUID().uuidString,
         type: AppNotificationType,

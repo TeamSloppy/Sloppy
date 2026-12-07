@@ -1161,6 +1161,26 @@ actor AgentSessionOrchestrator {
             )
         }
 
+        var finalizationReason = runtimeOutcome.turnExitReason
+        if !runtimeOutcome.wasInterrupted, let completion = runtimeOutcome.completionRecord,
+           finalizationReason == .streamInterruptedAfterTools || finalizationReason == .streamRetryFailed,
+           let checkpointID = initialEvents.last?.id,
+           let detail = try? sessionStore.loadSession(agentID: agentID, sessionID: sessionID),
+           let start = detail.events.firstIndex(where: { $0.id == checkpointID }),
+           detail.events[start...].contains(where: { event in
+               guard let result = event.toolResult, result.ok, result.tool == SessionCompleteTool.toolName else { return false }
+               let data = result.data?.asObject
+               return data?["status"]?.asString == completion.disposition.rawValue && data?["summary"]?.asString == completion.summary
+           }) {
+            // The tool already committed the turn outcome. Keep the stream failure in diagnostics.
+            finalizationReason = .completed
+            runtimeOutcome.assistantText = completion.summary
+            if !completion.limitations.isEmpty {
+                runtimeOutcome.assistantText += "\n\n" + completion.limitations.map { "- \($0)" }.joined(separator: "\n")
+            }
+            await runtime.invalidateChannelSession(channelId: verificationChannelID)
+        }
+
         let finalResponseText = responseTimelineByChannel[verificationChannelID]?.remainingText(from: runtimeOutcome.assistantText)
             ?? runtimeOutcome.assistantText
         if !finalResponseText.isEmpty {
@@ -1235,7 +1255,7 @@ actor AgentSessionOrchestrator {
         var completionStatus: AgentRunStatusEvent
         let effectiveMode = runtimeOutcome.selectedAutoRouteMode ?? requestMode
         let runtimeExecutionOutcome = ExecutionOutcomeClassifier.classify(
-            reason: runtimeOutcome.turnExitReason, interrupted: runtimeOutcome.wasInterrupted
+            reason: finalizationReason, interrupted: runtimeOutcome.wasInterrupted
         )
         if runtimeExecutionOutcome.state == .cancelled {
             completionStatus = AgentRunStatusEvent(
@@ -1317,7 +1337,7 @@ actor AgentSessionOrchestrator {
         }
         if runtimeOutcome.completionRecord?.watchID == nil || completionStatus.stage != .paused {
             completionStatus.executionOutcome = ExecutionOutcomeClassifier.classify(
-                reason: runtimeOutcome.turnExitReason, interrupted: runtimeOutcome.wasInterrupted,
+                reason: finalizationReason, interrupted: runtimeOutcome.wasInterrupted,
                 waitingInput: completionStatus.stage == .paused,
                 blocked: runtimeOutcome.completionRecord?.disposition == .blocked,
                 incomplete: completionStatus.stage == .interrupted && !runtimeOutcome.wasInterrupted

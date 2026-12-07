@@ -311,7 +311,10 @@ struct ChatComposerRenderingTests {
         #expect(source.contains("Constants.editorContentHorizontalInset"))
         #expect(source.contains("static let editorContentHorizontalInset: CGFloat = 8"))
         #expect(source.contains("static let editorContentVerticalInset: CGFloat = 7"))
-        #expect(source.contains(".frame(height: editorHeight)"))
+        #expect(source.contains(".frame(height: fillsEditorHeight ? nil : editorHeight)"))
+        #expect(source.contains("availableHeight * 2 / 3"))
+        #expect(source.contains("min(maximumHeight, max(Self.expandedPhonePanelHeight, fittingHeight))"))
+        #expect(nativeSource.contains("parent.tracksUncappedHeight ? max(fittingHeight, minimumHeight) : clampedHeight"))
         #expect(source.contains("static let maximumVisibleLines = 6"))
         #expect(nativeSource.contains("sizeThatFits("))
         #expect(nativeSource.contains("layoutManager.usedRect(for: textContainer)"))
@@ -382,13 +385,13 @@ struct ChatComposerRenderingTests {
         let source = try chatComposerSource
 
         #expect(source.contains("struct DictationComposerBar"))
-        #expect(source.contains("ForEach(levels.indices, id: \\.self)"))
+        #expect(source.contains("DictationWaveform(levels: levels)"))
         #expect(source.contains("Text(Duration.seconds"))
         #expect(source.contains("Image(systemName: \"stop.fill\")"))
         #expect(!source.contains("draft.requestDictation()"))
     }
 
-    @Test("dictation bar keeps trailing controls fixed while waveform can overflow left")
+    @Test("dictation bar keeps trailing controls fixed beside a flexible waveform")
     func dictationBarKeepsTrailingControlsFixed() throws {
         let source = try chatComposerSource
         let dictationStart = try #require(source.range(of: "struct DictationComposerBar"))
@@ -397,10 +400,9 @@ struct ChatComposerRenderingTests {
 
         #expect(dictationSource.contains(".frame(width: 44, height: 44)"))
         #expect(dictationSource.contains(".frame(maxWidth: .infinity, minHeight: height, maxHeight: height)"))
-        #expect(dictationSource.contains("private var waveform: some View"))
-        #expect(dictationSource.contains(".overlay(alignment: .trailing)"))
-        #expect(dictationSource.contains("Color.clear"))
-        #expect(dictationSource.contains(".clipped()"))
+        #expect(dictationSource.contains("Text(Duration.seconds"))
+        #expect(dictationSource.contains(".fixedSize()"))
+        #expect(dictationSource.contains("Canvas { context, size in"))
         #expect(!dictationSource.contains(".containerRelativeFrame(.horizontal)"))
     }
 

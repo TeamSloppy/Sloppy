@@ -135,7 +135,7 @@ public final class ChatScreenViewModel {
     public var isCameraPickerShown = false
     public var isPhotoPickerShown = false
     public internal(set) var dictationPhase: ChatComposerDictationPhase = .idle
-    public internal(set) var dictationLevels: [CGFloat] = Array(repeating: 0.12, count: 48)
+    public internal(set) var dictationLevels: [CGFloat] = Array(repeating: 0, count: ChatScreenViewModel.dictationLevelCapacity)
     public internal(set) var dictationDuration: TimeInterval = 0
     /// Reads finished assistant replies aloud through Core's speech provider. Persisted per device.
     public internal(set) var isReadAloudEnabled = UserDefaults.standard.bool(forKey: "sloppy.chat.readAloud")
@@ -431,7 +431,7 @@ public final class ChatScreenViewModel {
     @ObservationIgnored var pendingSessionSummary: ChatSessionSummary?
     @ObservationIgnored var lastAppliedNavigationRequestId: Int?
     @ObservationIgnored var activeTaskId: String?
-    @ObservationIgnored var isLoadingInitialData = false
+    var isLoadingInitialData = false
     @ObservationIgnored var initialDataTask: Task<Void, Never>?
     @ObservationIgnored var sessionLoadGeneration = 0
     @ObservationIgnored var pendingProjectDraft: StoredComposerDraft?

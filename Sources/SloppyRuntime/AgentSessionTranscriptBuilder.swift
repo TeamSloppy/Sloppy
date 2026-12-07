@@ -59,7 +59,7 @@ public enum AgentSessionTranscriptBuilder {
         // answered, even when later assistant messages preceded its real result.
         var resultPositions = lastResultIndex
         for (index, event) in recoveredEvents.enumerated() where event.importOrigin == nil {
-            if let result = event.toolResult, result.executionOutcome?.requiresReconciliation == true,
+            if let result = event.toolResult, SessionToolRecovery.hasUnknownEffects(result),
                let id = result.callEventId, let position = resultPositions[id] {
                 resultPositions[id] = min(position, index)
             }
@@ -198,7 +198,12 @@ public enum AgentSessionTranscriptBuilder {
         if let error = result.error {
             payload["error"] = encodeJSONValue(error)
         }
-        if let outcome = result.executionOutcome { payload["executionOutcome"] = encodeJSONValue(outcome) }
+        var outcome = result.executionOutcome
+        if outcome?.requiresReconciliation != true, SessionToolRecovery.hasUnknownEffects(result) {
+            outcome = ExecutionOutcome(state: .interrupted, category: .unknown,
+                code: result.executionOutcome?.code ?? result.error?.code, requiresReconciliation: true)
+        }
+        if let outcome { payload["executionOutcome"] = encodeJSONValue(outcome) }
         if let durationMs = result.durationMs {
             payload["durationMs"] = .number(Double(durationMs))
         }

@@ -24,7 +24,7 @@ struct DictationComposerBar: View {
                 Image(systemName: "mic.fill")
                     .foregroundStyle(.red)
                     .accessibilityLabel("Recording dictation")
-                waveform
+                DictationWaveform(levels: levels)
                 Text(Duration.seconds(max(0, Int(elapsed))).formatted(.time(pattern: .minuteSecond)))
                     .font(.subheadline.monospacedDigit())
                     .foregroundStyle(theme.colors.textPrimary)
@@ -60,23 +60,32 @@ struct DictationComposerBar: View {
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .combine)
     }
+}
 
-    private var waveform: some View {
-        Color.clear
-            .frame(maxWidth: .infinity)
-            .overlay(alignment: .trailing) {
-                HStack(spacing: 3) {
-                    ForEach(levels.indices, id: \.self) { index in
-                        Capsule()
-                            .fill(.red.opacity(0.85))
-                            .frame(width: 3, height: 4 + levels[index] * 18)
-                    }
-                }
-                .fixedSize()
+struct DictationWaveform: View {
+    let levels: [CGFloat]
+
+    var body: some View {
+        Canvas { context, size in
+            let count = min(levels.count, Int(size.width / 5))
+            guard count > 0 else { return }
+
+            let step = size.width / CGFloat(count)
+            let barWidth = min(3, step * 0.5)
+            for (index, level) in levels.suffix(count).enumerated() {
+                let barHeight = barWidth + level * (size.height - barWidth)
+                let rect = CGRect(
+                    x: (CGFloat(index) + 0.5) * step - barWidth / 2,
+                    y: (size.height - barHeight) / 2,
+                    width: barWidth,
+                    height: barHeight
+                )
+                context.fill(Capsule().path(in: rect), with: .color(.red.opacity(0.85)))
             }
-            .clipped()
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
+        }
+        .frame(height: 28)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 

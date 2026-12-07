@@ -66,14 +66,18 @@ struct ChatScreenRenderingTests {
         #expect(!source.contains("MobileChatNavigationIconButton(symbol: .menu"))
     }
 
-    @Test("phone navigation offers a new message button")
-    func phoneNavigationOffersNewMessageButton() throws {
+    @Test("phone navigation groups new message and rename in one actions menu")
+    func phoneNavigationGroupsActionsInOneMenu() throws {
         let source = try chatScreenSource
+        let start = try #require(source.range(of: "struct ChatNavigationToolbarModifier"))
+        let end = try #require(source.range(of: "private func desktopToolbar"))
+        let toolbar = source[start.lowerBound..<end.lowerBound]
 
-        #expect(source.contains("Label(\"New message\", systemImage: \"square.and.pencil\")"))
-        #expect(source.contains("viewModel.startNewMessage()"))
-        #expect(source.contains(".accessibilityLabel(\"New message\")"))
-        #expect(source.contains(".accessibilityIdentifier(\"chat.navigation.new-message\")"))
+        #expect(toolbar.components(separatedBy: "ToolbarItem(placement: .topBarTrailing)").count == 2)
+        #expect(toolbar.contains("Menu {"))
+        #expect(toolbar.contains("Label(\"Chat actions\", systemImage: \"ellipsis\")"))
+        #expect(toolbar.contains("viewModel.startNewMessage()"))
+        #expect(toolbar.contains("viewModel.requestRenameActiveSession()"))
     }
 
     @Test("attachment importer accepts arbitrary files")

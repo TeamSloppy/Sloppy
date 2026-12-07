@@ -11,6 +11,48 @@ import SloppyUITestSupport
 @Suite("Desktop chat design", .serialized, .appKitUI, .appKitIsolation)
 @MainActor
 struct DesktopChatDesignRenderingTests {
+    @Test func contextProgressColorsChangeAtDisplayedThresholds() async throws {
+        let neutral = Theme.sloppyDark.colors.textSecondary
+        let samples: [(Int, Color)] = [(45, neutral), (59, neutral), (60, .yellow), (89, .yellow), (90, .red), (100, .red)]
+        for (percentage, expected) in samples {
+            #expect(DesktopWorkspaceInspector.contextProgressTint(for: percentage, neutral: neutral) == expected)
+        }
+
+        let api = SloppyAPIClient(baseURL: try #require(URL(string: "http://context-color.invalid")))
+        let chat = ChatScreenViewModel(apiClient: api, cacheStore: ClientCacheStore(path: ":memory:"),
+            settings: ClientSettings(), connectionMonitor: ConnectionMonitor(baseURL: api.baseURL),
+            restoresLastSession: false, responseNotificationScheduler: DesktopDesignNotifications(), onOpenSettings: { _ in })
+        let host = NSHostingView(rootView:
+            DesktopWorkspaceInspector(apiClient: api, chat: chat, context: nil, onOpenTool: { _ in }, onOpenOutput: { _ in })
+                .frame(width: 320, height: 320)
+                .background(Theme.sloppyDark.colors.background)
+                .environment(\.theme, .sloppyDark)
+                .preferredColorScheme(.dark))
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 120, width: 320, height: 320),
+            styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        defer { window.close() }
+
+        for percentage in [45, 60, 90, 45] {
+            let response = try JSONDecoder().decode(ChatTokenUsageResponse.self, from: Data(
+                """
+                {"contextUsage":{"inputTokens":\(percentage * 1000),"inputBudgetTokens":100000}}
+                """.utf8))
+            chat.contextEstimate = response.contextUsage
+            try #require(chat.contextUsage?.percentage == percentage)
+            try await Task.sleep(for: .milliseconds(200))
+            if let directory = ProcessInfo.processInfo.environment["SLOPPY_CONTEXT_COLOR_SCREENSHOTS"] {
+                host.layoutSubtreeIfNeeded()
+                let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                host.cacheDisplay(in: host.bounds, to: bitmap)
+                try #require(bitmap.representation(using: .png, properties: [:]))
+                    .write(to: URL(fileURLWithPath: directory).appendingPathComponent("context-\(percentage).png"))
+            }
+        }
+    }
+
     @Test func desktopComponentsRenderAndComposerFitsNarrowWindows() async throws {
         AppKitTestAccessibility.enable()
         let api = SloppyAPIClient(baseURL: try #require(URL(string: "http://design-fixture.invalid")))

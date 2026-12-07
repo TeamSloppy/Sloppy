@@ -66,22 +66,23 @@ struct ChatNavigationToolbarModifier: ViewModifier {
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
                         ToolbarItem(placement: .topBarTrailing) {
-                            Button("Rename Chat", systemImage: "pencil") { viewModel.requestRenameActiveSession() }
+                            Menu {
+                                Button("New message", systemImage: "square.and.pencil") {
+                                    viewModel.startNewMessage()
+                                }
+                                .disabled(viewModel.selectedAgent == nil && viewModel.agents.isEmpty)
+                                .accessibilityIdentifier("chat.navigation.new-message")
+
+                                Button("Rename chat", systemImage: "pencil") {
+                                    viewModel.requestRenameActiveSession()
+                                }
                                 .disabled(viewModel.selectedSessionId == nil)
                                 .accessibilityIdentifier("chat.navigation.rename")
-                        }
-                    }
-                    .toolbar {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button {
-                                viewModel.startNewMessage()
                             } label: {
-                                Label("New message", systemImage: "square.and.pencil")
+                                Label("Chat actions", systemImage: "ellipsis")
                                     .labelStyle(.iconOnly)
                             }
-                            .accessibilityLabel("New message")
-                            .accessibilityIdentifier("chat.navigation.new-message")
-                            .disabled(viewModel.selectedAgent == nil && viewModel.agents.isEmpty)
+                            .accessibilityIdentifier("chat.navigation.actions")
                         }
                     }
             } else {

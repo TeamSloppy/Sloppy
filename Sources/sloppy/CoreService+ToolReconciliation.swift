@@ -19,7 +19,7 @@ extension CoreService {
         guard let call = detail.events.first(where: { $0.id == callEventID })?.toolCall else { throw ToolReconciliationError.callNotFound }
         guard !activeSessionToolCallIDs.contains(callEventID) else { throw ToolReconciliationError.callStillRunning }
         guard let prior = SessionToolRecovery.result(for: callEventID, in: detail.events),
-              prior.executionOutcome?.requiresReconciliation == true else { throw ToolReconciliationError.notInterrupted }
+              SessionToolRecovery.hasUnknownEffects(prior) else { throw ToolReconciliationError.notInterrupted }
         let notExecuted = request.decision == .notExecuted
         let outcome = ExecutionOutcome(state: request.decision == .completed ? .completed : .failed, category: notExecuted ? .unavailable : nil, code: notExecuted ? "tool_not_executed" : "tool_reconciled", retryable: notExecuted)
         let event = AgentSessionEvent(

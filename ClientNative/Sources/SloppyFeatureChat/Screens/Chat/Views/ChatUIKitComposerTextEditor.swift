@@ -25,6 +25,7 @@ struct UIKitChatComposerTextEditor: UIViewRepresentable {
     let mentionColor: Color
     let tagColor: Color
     let maximumVisibleLines: Int
+    var tracksUncappedHeight = false
     let textContainerInset: EdgeInsets
     let lineFragmentPadding: CGFloat
     let cursorOffsetChanged: @MainActor (Int?) -> Void
@@ -106,6 +107,15 @@ struct UIKitChatComposerTextEditor: UIViewRepresentable {
 
         coordinator.synchronizeFocus(textView)
         coordinator.updateHeight(textView)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: ComposerUITextView, context: Context) -> CGSize? {
+        guard let width = proposal.width, width.isFinite else { return nil }
+        // A draft's intrinsic width must not widen the SwiftUI editor past its visible bounds.
+        let height = proposal.height ?? uiView.sizeThatFits(
+            CGSize(width: width, height: .greatestFiniteMagnitude)
+        ).height
+        return CGSize(width: width, height: height)
     }
 
     static func dismantleUIView(
@@ -191,7 +201,16 @@ struct UIKitChatComposerTextEditor: UIViewRepresentable {
                 in: updatedText
             )
             updateHeight(textView)
-            if textView.markedTextRange == nil { parent.onCommittedText?(updatedText) }
+            if textView.markedTextRange == nil {
+                parent.onCommittedText?(updatedText)
+                // Restyling and resizing can invalidate UIKit's initial caret scroll.
+                DispatchQueue.main.async { [weak textView] in
+                    guard let textView, textView.isFirstResponder,
+                          textView.isScrollEnabled, textView.markedTextRange == nil else { return }
+                    textView.layoutIfNeeded()
+                    textView.scrollRangeToVisible(textView.selectedRange)
+                }
+            }
         }
 
         func textViewDidChangeSelection(_ textView: UITextView) {
@@ -252,12 +271,16 @@ struct UIKitChatComposerTextEditor: UIViewRepresentable {
                     + verticalInsets
             )
             let clampedHeight = min(max(fittingHeight, minimumHeight), maximumHeight)
-            let shouldScroll = fittingHeight > maximumHeight + 0.5
+            let viewportHeight = textView.bounds.height
+            let visibleHeight = viewportHeight > 0
+                ? (parent.tracksUncappedHeight ? viewportHeight : min(maximumHeight, viewportHeight))
+                : maximumHeight
+            let shouldScroll = fittingHeight > visibleHeight + 0.5
             if textView.isScrollEnabled != shouldScroll {
                 textView.isScrollEnabled = shouldScroll
                 textView.showsVerticalScrollIndicator = shouldScroll
             }
-            scheduleHeightUpdate(clampedHeight)
+            scheduleHeightUpdate(parent.tracksUncappedHeight ? max(fittingHeight, minimumHeight) : clampedHeight)
         }
 
         private func scheduleHeightUpdate(_ height: CGFloat) {
@@ -334,7 +357,7 @@ final class ComposerUITextView: UITextView {
     private var placeholderTopConstraint: NSLayoutConstraint?
     private var placeholderLeadingConstraint: NSLayoutConstraint?
     private var placeholderTrailingConstraint: NSLayoutConstraint?
-    private var previousLayoutWidth: CGFloat = 0
+    private var previousLayoutSize: CGSize = .zero
     private var previousContentSize: CGSize = .zero
 
     override init(frame: CGRect, textContainer: NSTextContainer?) {
@@ -355,9 +378,8 @@ final class ComposerUITextView: UITextView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        if abs(previousLayoutWidth - bounds.width) > 0.5
-            || previousContentSize != contentSize {
-            previousLayoutWidth = bounds.width
+        if previousLayoutSize != bounds.size || previousContentSize != contentSize {
+            previousLayoutSize = bounds.size
             previousContentSize = contentSize
             onLayout?()
         }
@@ -450,6 +472,9 @@ final class ComposerUITextView: UITextView {
         isScrollEnabled = false
         showsVerticalScrollIndicator = false
         alwaysBounceVertical = false
+        textContainer.widthTracksTextView = true
+        textContainer.lineBreakMode = .byWordWrapping
+        setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         textAlignment = .natural
 
         placeholderLabel.numberOfLines = 1

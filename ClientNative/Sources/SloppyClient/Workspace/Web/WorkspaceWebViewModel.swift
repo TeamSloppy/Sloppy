@@ -146,6 +146,17 @@ final class WorkspaceWebViewModel {
         controller?.open(addressText)
     }
 
+    #if os(macOS)
+    func submitOmnibox(engine: BrowserSearchEngine = .workspacePreference()) {
+        guard !addressText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard let url = WorkspaceBrowserAddress.resolveOmnibox(addressText, engine: engine) else {
+            lastError = "Invalid or unsupported web address."
+            return
+        }
+        controller?.open(url.absoluteString)
+    }
+    #endif
+
     func releaseDiscardedPage() {
         navigationErrorBanner.clear()
         textSelection.dismiss()

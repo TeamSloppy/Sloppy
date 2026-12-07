@@ -27,7 +27,11 @@ struct PlatformMainSidebar: View {
         VStack(spacing: 0) {
             mainTabs
             if idiom == .phone, showsPhoneTabBar {
-                phoneTabBar
+                IOSCompactPhoneTabBar(
+                    selection: viewModel.selectedAppSection,
+                    unreadCount: viewModel.attentionInbox.unreadCount,
+                    select: selectPhoneTab
+                )
             }
         }
         .background(theme.colors.background.ignoresSafeArea())
@@ -58,6 +62,7 @@ struct PlatformMainSidebar: View {
                             navigationDestination(selection)
                                 .mobileScreenBackground()
                                 .mobileWorkBrowseNavigationBar()
+                                .toolbar(idiom == .phone ? .hidden : .automatic, for: .tabBar)
                         }
                         .mobileScreenBackground()
                         .mobileWorkBrowseNavigationBar()
@@ -83,7 +88,7 @@ struct PlatformMainSidebar: View {
                         }
                 }
                 .modifier(IOSComposerContainer(composer: mobileComposer, viewModel: composerViewModel,
-                    allowsAutomaticFocus: isChatDestination, usesCustomPhoneTabBar: true))
+                    allowsAutomaticFocus: isChatDestination, usesCompactPhoneTabBar: true))
                 .environment(\.isChatComposerInset, true)
             }
 
@@ -117,7 +122,7 @@ struct PlatformMainSidebar: View {
                     }
                     .mobileScreenBackground()
                     .modifier(IOSComposerContainer(composer: mobileComposer, viewModel: composerViewModel,
-                        usesCustomPhoneTabBar: true))
+                        usesCompactPhoneTabBar: true))
                 } else {
                     Color.clear.mobileScreenBackground()
                 }
@@ -138,59 +143,12 @@ struct PlatformMainSidebar: View {
         }
     }
 
-    private var phoneTabBar: some View {
-        HStack(spacing: 8) {
-            phoneTab(.chats, title: "Inbox", symbol: "tray", selectedSymbol: "tray.fill")
-            phoneTab(.attention, title: "Attention", symbol: "bell", selectedSymbol: "bell.fill",
-                     unreadCount: viewModel.attentionInbox.unreadCount)
-            phoneTab(.pullRequests, title: "Pull Requests", symbol: "arrow.triangle.branch")
-            phoneTab(.workspace, title: "Workspace", symbol: "square.grid.2x2", selectedSymbol: "square.grid.2x2.fill")
+    private func selectPhoneTab(_ section: MainAppSection) {
+        if section == .chats, viewModel.selectedAppSection == section {
+            inboxNavigationPath = NavigationPath()
+        } else {
+            viewModel.selectAppSection(section)
         }
-        .padding(.vertical, 4)
-        .frame(maxWidth: .infinity)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("App tabs")
-    }
-
-    private func phoneTab(
-        _ section: MainAppSection,
-        title: LocalizedStringKey,
-        symbol: String,
-        selectedSymbol: String? = nil,
-        unreadCount: Int = 0
-    ) -> some View {
-        let isSelected = viewModel.selectedAppSection == section
-        return Button {
-            if isSelected, section == .chats {
-                inboxNavigationPath = NavigationPath()
-            } else {
-                viewModel.selectAppSection(section)
-            }
-        } label: {
-            Image(systemName: isSelected ? selectedSymbol ?? symbol : symbol)
-                .font(.system(size: 21, weight: .semibold))
-                .foregroundStyle(isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
-                .overlay(alignment: .topTrailing) {
-                    if unreadCount > 0 {
-                        Text(unreadCount > 99 ? "99+" : unreadCount.formatted())
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 4)
-                            .frame(minHeight: 14)
-                            .background(.red, in: Capsule())
-                            .offset(x: 12, y: -7)
-                            .accessibilityHidden(true)
-                    }
-                }
-                .frame(width: 56, height: 44)
-                .background(isSelected ? Color.accentColor.opacity(0.13) : .clear, in: Capsule())
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(title)
-        .accessibilityValue(unreadCount > 0 ? Text("\(unreadCount) unread") : Text(""))
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .accessibilityIdentifier("app-tab.\(section.rawValue)")
     }
 
     private var composerViewModel: ChatScreenViewModel {
@@ -317,15 +275,156 @@ struct PlatformMainSidebar: View {
     }
 }
 
+private struct IOSCompactPhoneTabBar: View {
+    private struct Item {
+        let section: MainAppSection
+        let title: LocalizedStringKey
+        let icon: String
+        let selectedIcon: String
+    }
+
+    let selection: MainAppSection
+    let unreadCount: Int
+    let select: (MainAppSection) -> Void
+
+    @Environment(\.theme) private var theme
+    @Environment(\.layoutDirection) private var layoutDirection
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @GestureState private var dragX: CGFloat?
+    @GestureState private var pressX: CGFloat?
+    @State private var showsHeldGlass = false
+
+    private let items = [
+        Item(section: .chats, title: "Inbox", icon: "tray", selectedIcon: "tray.fill"),
+        Item(section: .attention, title: "Attention", icon: "bell", selectedIcon: "bell.fill"),
+        Item(section: .pullRequests, title: "Pull Requests", icon: "arrow.triangle.branch", selectedIcon: "arrow.triangle.branch"),
+        Item(section: .workspace, title: "Workspace", icon: "square.grid.2x2", selectedIcon: "square.grid.2x2.fill"),
+    ]
+    private let step: CGFloat = 48
+    private let hitHeight: CGFloat = 44
+
+    var body: some View {
+        let ordered = layoutDirection == .rightToLeft ? Array(items.reversed()) : items
+        let selectedIndex = ordered.firstIndex { $0.section == selection }
+        let heldX = showsHeldGlass ? pressX : nil
+        let highlightX = dragX ?? heldX
+        let previewIndex = highlightX.map { index(at: $0, count: ordered.count) } ?? selectedIndex
+
+        HStack(spacing: 0) {
+            ForEach(items, id: \.section) { item in
+                tab(item, highlighted: previewIndex.map { ordered[$0].section == item.section } ?? false)
+            }
+        }
+        .background(alignment: .center) {
+            if let x = highlightX ?? selectedIndex.map({ center(of: $0) }) {
+                Group {
+                    if heldX != nil, !reduceTransparency {
+                        Color.clear
+                            .frame(width: 42, height: 36)
+                            .glassEffect(.regular, in: .capsule)
+                    } else {
+                        Capsule().fill(theme.colors.textPrimary.opacity(0.10 as Double))
+                    }
+                }
+                    .frame(width: 42, height: 36)
+                    .offset(x: clamped(x, count: ordered.count) - CGFloat(ordered.count) * step / 2)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+        .contentShape(Rectangle())
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 8)
+                .updating($dragX) { value, state, transaction in
+                    guard abs(value.translation.width) > abs(value.translation.height) else { return }
+                    transaction.animation = nil
+                    state = value.location.x
+                }
+                .onEnded { value in
+                    guard abs(value.translation.width) > abs(value.translation.height) else { return }
+                    let destination = ordered[index(at: value.location.x, count: ordered.count)].section
+                    if destination != selection { select(destination) }
+                }
+        )
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 0)
+                .updating($pressX) { value, state, _ in state = value.startLocation.x }
+        )
+        // A completed hold is feedback only, not a button activation on release.
+        .highPriorityGesture(LongPressGesture(minimumDuration: 0.45, maximumDistance: 8).onEnded { _ in })
+        .task(id: pressX != nil) {
+            showsHeldGlass = false
+            guard pressX != nil else { return }
+            do {
+                try await Task.sleep(for: .milliseconds(450))
+                // A swipe that already started should keep its usual appearance.
+                guard dragX == nil, pressX != nil else { return }
+                showsHeldGlass = true
+            } catch is CancellationError {
+                // The finger was lifted or the tab bar disappeared.
+            } catch {
+                return
+            }
+        }
+        .animation(reduceMotion || dragX != nil ? nil : .snappy(duration: 0.22), value: selection)
+        .padding(.vertical, 4)
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("App tabs")
+    }
+
+    private func center(of index: Int) -> CGFloat { (CGFloat(index) + 0.5) * step }
+
+    private func clamped(_ x: CGFloat, count: Int) -> CGFloat {
+        min(max(x, center(of: 0)), center(of: count - 1))
+    }
+
+    private func index(at x: CGFloat, count: Int) -> Int {
+        Int(clamped(x, count: count) / step)
+    }
+
+    private func tab(_ item: Item, highlighted: Bool) -> some View {
+        let badgeCount = item.section == .attention ? unreadCount : 0
+        return Button {
+            select(item.section)
+        } label: {
+            Image(systemName: highlighted ? item.selectedIcon : item.icon)
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(highlighted ? theme.colors.textPrimary : theme.colors.textSecondary)
+                .overlay(alignment: .topTrailing) {
+                    if badgeCount > 0 {
+                        Text(badgeCount > 99 ? "99+" : badgeCount.formatted())
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 4)
+                            .background(.red, in: Capsule())
+                            .offset(x: 12, y: -7)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .frame(width: step, height: hitHeight)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(item.title)
+        .accessibilityValue(badgeCount > 0 ? Text("\(badgeCount) unread") : Text(""))
+        .accessibilityAddTraits(selection == item.section ? .isSelected : [])
+        .accessibilityIdentifier("app-tab.\(item.section.rawValue)")
+    }
+}
+
 @MainActor
 struct IOSComposerContainer: ViewModifier {
     let composer: @MainActor () -> AnyView
     let viewModel: ChatScreenViewModel
     var allowsAutomaticFocus = false
-    var usesCustomPhoneTabBar = false
+    var usesCompactPhoneTabBar = false
     @Environment(\.userInterfaceIdiom) private var idiom
     @Environment(\.theme) private var theme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    @State private var showsApprovalToast = false
 
     func body(content: Content) -> some View {
         GeometryReader { geometry in
@@ -346,7 +445,7 @@ struct IOSComposerContainer: ViewModifier {
                     composer()
                         .background(alignment: .bottom) {
                             if !viewModel.isMobileComposerExpanded {
-                                composerEdgeBlur(bottomInset: allowsAutomaticFocus ? geometry.safeAreaInsets.bottom : 0)
+                                composerEdgeBackdrop(bottomInset: allowsAutomaticFocus ? geometry.safeAreaInsets.bottom : 0)
                             }
                         }
                         .environment(\.allowsAutomaticComposerFocus, allowsAutomaticFocus)
@@ -359,38 +458,55 @@ struct IOSComposerContainer: ViewModifier {
                 }
             }
         }
+        .overlay(alignment: .top) {
+            if showsApprovalToast, viewModel.approvalModeErrorMessage != nil, !viewModel.isWorkerSession {
+                HStack(spacing: 8) {
+                    Label("Approval mode unavailable", systemImage: "exclamationmark.triangle")
+                        .font(.footnote.weight(.medium))
+                        .lineLimit(2)
+                    Button("Retry") { viewModel.reloadApprovalMode() }
+                        .font(.footnote.weight(.semibold))
+                        .frame(minHeight: 44)
+                    Button("Dismiss", systemImage: "xmark") { showsApprovalToast = false }
+                        .labelStyle(.iconOnly)
+                        .frame(width: 44, height: 44)
+                }
+                .padding(.horizontal, 12)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+                .padding(.horizontal, 12)
+                .padding(.top, 8)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("chat.composer.approval-toast")
+            }
+        }
+        .onChange(of: viewModel.approvalModeErrorMessage, initial: true) { _, error in
+            showsApprovalToast = error != nil
+        }
+        .onChange(of: ObjectIdentifier(viewModel)) { _, _ in
+            showsApprovalToast = viewModel.approvalModeErrorMessage != nil
+        }
         .background(theme.colors.background.ignoresSafeArea())
-        .toolbar((idiom == .phone && usesCustomPhoneTabBar) || viewModel.isMobileComposerExpanded ? .hidden : .automatic, for: .tabBar)
+        .toolbar((idiom == .phone && usesCompactPhoneTabBar) || viewModel.isMobileComposerExpanded ? .hidden : .automatic, for: .tabBar)
     }
 
-    private func composerEdgeBlur(bottomInset: CGFloat) -> some View {
+    private func composerEdgeBackdrop(bottomInset: CGFloat) -> some View {
         let panelHeight = viewModel.composerPanelHeight ?? ChatComposerView.phonePanelHeight
         let coveredHeight = panelHeight + theme.spacing.s + bottomInset
-        let fadeHeight: CGFloat = 40
-        return ZStack {
-            if !reduceTransparency {
-                Rectangle().fill(.ultraThinMaterial)
-            }
-            LinearGradient(
-                stops: [
-                    .init(color: theme.colors.background.opacity(reduceTransparency ? 1 : 0.18), location: 0),
-                    .init(color: theme.colors.background, location: (fadeHeight + panelHeight) / (fadeHeight + coveredHeight)),
-                    .init(color: theme.colors.background, location: 1),
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-        }
-        .frame(height: coveredHeight + fadeHeight)
-        .mask {
-            LinearGradient(
-                stops: [.init(color: .clear, location: 0),
-                        .init(color: .black, location: fadeHeight / (coveredHeight + fadeHeight)),
-                        .init(color: .black, location: 1)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-        }
+        let fadeHeight: CGFloat = 24
+        let height = coveredHeight + fadeHeight
+        // The capsule provides the glass. Outside it, blend into the canvas
+        // instead of stacking a second material that brightens the whole row.
+        return LinearGradient(
+            stops: [
+                .init(color: theme.colors.background.opacity(0 as Double), location: 0),
+                .init(color: theme.colors.background.opacity(Double(reduceTransparency ? 1 : 0.08)), location: fadeHeight / height),
+                .init(color: theme.colors.background, location: (fadeHeight + panelHeight) / height),
+                .init(color: theme.colors.background, location: 1),
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+        .frame(height: height)
         .offset(y: bottomInset)
         .allowsHitTesting(false)
         .accessibilityHidden(true)

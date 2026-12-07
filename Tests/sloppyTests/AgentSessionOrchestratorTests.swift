@@ -453,7 +453,7 @@ private actor ToolCallingModelProvider: ModelProvider {
     private func disconnectAfterTools() -> (any Error)? {
         guard remainingPostToolDisconnects > 0 else { return nil }
         remainingPostToolDisconnects -= 1
-        return URLError(.networkConnectionLost)
+        return URLError(.timedOut)
     }
 
     func requestedTranscriptsSnapshot() -> [[String]] { callStore.transcripts }
@@ -1592,16 +1592,21 @@ func agentSessionPersistsCurrentTurnDiffWithTheFinalStatus() async throws {
 }
 
 @Test(arguments: [1, 2], [AgentChatMode.ask, .build])
-func nativeChatAutomaticallyContinuesFromOneDurableWrite(disconnects: Int, mode: AgentChatMode) async throws {
+func nativeChatAutomaticallyContinuesFromSavedSuccessAndFailure(disconnects: Int, mode: AgentChatMode) async throws {
     let config = CoreConfig.test
     let root = config.resolvedWorkspaceRootURL()
     defer { try? FileManager.default.removeItem(at: root) }
     let service = CoreService(config: config, currentDirectory: root.path, persistenceBuilder: InMemoryCorePersistenceBuilder())
     let model = "mock:test-model"
-    let tool = ModelToolNameSanitizer.sanitizeName("files.write")
+    let write = ModelToolNameSanitizer.sanitizeName("files.write")
+    let read = ModelToolNameSanitizer.sanitizeName("files.read")
     let target = root.appendingPathComponent("automatic-restore.txt")
-    let provider = ToolCallingModelProvider(models: [model], toolNames: [tool],
-        toolArguments: [tool: GeneratedContent(properties: ["path": target.path, "content": "saved\n"])],
+    let missing = root.appendingPathComponent("missing-before-restore.txt")
+    let provider = ToolCallingModelProvider(models: [model], toolNames: [write, read],
+        toolArguments: [
+            write: GeneratedContent(properties: ["path": target.path, "content": "saved\n"]),
+            read: GeneratedContent(properties: ["path": missing.path]),
+        ],
         finalText: "The saved file is ready.", tools: ToolRegistry.makeDefault().allTools)
     await service.overrideModelProviderForTests(provider, defaultModel: model)
     let agent = try await service.createAgent(.init(id: "automatic-restore-agent", displayName: "Auto restore", role: "Test"))
@@ -1612,6 +1617,7 @@ func nativeChatAutomaticallyContinuesFromOneDurableWrite(disconnects: Int, mode:
     let detail = try await service.getAgentSession(agentID: agent.id, sessionID: session.id)
     #expect(try String(contentsOf: target, encoding: .utf8) == "saved\n")
     #expect(detail.events.filter { $0.toolCall?.tool == "files.write" }.count == 1)
+    #expect(detail.events.contains { $0.toolResult?.tool == "files.read" && $0.toolResult?.ok == false })
     #expect(detail.events.filter { $0.message?.role == .user }.count == 1)
     let checkpoints = detail.events.compactMap(\.runStatus).compactMap(\.turnCheckpoint)
     #expect(checkpoints.count == 2)
@@ -1626,15 +1632,15 @@ func nativeChatAutomaticallyContinuesFromOneDurableWrite(disconnects: Int, mode:
     #expect(response.appendedEvents.contains { $0.message?.segments.first?.text == "The saved file is ready." } == (disconnects == 1))
     #expect(!detail.events.contains { $0.message?.segments.first?.text == "Unfinished draft before disconnect." })
     let transcripts = await provider.requestedTranscriptsSnapshot().filter { $0.contains { $0.hasPrefix("prompt:") && $0.contains("Write the file and confirm") } }
-    // Build can also call its planner. Only the two executor requests see a tool result.
-    #expect(provider.callStore.toolOutputs.count == 2)
+    // Both executor requests see both results, but the write is executed only once.
+    #expect(provider.callStore.toolOutputs.count == 4)
     #expect(transcripts.last?.contains { $0.hasPrefix("toolOutput:") && $0.contains("automatic-restore.txt") } == true)
     #expect(transcripts.last?.filter { $0.hasPrefix("prompt:") }.count == 1)
     await service.stop()
 }
 
-@Test
-func agentSessionTreatsToolDrivenTurnWithExplicitCompletionAsDone() async throws {
+@Test(arguments: [false, true])
+func agentSessionTreatsToolDrivenTurnWithExplicitCompletionAsDone(disconnect: Bool) async throws {
     let availableModels = [
         ProviderModelOption(id: "openai-api:gpt-5.4-mini", title: "openai-api:gpt-5.4-mini", capabilities: ["tools"])
     ]
@@ -1679,6 +1685,7 @@ func agentSessionTreatsToolDrivenTurnWithExplicitCompletionAsDone() async throws
     )
 
     let session = try await orchestrator.createSession(agentID: agentID, request: AgentSessionCreateRequest())
+    if disconnect { await provider.failNextToolStreams(1) }
     let response = try await orchestrator.postMessage(
         agentID: agentID,
         sessionID: session.id,
@@ -1699,7 +1706,11 @@ func agentSessionTreatsToolDrivenTurnWithExplicitCompletionAsDone() async throws
         }
         return event.message?.segments.compactMap(\.text).joined(separator: "\n")
     }
-    #expect(assistantTexts.last == "Ran the focused tests and finished the handoff.")
+    #expect(assistantTexts.last == (disconnect ? "Completion summary from tool" : "Ran the focused tests and finished the handoff."))
+    #expect(finalStatus.executionOutcome?.state == .completed)
+    if disconnect {
+        #expect(finalStatus.diagnostics?.turnExitReason == "streamRetryFailed")
+    }
 
     let verificationStore = AgentSessionFileStore(agentsRootURL: agentsRootURL)
     let detail = try verificationStore.loadSession(agentID: agentID, sessionID: session.id)
@@ -1723,6 +1734,37 @@ func agentSessionTreatsToolDrivenTurnWithExplicitCompletionAsDone() async throws
     #expect(evidence["kind"]?.asString == "test")
     #expect(evidence["command"]?.asString == "swift")
     #expect(evidence["exitCode"]?.asInt == 0)
+}
+
+@Test
+func agentSessionKeepsBlockedCompletionAfterModelTimeout() async throws {
+    let model = "openai-api:gpt-5.4-mini"
+    let models = [ProviderModelOption(id: model, title: model, capabilities: ["tools"])]
+    let agentID = "blocked-completion-agent"
+    let (catalog, store, _) = try makeAgentSessionFixture(agentID: agentID, selectedModel: model, availableModels: models)
+    let summary = "The patch is ready locally."
+    let limitation = "The upstream build is blocked."
+    let provider = ToolCallingModelProvider(models: [model], toolNames: ["session.complete"], toolArguments: [
+        "session.complete": GeneratedContent(properties: ["status": "blocked", "summary": summary, "limitations": [limitation]])
+    ])
+    let runtime = RuntimeSystem(modelProvider: provider, defaultModel: model)
+    let orchestrator = AgentSessionOrchestrator(runtime: runtime, sessionStore: store, agentCatalogStore: catalog,
+        availableModels: models, toolInvokerRecordsEvents: true)
+    let session = try await orchestrator.createSession(agentID: agentID, request: .init())
+    await provider.failNextToolStreams(1)
+    let response = try await orchestrator.postMessage(agentID: agentID, sessionID: session.id,
+        request: .init(userId: "dashboard", content: "Fix and verify the patch", mode: .ask))
+
+    let status = try #require(response.appendedEvents.compactMap(\.runStatus).last)
+    #expect(status.stage == .interrupted)
+    #expect(status.label == "Blocked")
+    #expect(status.details == summary)
+    #expect(status.executionOutcome?.code == "blocked")
+    #expect(status.diagnostics?.turnExitReason == "streamInterruptedAfterTools")
+    #expect(response.appendedEvents.contains { $0.message?.segments.first?.text == "\(summary)\n\n- \(limitation)" })
+    let detail = try store.loadSession(agentID: agentID, sessionID: session.id)
+    #expect(detail.events.filter { $0.toolResult?.tool == "session.complete" && $0.toolResult?.ok == true }.count == 1)
+    #expect(!detail.events.contains { $0.runStatus?.turnCheckpoint?.resumesCheckpointId != nil })
 }
 
 @Test

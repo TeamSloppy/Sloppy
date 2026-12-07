@@ -60,10 +60,10 @@ struct WorkspaceBrowserStartView: View {
                                     .font(.system(size: 20, weight: .light))
                                     .foregroundStyle(theme.colors.textSecondary)
                                 VStack(alignment: .leading, spacing: 4) {
-                                    Text("Open a website")
+                                    Text("Search or open a website")
                                         .font(.system(size: 14))
                                         .foregroundStyle(theme.colors.textPrimary)
-                                    Text("Enter an address in the URL bar above")
+                                    Text("Use the address bar above")
                                         .font(.system(size: 12))
                                         .foregroundStyle(theme.colors.textMuted)
                                 }

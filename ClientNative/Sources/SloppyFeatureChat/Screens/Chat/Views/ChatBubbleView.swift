@@ -193,8 +193,7 @@ public struct ChatBubbleView: View {
         let sp = theme.spacing
 
         return VStack(alignment: .leading, spacing: sp.m) {
-            renderedSegmentStack(forceCollapsible: false)
-                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            assistantMessageContent
 
             if let onOpenProviderSettings {
                 Button(action: onOpenProviderSettings) {
@@ -204,6 +203,7 @@ public struct ChatBubbleView: View {
                 .controlSize(.small)
             }
 
+            #if !os(iOS)
             if showsMessageActions {
                 HStack {
                     Button(action: {
@@ -236,8 +236,36 @@ public struct ChatBubbleView: View {
                 .buttonBorderShape(.capsule)
                 #endif
             }
+            #endif
         }
         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private var assistantMessageContent: some View {
+        let content = renderedSegmentStack(forceCollapsible: false)
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+        #if os(iOS)
+        if showsMessageActions {
+            content
+                .contentShape(.interaction, Rectangle())
+                .accessibilityIdentifier("chat.assistant-message.actions")
+                .contextMenu {
+                    Button("Copy response", systemImage: "rectangle.on.rectangle") {
+                        UIClipboard.setString(message.textContent)
+                    }
+                    if let onForkFromMessage {
+                        Button("Fork session from this response", systemImage: "arrow.trianglehead.branch") {
+                            onForkFromMessage(message)
+                        }
+                    }
+                }
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
     }
 
     private var systemMessage: some View {

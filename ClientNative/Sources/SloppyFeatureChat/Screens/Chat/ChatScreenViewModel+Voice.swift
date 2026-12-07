@@ -6,6 +6,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 extension ChatScreenViewModel {
+    static let dictationLevelCapacity = 256
+
     var canStartDictation: Bool {
         dictationPhase == .idle && !shouldShowStopButton && !isSending
     }
@@ -25,7 +27,6 @@ extension ChatScreenViewModel {
                 guard !Task.isCancelled else { return }
                 dictationPhase = .recording
                 dictationDuration = 0
-                dictationLevels = Array(repeating: 0.12, count: 48)
                 dictationTask = nil
                 beginDictationMetering()
             } catch {
@@ -70,15 +71,21 @@ extension ChatScreenViewModel {
                 let snapshot = await dictationRecorder.snapshot()
                 guard !Task.isCancelled, dictationPhase == .recording else { return }
                 dictationDuration = snapshot.elapsed
-                appendDictationLevel(snapshot.level)
-                try? await Task.sleep(nanoseconds: 80_000_000)
+                appendDictationLevel(Self.dictationDisplayLevel(for: snapshot))
+                try? await Task.sleep(for: .milliseconds(50))
             }
         }
     }
 
-    private func appendDictationLevel(_ level: Double) {
+    static func dictationDisplayLevel(for snapshot: DictationRecorderSnapshot) -> CGFloat {
+        guard let power = snapshot.powerDBFS else { return CGFloat(snapshot.level).clamp(0, 1) }
+        // Spread the speech range across the meter instead of displaying linear amplitude.
+        return CGFloat((power + 65) / 53).clamp(0, 1)
+    }
+
+    private func appendDictationLevel(_ level: CGFloat) {
         dictationLevels.removeFirst()
-        dictationLevels.append(max(0.08, min(1, CGFloat(level))))
+        dictationLevels.append(level)
     }
 
     private func transcribeDictationCapture(_ capture: DictationCapture) async throws -> String {
@@ -174,7 +181,7 @@ extension ChatScreenViewModel {
         dictationMeterTask = nil
         dictationPhase = .idle
         dictationDuration = 0
-        dictationLevels = Array(repeating: 0.12, count: 48)
+        dictationLevels = Array(repeating: 0, count: Self.dictationLevelCapacity)
     }
 
     func cancelDictationIfNeeded() {

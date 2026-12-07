@@ -8,6 +8,9 @@ struct ClientSettingsSection: View {
     let onChangeServer: @MainActor () -> Void
 
     @Environment(\.theme) private var theme
+#if os(macOS)
+    @AppStorage(BrowserSearchEngine.workspacePreferenceKey) private var workspaceSearchEngine = BrowserSearchEngine.google
+#endif
 
     private let accentPresets: [(label: String, hex: String)] = [
         ("Blue", "#007AFF"),
@@ -37,6 +40,18 @@ struct ClientSettingsSection: View {
 
             #if os(macOS) || os(iOS)
             DefaultBrowserSettingsSection()
+            #endif
+
+            #if os(macOS)
+            SettingsSectionCard("Browser search") {
+                Picker("Search engine", selection: $workspaceSearchEngine) {
+                    ForEach(BrowserSearchEngine.allCases) { engine in
+                        Text(engine.title).tag(engine)
+                    }
+                }
+                .accessibilityIdentifier("settings.browser-search-engine")
+                .padding(16)
+            }
             #endif
 
             SettingsSectionCard("Appearance") {

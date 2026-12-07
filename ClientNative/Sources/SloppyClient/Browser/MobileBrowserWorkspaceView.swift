@@ -14,9 +14,12 @@ struct MobileBrowserWorkspaceView: View {
     var agentChat: BrowserAgentChatState?
     @State private var sheet: MobileBrowserSheet?
     @State private var showsTabs = false
+    @Namespace private var heroNamespace
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var snapshots: [UUID: UIImage] = [:]
     @State private var opensSettingsAfterDismiss = false
     @State private var pendingAgentPrompt: String?
+    @State private var assistantFromToolbar = false
     @State private var toolbarCollapse = MobileBrowserToolbarCollapse()
     @State private var expandedToolbarHeight: CGFloat = 106
     @State private var visibleToolbarHeight: CGFloat = 106
@@ -33,7 +36,8 @@ struct MobileBrowserWorkspaceView: View {
                     if !state.isSearchPresented {
                         GeometryReader { geometry in
                             MobileBrowserBottomBackdrop(toolbarHeight: visibleToolbarHeight + 4,
-                                                        bottomInset: geometry.safeAreaInsets.bottom)
+                                                        bottomInset: geometry.safeAreaInsets.bottom,
+                                                        color: pageBackground)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                         }
                         .allowsHitTesting(false)
@@ -41,25 +45,24 @@ struct MobileBrowserWorkspaceView: View {
                     }
                 }
                 .overlay(alignment: .bottom) {
-                    if !state.isSearchPresented {
-                        MobileBrowserToolbar(state: state, onNewTab: newTab, onTabs: openTabs,
-                                             onMenu: { sheet = .menu }, onAssistant: askAgent,
-                                             onTabSwipe: switchTab,
-                                             onTabSwipeChanged: updateTabSwipe,
-                                             onTabSwipeEnded: endTabSwipe,
-                                             onTabSwipeCancelled: cancelTabSwipe,
-                                             tabSwipe: tabSwipe,
-                                             isCollapsed: toolbarCollapse.isCollapsed, onExpand: toolbarCollapse.expand,
-                                             onExpandedHeightChange: { height in
-                                                 if height > 0, height != expandedToolbarHeight { expandedToolbarHeight = height }
-                                             })
-                            .frame(maxWidth: 640)
-                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                                if height > 0, height != visibleToolbarHeight { visibleToolbarHeight = height }
-                            }
-                            .padding(.horizontal, 12)
-                            .padding(.bottom, 4)
-                    }
+                    MobileBrowserToolbar(state: state, onNewTab: newTab, onTabs: openTabs,
+                                         onMenu: { sheet = .menu }, onAssistant: { askAgent(fromToolbar: true) },
+                                         heroNamespace: heroNamespace,
+                                         onTabSwipe: switchTab,
+                                         onTabSwipeChanged: updateTabSwipe,
+                                         onTabSwipeEnded: endTabSwipe,
+                                         onTabSwipeCancelled: cancelTabSwipe,
+                                         tabSwipe: tabSwipe,
+                                         isCollapsed: toolbarCollapse.isCollapsed, onExpand: toolbarCollapse.expand,
+                                         onExpandedHeightChange: { height in
+                                             if height > 0, height != expandedToolbarHeight { expandedToolbarHeight = height }
+                                         })
+                        .frame(maxWidth: 640)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                            if height > 0, height != visibleToolbarHeight { visibleToolbarHeight = height }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 4)
                 }
                 .background(pageBackground.ignoresSafeArea(.container))
                 .navigationTitle("Browse")
@@ -84,18 +87,17 @@ struct MobileBrowserWorkspaceView: View {
         .allowsHitTesting(!state.isSearchPresented)
         .accessibilityHidden(state.isSearchPresented)
         .background(pageBackground.ignoresSafeArea(.container))
-        .overlay {
-            if state.isSearchPresented {
-                MobileBrowserSearchView(state: state, onAskAgent: { pendingAgentPrompt = $0 })
-                    .transition(.opacity)
-                    .zIndex(1)
+        .fullScreenCover(isPresented: $state.isSearchPresented, onDismiss: completeSearchDismissal) {
+            MobileBrowserSearchView(state: state, onAskAgent: { pendingAgentPrompt = $0 })
+                .mobileBrowserHero(.address, in: heroNamespace, enabled: !reduceMotion)
+        }
+        .fullScreenCover(isPresented: assistantPresentation(compact: true)) {
+            if let agentChat {
+                BrowserAgentChatPanel(state: agentChat, browser: state)
+                    .mobileBrowserHero(.assistant, in: heroNamespace, enabled: !reduceMotion && assistantFromToolbar)
             }
         }
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: state.isSearchPresented)
-        .inspector(isPresented: Binding(
-            get: { state.isBrowsing && agentChat?.panel.isPresented == true },
-            set: { if !$0 { agentChat?.hide() } }
-        )) {
+        .inspector(isPresented: assistantPresentation(compact: false)) {
             if let agentChat {
                 BrowserAgentChatPanel(state: agentChat, browser: state)
                     .presentationDetents([.large])
@@ -122,18 +124,12 @@ struct MobileBrowserWorkspaceView: View {
             case .library(let section): BrowserLibrarySheet(section: section, state: state)
             }
         }
-        .task(id: state.isSearchPresented) {
-            guard !state.isSearchPresented, let prompt = pendingAgentPrompt else { return }
-            await Task.yield()
-            guard !Task.isCancelled, !state.isSearchPresented else { return }
-            pendingAgentPrompt = nil
-            onAskAgent(prompt)
-        }
         .fullScreenCover(isPresented: $showsTabs) {
             MobileBrowserTabsView(state: state, snapshots: snapshots, onNewTab: {
                 showsTabs = false
                 state.createBlankTab()
             })
+            .mobileBrowserHero(.tabs, in: heroNamespace, enabled: !reduceMotion)
         }
         .onChange(of: state.tabs.map(\.id)) { _, ids in
             snapshots = snapshots.filter { ids.contains($0.key) }
@@ -160,7 +156,7 @@ struct MobileBrowserWorkspaceView: View {
 
     private var page: some View {
         MobileBrowserPagePager(state: state, swipe: $tabSwipe, viewportWidth: $pageViewportWidth,
-                               onAskAgent: onAskAgent, onHomeAskAgent: askAgent,
+                               onAskAgent: onAskAgent, onHomeAskAgent: { askAgent() },
                                annotationTarget: onAnnotateSelection) { id, sample in
             guard state.isBrowsing, state.selectedID == id, tabSwipe == nil,
                   !state.isSearchPresented, !showsTabs, sheet == nil,
@@ -243,6 +239,17 @@ struct MobileBrowserWorkspaceView: View {
         state.presentSearch(newTab: false)
     }
 
+    private func completeSearchDismissal() {
+        guard let prompt = pendingAgentPrompt else { return }
+        pendingAgentPrompt = nil
+        if let agentChat {
+            assistantFromToolbar = false
+            agentChat.show(prompt: prompt)
+        } else {
+            onAskAgent(prompt)
+        }
+    }
+
     private func openTabs() {
         state.checkpoint()
         captureSelectedPage()
@@ -255,7 +262,15 @@ struct MobileBrowserWorkspaceView: View {
         state.selectAdjacentTab(direction)
     }
 
-    private func askAgent() {
+    private func assistantPresentation(compact: Bool) -> Binding<Bool> {
+        Binding(
+            get: { (horizontalSizeClass == .compact) == compact && state.isBrowsing && agentChat?.panel.isPresented == true },
+            set: { if !$0 { agentChat?.hide() } }
+        )
+    }
+
+    private func askAgent(fromToolbar: Bool = false) {
+        assistantFromToolbar = fromToolbar
         if let agentChat { agentChat.show() } else { onAskAgent("") }
     }
 
@@ -309,30 +324,35 @@ struct MobileBrowserTopBackdrop: View {
 private struct MobileBrowserBottomBackdrop: View {
     let toolbarHeight: CGFloat
     let bottomInset: CGFloat
+    let color: Color
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
-        let coveredHeight = toolbarHeight + bottomInset
-        let height = coveredHeight + 32
-        Group {
-            if reduceTransparency {
-                Rectangle().fill(.background).frame(height: coveredHeight)
-            } else {
-                Rectangle()
-                    .fill(.ultraThinMaterial)
-                    .frame(height: height)
-                    .mask {
-                        LinearGradient(stops: [
-                            .init(color: .clear, location: 0),
-                            .init(color: .black, location: 32 / height),
-                            .init(color: .black, location: 1),
-                        ], startPoint: .top, endPoint: .bottom)
-                    }
-            }
-        }
+        let height = toolbarHeight + bottomInset + 32
+        LinearGradient(stops: [
+            .init(color: color.opacity(0 as Double), location: 0),
+            .init(color: color.opacity(reduceTransparency ? 1.0 : 0.72), location: 32 / height),
+            .init(color: color, location: 1),
+        ], startPoint: .top, endPoint: .bottom)
+        .frame(height: height)
         .offset(y: bottomInset)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+}
+
+enum MobileBrowserHeroSource: Hashable, Sendable {
+    case address, tabs, assistant
+}
+
+private extension View {
+    @ViewBuilder
+    func mobileBrowserHero(_ source: MobileBrowserHeroSource, in namespace: Namespace.ID, enabled: Bool) -> some View {
+        if enabled {
+            navigationTransition(.zoom(sourceID: source, in: namespace))
+        } else {
+            self
+        }
     }
 }
 

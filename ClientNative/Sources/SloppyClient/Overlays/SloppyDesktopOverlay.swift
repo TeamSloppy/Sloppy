@@ -564,7 +564,9 @@ struct SloppyDesktopNotchView: View {
 
     private var newChatButton: some View {
         Button { state.startNewChat() } label: {
-            Image(systemName: "plus").frame(width: 28, height: 27)
+            Image(systemName: "plus")
+                .frame(width: 44, height: state.notchGeometry.expandedHeaderHeight)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help("New chat")

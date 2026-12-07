@@ -166,6 +166,11 @@ struct MobileWorkChromeFixture: View {
                 AnyView(ChatScreen(viewModel: chat, showsContextToolbar: false)
                     .navigationBarTitleDisplayMode(.inline))
             })
+            .task {
+                guard ProcessInfo.processInfo.arguments.contains("--open-fixture-chat"), work.selectedTabID == nil else { return }
+                work.openSessionChatTab(.init(id: "chrome-chat", agentId: "qa", title: "Mobile layout review"))
+                work.sessionDeepLinkNavigationSerial += 1
+            }
             .theme(isLight ? .sloppyLight : .sloppyDark)
             .preferredColorScheme(isLight ? .light : .dark)
     }

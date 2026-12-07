@@ -9,6 +9,7 @@ struct MobileBrowserToolbar: View {
     let onTabs: () -> Void
     let onMenu: () -> Void
     let onAssistant: () -> Void
+    let heroNamespace: Namespace.ID
     var onTabSwipe: (BrowserTabSwipeDirection) -> Void = { _ in }
     var onTabSwipeChanged: ((CGSize) -> Void)?
     var onTabSwipeEnded: ((CGSize, CGSize) -> Void)?
@@ -82,7 +83,7 @@ struct MobileBrowserToolbar: View {
     private var addressField: some View {
         MobileBrowserAddressPager(state: state, swipe: tabSwipe, isCompact: false,
                                  onActivate: { state.presentSearch(newTab: state.selectedID == nil) },
-                                 glassNamespace: glassNamespace)
+                                 glassNamespace: glassNamespace, heroNamespace: heroNamespace)
     }
 
     private var navigationControls: some View {
@@ -103,6 +104,7 @@ struct MobileBrowserToolbar: View {
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
             }
+            .matchedTransitionSource(id: MobileBrowserHeroSource.tabs, in: heroNamespace)
             .accessibilityLabel("Tabs")
             .accessibilityValue("\(state.tabs.count) open \(state.tabs.count == 1 ? "tab" : "tabs")")
             .accessibilityIdentifier("browser-tabs-overview")
@@ -116,7 +118,7 @@ struct MobileBrowserToolbar: View {
             MobileBrowserAddressPager(state: state, swipe: tabSwipe, isCompact: true, onActivate: {
                 onExpand()
                 state.presentSearch(newTab: false)
-            }, glassNamespace: glassNamespace)
+            }, glassNamespace: glassNamespace, heroNamespace: heroNamespace)
             .accessibilityAction(named: Text("Show browser controls")) { onExpand() }
             assistantButton
                 .glassEffect(.regular.interactive(), in: Circle())
@@ -139,6 +141,7 @@ struct MobileBrowserToolbar: View {
                 .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Circle())
         }
+        .matchedTransitionSource(id: MobileBrowserHeroSource.assistant, in: heroNamespace)
         .accessibilityLabel("Assistant")
         .accessibilityIdentifier("browser-agent-toggle")
     }

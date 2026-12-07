@@ -20,7 +20,7 @@ final class MobileBrowserLaunchState {
 
     init(browser: BrowserWorkspaceState? = nil) {
         self.browser = browser ?? BrowserWorkspaceState()
-        self.browser.isBrowsing = true
+        if !self.browser.hasRestoredMode { self.browser.isBrowsing = true }
     }
 
     func requireConnection(for action: ConnectedAction) {

@@ -87,11 +87,9 @@ struct SessionTurnRecovery {
               let start = events.firstIndex(where: { $0.id == checkpointID }) else { return nil }
         let attempt = Array(events.suffix(from: start))
         let calls = attempt.filter { $0.importOrigin == nil && $0.toolCall != nil }
-        let confirmed = SessionToolRecovery.confirmedResults(in: attempt)
-        guard !calls.isEmpty, confirmed.count == calls.count,
-              confirmed.allSatisfy({ call, result in
-                  result.tool == call.tool && result.executionOutcome?.requiresReconciliation != true
-              }) else { return nil }
+        let results = SessionToolRecovery.matchingResults(in: attempt)
+        guard !calls.isEmpty, results.count == calls.count,
+              results.allSatisfy({ !SessionToolRecovery.hasUnknownEffects($0.1) }) else { return nil }
         return recovery
     }
 

@@ -620,8 +620,15 @@ final class RootShellViewModel {
 
     func openActiveNotification() {
         guard let url = activeBannerURL else { return }
-        activeBanner = nil
+        dismissActiveNotification()
         handleDeepLink(url)
+    }
+
+    func dismissActiveNotification() {
+        bannerDismissTask?.cancel()
+        bannerDismissTask = nil
+        activeBanner = nil
+        activeBannerURL = nil
     }
 
     private func presentAuthentication(for baseURL: URL, message: String?) async {
@@ -974,6 +981,7 @@ final class RootShellViewModel {
     }
 
     private func stopConnectedServices() {
+        dismissActiveNotification()
         connectionMonitor.stop()
         notificationListenerTask?.cancel()
         notificationListenerTask = nil
@@ -988,11 +996,11 @@ final class RootShellViewModel {
 
     private func showBanner(for notification: AppNotification) {
         let c = AppColors.dark
-        let color: Color = switch notification.type {
-        case .agentError, .systemError: c.statusBlocked
-        case .pendingApproval, .toolApproval: c.statusWarning
-        case .confirmation: c.statusDone
-        case .proactiveAttention: c.statusWarning
+        let appearance: (color: Color, symbol: String) = switch notification.type {
+        case .agentError, .systemError: (c.statusBlocked, "exclamationmark.circle")
+        case .pendingApproval, .toolApproval: (c.statusWarning, "hand.raised")
+        case .confirmation: (c.statusDone, "checkmark.circle")
+        case .proactiveAttention: (c.statusWarning, "bell.badge")
         }
 
         #if os(macOS)
@@ -1013,14 +1021,15 @@ final class RootShellViewModel {
         activeBanner = NotificationBannerItem(
             id: notification.id,
             title: notification.title,
-            message: notification.message,
-            accentColor: color
+            message: notification.bannerMessage,
+            accentColor: appearance.color,
+            symbol: appearance.symbol
         )
 
         bannerDismissTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 5_000_000_000)
             if !Task.isCancelled {
-                activeBanner = nil
+                dismissActiveNotification()
             }
         }
     }

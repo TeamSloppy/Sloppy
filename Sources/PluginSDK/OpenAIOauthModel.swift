@@ -1,5 +1,6 @@
 import AnyLanguageModel
 import Foundation
+import Logging
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
@@ -10,6 +11,7 @@ public struct OpenAIOAuthModel: LanguageModel {
     public typealias CustomGenerationOptions = Never
 
     public static let defaultBaseURL = URL(string: "https://chatgpt.com/backend-api/codex")!
+    private static let logger = Logger.pluginSDK(label: "sloppy.provider.openai.oauth")
 
     private let httpSession: URLSession
     private let baseURL: URL
@@ -413,22 +415,42 @@ private extension OpenAIOAuthModel {
         retryAfterInvalidToken: Bool = true
     ) async throws -> StreamResult where Content: Generable {
         let request = try await buildHTTPRequest(body: body)
+        let startedAt = ContinuousClock.now
+        var headersAt: ContinuousClock.Instant?
+        var lastLineAt: ContinuousClock.Instant?
+        var finishedAt: ContinuousClock.Instant?
+        var statusCode: Int?
+        defer {
+            let end = finishedAt ?? .now
+            Self.logger.debug("Codex streaming request timing", metadata: [
+                "model": .string(modelName),
+                "status": .string(statusCode.map(String.init) ?? "(none)"),
+                "duration_ms": .stringConvertible(Int(startedAt.duration(to: end) / .milliseconds(1))),
+                "headers_ms": .string(headersAt.map { String(Int(startedAt.duration(to: $0) / .milliseconds(1))) } ?? "(none)"),
+                "since_last_line_ms": .stringConvertible(Int((lastLineAt ?? headersAt ?? startedAt).duration(to: end) / .milliseconds(1))),
+                "received_sse_line": .stringConvertible(lastLineAt != nil),
+                "read_finished": .stringConvertible(finishedAt != nil),
+            ])
+        }
 
         #if canImport(FoundationNetworking)
         let (asyncBytes, response) = try await httpSession.linuxBytes(for: request)
         #else
         let (asyncBytes, response) = try await httpSession.bytes(for: request)
         #endif
+        headersAt = .now
 
         guard let httpResponse = response as? HTTPURLResponse else {
             throw OpenAIError.invalidResponse
         }
+        statusCode = httpResponse.statusCode
 
         guard 200...299 ~= httpResponse.statusCode else {
             var errorText = ""
             for try await line in asyncBytes.lines {
                 errorText += line
             }
+            finishedAt = .now
             let error = classifyHTTPError(statusCode: httpResponse.statusCode, body: errorText)
             if retryAfterInvalidToken, case .invalidToken = error, let bearerTokenForceRefresh {
                 try await bearerTokenForceRefresh()
@@ -449,6 +471,7 @@ private extension OpenAIOAuthModel {
         var usage: UsageInfo?
 
         for try await line in asyncBytes.lines {
+            lastLineAt = .now
             outputAccumulator.consume(line: line)
             if let delta = parseSSEOutputDelta(line) {
                 accumulated += delta
@@ -473,6 +496,7 @@ private extension OpenAIOAuthModel {
                 )
             }
         }
+        finishedAt = .now
 
         if let usage {
             tokenUsageCapture?.store(

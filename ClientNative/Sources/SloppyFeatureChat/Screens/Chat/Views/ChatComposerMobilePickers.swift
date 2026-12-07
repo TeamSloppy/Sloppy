@@ -12,6 +12,18 @@ import UIKit
 
 
 #if !os(macOS)
+struct ComposerPickerSkeleton: View {
+    let width: CGFloat
+    let label: String
+
+    var body: some View {
+        Capsule().fill(.secondary.opacity(0.22))
+            .frame(width: width, height: 10)
+            .frame(minHeight: 32)
+            .accessibilityLabel(label)
+    }
+}
+
 struct MobileComposerAgentPicker: View {
     let selectedAgent: APIAgentRecord?
     let agents: [APIAgentRecord]
