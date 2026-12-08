@@ -1,4 +1,5 @@
 import Foundation
+import AgentRuntime
 import Testing
 @testable import sloppy
 @testable import Protocols
@@ -516,6 +517,200 @@ func rejectEndpointReturns200WithBody() async throws {
 }
 
 // MARK: - Task Diff Endpoint Tests
+
+@Test
+func kanbanWorktreeObjectiveDoesNotRequireCommit() async {
+    let service = CoreService(config: .test, persistenceBuilder: InMemoryCorePersistenceBuilder())
+    var task = ProjectTask(id: "PILOT-1", title: "Edit fixture", description: "", priority: "medium", status: "ready")
+    task.worktreeBranch = "sloppy/task-pilot-1"
+    let project = ProjectRecord(id: "pilot", name: "Pilot", description: "", channels: [], tasks: [task], repoPath: "/tmp/repo", autopilotSettings: .init(enabled: false))
+    let objective = await service.buildWorkerObjective(task: task, project: project, worktreePath: "/tmp/pilot")
+    #expect(objective.contains("All code changes MUST be made inside this worktree."))
+    #expect(objective.contains("A commit is not required"))
+    #expect(objective.contains("status=`needs_review`"))
+    #expect(!objective.contains("Commit changes to the worktree branch before completing the task."))
+    #expect(!objective.contains("break it into logical commits"))
+    await service.store.saveProject(project)
+    let rescue = await service.delegatedTaskFinalizationInstruction(taskID: task.id)
+    #expect(rescue.contains("status=`needs_review`"))
+    #expect(!rescue.contains("status=`done`"))
+}
+
+@discardableResult
+private func runReviewGit(_ args: [String], at directory: URL) async throws -> String {
+    let result = try await runForegroundProcess(
+        command: "git", arguments: args, cwd: directory, timeoutMs: 10_000, maxOutputBytes: 65_536
+    )
+    let resultObject = try #require(result.asObject)
+    let stdout = resultObject["stdout"]?.asString ?? ""
+    let stderr = resultObject["stderr"]?.asString ?? ""
+    try #require(resultObject["exitCode"]?.asInt == 0, "\(args): \(stderr)")
+    return stdout.trimmingCharacters(in: .newlines)
+}
+
+@Test
+func kanbanTaskReviewDiffIncludesUncommittedEditsAndNewFiles() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let repo = root.appendingPathComponent("repo")
+    try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    try await runReviewGit(["init", "-b", "main"], at: repo)
+    try "original\n".write(to: repo.appendingPathComponent("fixture.txt"), atomically: true, encoding: .utf8)
+    try "ignored.txt\n".write(to: repo.appendingPathComponent(".gitignore"), atomically: true, encoding: .utf8)
+    try await runReviewGit(["add", "."], at: repo)
+    try await runReviewGit(["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "Fixture"], at: repo)
+    let head = try await runReviewGit(["rev-parse", "HEAD"], at: repo)
+
+    let projectID = "pilot-\(UUID().uuidString.lowercased())"
+    let service = CoreService(config: .test, persistenceBuilder: InMemoryCorePersistenceBuilder())
+    let taskID = "PILOT-1"
+    let coreWorktreeRoot = await service.defaultWorktreeRootPath(projectID: projectID)
+    defer { try? FileManager.default.removeItem(atPath: coreWorktreeRoot) }
+    let checkout = try await GitWorktreeService().createWorktree(
+        repoPath: repo.path, taskId: taskID, worktreeRootPath: coreWorktreeRoot
+    )
+    let worktree = URL(fileURLWithPath: checkout.worktreePath)
+    try "staged\n".write(to: worktree.appendingPathComponent("fixture.txt"), atomically: true, encoding: .utf8)
+    try await runReviewGit(["add", "fixture.txt"], at: worktree)
+    try "verified edit\n".write(to: worktree.appendingPathComponent("fixture.txt"), atomically: true, encoding: .utf8)
+    try "new evidence\n".write(to: worktree.appendingPathComponent("new file.txt"), atomically: true, encoding: .utf8)
+    try "ignored private data\n".write(to: worktree.appendingPathComponent("ignored.txt"), atomically: true, encoding: .utf8)
+    try "unrelated checkout edit\n".write(to: repo.appendingPathComponent("fixture.txt"), atomically: true, encoding: .utf8)
+
+    var task = ProjectTask(id: taskID, title: "Edit fixture", description: "", priority: "medium", status: "needs_review")
+    task.worktreeBranch = checkout.branchName
+    let project = ProjectRecord(id: projectID, name: "Pilot", description: "", channels: [], tasks: [task], repoPath: repo.path)
+    await service.store.saveProject(project)
+
+    let router = CoreRouter(service: service)
+    let response = await router.handle(method: "GET", path: "/v1/projects/\(projectID)/tasks/\(taskID)/diff", body: nil)
+    #expect(response.status == 200)
+    let diff = try JSONDecoder().decode(TaskDiffResponse.self, from: response.body)
+    #expect(diff.branchName == checkout.branchName)
+    #expect(diff.hasChanges)
+    #expect(diff.diff.contains("+verified edit"))
+    #expect(diff.diff.contains("+new evidence"))
+    #expect(!diff.diff.contains("+staged"))
+    #expect(!diff.diff.contains("ignored private data"))
+    #expect(!diff.diff.contains("unrelated checkout edit"))
+    #expect(try await runReviewGit(["rev-parse", "HEAD"], at: repo) == head)
+    #expect(try await runReviewGit(["rev-parse", "HEAD"], at: worktree) == head)
+    #expect(try await runReviewGit(["diff", "--cached", "--name-only"], at: worktree) == "fixture.txt")
+    #expect(FileManager.default.fileExists(atPath: worktree.appendingPathComponent("new file.txt").path))
+
+    await service.appendExecutorCompletionComment(projectID: projectID, taskID: taskID, completionNote: "Review recorded", authorActorId: "user")
+    await #expect(throws: CoreService.ProjectError.conflict) {
+        try await service.approveTask(projectID: projectID, taskID: taskID)
+    }
+    #expect(try await service.getProject(id: projectID).tasks.first?.status == "needs_review")
+    #expect(try await runReviewGit(["rev-parse", "HEAD"], at: repo) == head)
+    #expect(FileManager.default.fileExists(atPath: worktree.appendingPathComponent("new file.txt").path))
+}
+
+@Test
+func kanbanReadyPilotHandsOffVerifiedChangesWithoutAutopilotOrCommit() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let repo = root.appendingPathComponent("repo")
+    try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    try await runReviewGit(["init", "-b", "main"], at: repo)
+    try "original\n".write(to: repo.appendingPathComponent("fixture.txt"), atomically: true, encoding: .utf8)
+    try await runReviewGit(["add", "."], at: repo)
+    try await runReviewGit(["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "Fixture"], at: repo)
+    let head = try await runReviewGit(["rev-parse", "HEAD"], at: repo)
+
+    var config = CoreConfig.test
+    config.workspace = .init(name: "core", basePath: root.path)
+    let service = CoreService(config: config, persistenceBuilder: InMemoryCorePersistenceBuilder())
+    let router = CoreRouter(service: service)
+    try await createGeneralExecutor(router: router)
+    let projectID = "pilot"
+    let task = ProjectTask(id: "PILOT-1", title: "Edit fixture", description: "", priority: "medium", status: "backlog", actorId: "agent:builder")
+    let project = ProjectRecord(id: projectID, name: "Pilot", description: "", channels: [.init(id: "general", title: "General", channelId: "general")], tasks: [task], repoPath: repo.path, autopilotSettings: .init(enabled: false))
+    #expect(!project.autopilotSettings.enabled)
+    await service.store.saveProject(project)
+
+    // Exercise the real Ready dispatcher, worker runtime, and Git checkout using a
+    // deterministic executor rather than network credentials or a model response.
+    await service.runtime.updateWorkerExecutor(ToolExecutionWorkerExecutorAdapter(agentRunner: { [weak service] _, taskID, objective, directory, _, tools, _ in
+        guard let service, let directory else { return nil }
+        do {
+            try #require(objective.contains("status=`needs_review`"))
+            try #require(tools.contains("project_tasks"))
+            let active = try await service.getProject(id: projectID)
+            try #require(active.tasks.first?.status == "in_progress")
+            let checkout = URL(fileURLWithPath: directory)
+            try "verified edit\n".write(to: checkout.appendingPathComponent("fixture.txt"), atomically: true, encoding: .utf8)
+            try "new evidence\n".write(to: checkout.appendingPathComponent("new.txt"), atomically: true, encoding: .utf8)
+            let result = try await runForegroundProcess(command: "/bin/sh", arguments: ["-c", "grep -qx 'verified edit' fixture.txt && grep -qx 'new evidence' new.txt"], cwd: checkout, timeoutMs: 10_000, maxOutputBytes: 4096)
+            try #require(result.asObject?["exitCode"]?.asInt == 0)
+            _ = try await service.updateProjectTask(projectID: projectID, taskID: taskID, request: .init(
+                status: "needs_review", completionNote: "Verified fixture.txt and new.txt with grep.", changedBy: "agent:builder"
+            ))
+            return .init(summary: "Verified fixture.txt and new.txt with grep.", payload: [:])
+        } catch is ExpectationFailedError {
+            return nil // The failed requirement has already been recorded.
+        } catch {
+            Issue.record(error)
+            return nil
+        }
+    }))
+    _ = try await service.updateProjectTask(projectID: projectID, taskID: task.id, request: .init(status: "ready"))
+    let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+    while ContinuousClock.now < deadline {
+        let workers = await service.workerSnapshots()
+        if workers.contains(where: { $0.taskId == task.id && ($0.status == .completed || $0.status == .failed) }) { break }
+        try await Task.sleep(for: .milliseconds(50))
+    }
+    let workers = await service.workerSnapshots()
+    try #require(workers.contains(where: { $0.taskId == task.id && $0.status == .completed }))
+    let after = try await service.getProject(id: projectID)
+    #expect(after.tasks.first?.status == "needs_review")
+    let changes = await service.listTaskActivities(projectID: projectID, taskID: task.id).filter { $0.field == .status }
+    try #require(changes.contains { $0.oldValue == "backlog" && $0.newValue == "ready" })
+    try #require(changes.contains { $0.oldValue == "ready" && $0.newValue == "in_progress" })
+    try #require(changes.contains { $0.oldValue == "in_progress" && $0.newValue == "needs_review" })
+    let patch = try await service.getTaskDiff(projectID: projectID, taskID: task.id)
+    #expect(patch.diff.contains("+verified edit"))
+    #expect(patch.diff.contains("+new evidence"))
+    #expect(try await runReviewGit(["rev-parse", "HEAD"], at: repo) == head)
+    let checkoutPath = await service.defaultWorktreeRootPath(projectID: projectID)
+    let checkout = URL(fileURLWithPath: checkoutPath).appendingPathComponent(task.id)
+    #expect(try await runReviewGit(["rev-parse", "HEAD"], at: checkout) == head)
+    print("Kanban pilot: ready -> in_progress -> needs_review; grep passed; both HEADs stayed \(head); tracked and untracked patches visible")
+}
+
+@Test
+func kanbanReadyPreflightExplainsRouteDependenciesAndDeniedSubmission() async throws {
+    let service = CoreService(config: .test, persistenceBuilder: InMemoryCorePersistenceBuilder())
+    let router = CoreRouter(service: service)
+    try await createGeneralExecutor(router: router)
+    let board = try await service.getActorBoard()
+    _ = try await service.updateActorBoard(request: .init(nodes: board.nodes + [
+        .init(id: "agent:unreachable", displayName: "Unreachable", kind: .agent, channelId: "agent:unreachable")
+    ], links: board.links, teams: board.teams))
+    _ = try await service.updateAgentToolsPolicy(agentID: "builder", request: .init(tools: ["project.task_update": false]))
+    let projectID = "preflight"
+    let route = ProjectTask(id: "PREFLIGHT-1", title: "No route", description: "", priority: "medium", status: "ready", actorId: "agent:unreachable")
+    let permission = ProjectTask(id: "PREFLIGHT-2", title: "No permission", description: "", priority: "medium", status: "ready", actorId: "agent:builder")
+    let dependency = ProjectTask(id: "PREFLIGHT-3", title: "Prerequisite", description: "", priority: "medium", status: "backlog")
+    let waiting = ProjectTask(id: "PREFLIGHT-4", title: "Wait", description: "", priority: "medium", status: "ready", actorId: "agent:builder", dependsOnTaskIds: [dependency.id])
+    let project = ProjectRecord(id: projectID, name: "Preflight", description: "", channels: [.init(id: "general", title: "General", channelId: "general")], tasks: [route, permission, dependency, waiting], repoPath: "/unused", autopilotSettings: .init(enabled: false))
+    await service.store.saveProject(project)
+    for id in [route.id, permission.id, waiting.id] {
+        await service.handleTaskBecameReady(projectID: projectID, taskID: id)
+    }
+    let stored = try await service.getProject(id: projectID)
+    #expect(stored.tasks.map(\.status) == ["ready", "blocked", "backlog", "backlog"])
+    let routeComments = await service.listTaskComments(projectID: projectID, taskID: route.id)
+    #expect(routeComments.contains { $0.content.contains("No task route from general") && $0.content.contains("agent:unreachable") })
+    let permissionComments = await service.listTaskComments(projectID: projectID, taskID: permission.id)
+    #expect(permissionComments.contains { $0.content.contains("builder is not allowed to use project.task_update") })
+    let dependencyComments = await service.listTaskComments(projectID: projectID, taskID: waiting.id)
+    #expect(dependencyComments.contains { $0.content.contains(dependency.id) })
+    #expect(await service.workerSnapshots().isEmpty)
+}
+
 
 @Test
 func taskDiffEndpointReturnsEmptyForTaskWithoutWorktree() async throws {

@@ -113,18 +113,14 @@ struct GitWorktreeService: Sendable {
 
     /// Removes a git worktree and its directory.
     func removeWorktree(repoPath: String, worktreePath: String) async throws {
-        // Use a local FileManager so the service itself remains Sendable.
-        let fileManager = FileManager.default
+        // A task checkout can hold the only copy of submitted work. Let Git
+        // refuse to remove a dirty checkout, even if it changed after preflight.
         let (exitCode, output) = try await runGit(
-            args: ["worktree", "remove", "--force", worktreePath],
+            args: ["worktree", "remove", worktreePath],
             cwd: repoPath
         )
         guard exitCode == 0 else {
             throw GitWorktreeError.commandFailed(exitCode, output)
-        }
-
-        if fileManager.fileExists(atPath: worktreePath) {
-            try? fileManager.removeItem(atPath: worktreePath)
         }
     }
 
@@ -322,6 +318,61 @@ struct GitWorktreeService: Sendable {
             truncated: patch.truncated,
             files: status?.files ?? []
         )
+    }
+
+    func taskCheckoutMatches(repoPath: String, worktreePath: String, branchName: String) async throws -> Bool {
+        guard isGitWorkingCopy(repoPath: worktreePath),
+              try await currentBranchLabel(repoPath: worktreePath) == branchName else { return false }
+        let repository = try await commonDirectory(repoPath: repoPath)
+        let checkout = try await commonDirectory(repoPath: worktreePath)
+        return repository == checkout
+    }
+
+    func hasUncommittedChanges(repoPath: String) async throws -> Bool {
+        let (code, output) = try await runGit(
+            args: ["--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=all"], cwd: repoPath
+        )
+        guard code == 0 else { throw GitWorktreeError.commandFailed(code, output) }
+        return !output.isEmpty
+    }
+
+    func taskCheckoutPatch(worktreePath: String, baseBranch: String, maxBytes: Int) async throws -> String {
+        let base = try await resolveRevision(repoPath: worktreePath, reference: baseBranch)
+        let (baseCode, mergeBase) = try await runGit(args: ["merge-base", base, "HEAD"], cwd: worktreePath)
+        guard baseCode == 0 else { throw GitWorktreeError.commandFailed(baseCode, mergeBase) }
+        let (patchCode, tracked) = try await runGit(
+            args: ["--no-optional-locks", "diff", "--no-ext-diff", "--no-textconv", "--patch",
+                   mergeBase.trimmingCharacters(in: .whitespacesAndNewlines), "--"],
+            cwd: worktreePath
+        )
+        guard patchCode == 0 else { throw GitWorktreeError.commandFailed(patchCode, tracked) }
+
+        // No temporary staging, index writes or commits. NUL separation preserves
+        // spaces and newlines in filenames. --exclude-standard omits ignored files.
+        let (filesCode, paths) = try await runGit(
+            args: ["ls-files", "--others", "--exclude-standard", "-z"], cwd: worktreePath
+        )
+        guard filesCode == 0 else { throw GitWorktreeError.commandFailed(filesCode, paths) }
+        var patch = tracked
+        #if os(Windows)
+        let emptyFile = "NUL"
+        #else
+        let emptyFile = "/dev/null"
+        #endif
+        for path in paths.split(separator: "\0") where patch.utf8.count < maxBytes {
+            let file = path == "-" ? "./-" : String(path)
+            let (code, addition) = try await runGit(
+                args: ["diff", "--no-index", "--no-ext-diff", "--no-textconv", "--", emptyFile, file],
+                cwd: worktreePath
+            )
+            // --no-index returns 1 for a successful comparison with differences.
+            guard code == 0 || code == 1 else { throw GitWorktreeError.commandFailed(code, addition) }
+            if !addition.isEmpty {
+                if !patch.isEmpty && !patch.hasSuffix("\n") { patch += "\n" }
+                patch += addition
+            }
+        }
+        return Self.truncateUTF8(patch, maxBytes: maxBytes).0
     }
 
     func branchDiffResult(

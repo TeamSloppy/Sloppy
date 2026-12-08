@@ -333,6 +333,7 @@ public actor CoreService {
     var projectExecutionSessions: [String: (projectID: String, taskID: String, agentID: String, generation: Int, requiresAutomaticPickup: Bool)] = [:]
     var projectPlanningCancellations: [String: [UUID: @Sendable () -> Void]] = [:]
     var projectStopGenerations: [String: Int] = [:]
+    var readyTaskPickups: Set<String> = []
     var sessionEnvironmentOverrides: [String: [String: String]] = [:]
     var channelExtraRoots: [String: [String]] = [:]
     var channelWorkingDirectories: [String: String] = [:]

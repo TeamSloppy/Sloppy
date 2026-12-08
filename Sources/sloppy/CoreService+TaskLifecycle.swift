@@ -37,6 +37,9 @@ func sessionToolRoots(forWorkingDirectory workingDirectory: String) -> [String] 
 
 extension CoreService {
     func handleTaskBecameReady(projectID: String, taskID: String) async {
+        let pickupKey = "\(projectID):\(taskID)"
+        guard readyTaskPickups.insert(pickupKey).inserted else { return }
+        defer { readyTaskPickups.remove(pickupKey) }
         await waitForStartup(dispatchReadyTasks: false)
         guard workflowTaskOwner(projectID: projectID, taskID: taskID) == nil else { return }
 
@@ -47,10 +50,17 @@ extension CoreService {
         }
 
         let pickupGeneration = projectStopGenerations[projectID, default: 0]
-        var task = project.tasks[taskIndex]
-        guard project.automaticTaskPickupEnabled,
-              task.status == ProjectTaskStatus.ready.rawValue,
-              pickupRulesPermit(project: project, task: task) else {
+        let requestedTask = project.tasks[taskIndex]
+        var task = requestedTask
+        guard task.status == ProjectTaskStatus.ready.rawValue else { return }
+        if !project.automaticTaskPickupEnabled || !pickupRulesPermit(project: project, task: task) {
+            let message = project.automaticTaskPickupEnabled
+                ? "Project pickup rules do not admit this task. Check the rules and the task's author, tags, or other configured fields."
+                : "Automatic Ready pickup is disabled for this project. Enable Automatic task pickup to run Ready cards (Autopilot is not required)."
+            appendTaskLifecycleLog(
+                projectID: project.id, taskID: task.id, stage: "pickup_policy_denied",
+                channelID: resolveExecutionChannelID(project: project, task: task), workerID: nil, message: message
+            )
             return
         }
 
@@ -151,22 +161,30 @@ extension CoreService {
         }
 
         guard let delegation = effectiveDelegation else {
+            let board = try? getActorBoard()
+            let preferred = preferredActorIDs(for: task, board: board)
             if shouldLeaveReadyForConstrainedRoute(project: project, task: task) {
+                let channel = resolveExecutionChannelID(project: project, task: task)
+                let message = "No task route from \(channel ?? "the project channel") to the assigned executor(s): \(preferred.joined(separator: ", ")). Add a Task link on the actor board or assign a reachable executor."
                 appendTaskLifecycleLog(
-                    projectID: project.id,
-                    taskID: task.id,
-                    stage: "route_constrained",
-                    channelID: resolveExecutionChannelID(project: project, task: task),
-                    workerID: nil,
-                    message: "Skipped auto-delegation because the assigned actor is not reachable by task routes.",
-                    actorID: task.actorId ?? task.claimedActorId,
-                    agentID: task.claimedAgentId
+                    projectID: project.id, taskID: task.id, stage: "route_constrained",
+                    channelID: channel, workerID: nil, message: message,
+                    actorID: task.actorId ?? task.claimedActorId, agentID: task.claimedAgentId
                 )
+                let comments = await listTaskComments(projectID: project.id, taskID: task.id)
+                if !comments.contains(where: { $0.authorActorId == "system" && $0.content == message }) {
+                    await appendSystemTaskComment(projectID: project.id, taskID: task.id, content: message, kind: .actionRequired)
+                }
                 return
             }
-            let blockedMessage = task.stageAssignments != nil && task.stageAssignments?.developer == nil
-                ? "Task \(task.id) needs a developer. Assign one in Stage responsibilities, then move the task to Ready."
-                : "Task \(task.id) is ready but no eligible actor route was resolved."
+            let blockedMessage: String
+            if task.stageAssignments != nil && task.stageAssignments?.developer == nil {
+                blockedMessage = "Task \(task.id) needs a developer. Assign one in Stage responsibilities, then move the task to Ready."
+            } else if !preferred.isEmpty, !preferred.contains(where: { id in board?.nodes.contains(where: { $0.id == id }) == true }) {
+                blockedMessage = "Assigned executor(s) \(preferred.joined(separator: ", ")) are missing from the actor board. Assign an existing actor linked to an agent."
+            } else {
+                blockedMessage = "Task \(task.id) has no execution channel. Link a channel to the assigned actor or add a project channel with a route to an executor."
+            }
             await blockReadyTaskFlowProblem(
                 project: project,
                 taskIndex: taskIndex,
@@ -196,6 +214,18 @@ extension CoreService {
                 message: blockedMessage,
                 actorID: delegation.actorID,
                 agentID: nil
+            )
+            return
+        }
+
+        if usesManualKanbanReview(project: project, task: task),
+           let agent = try? getAgent(id: delegatedAgentID), agent.runtime.type == .native,
+           await policyForbiddenToolIDs(agentID: delegatedAgentID).contains("project.task_update") {
+            await blockReadyTaskFlowProblem(
+                project: project, taskIndex: taskIndex, task: task, previousStatus: task.status,
+                stage: "permission_denied", channelID: delegation.channelID, workerID: nil,
+                message: "Agent \(delegatedAgentID) is not allowed to use project.task_update to submit for review. Choose an executor with review submission access or adjust its tool policy.",
+                actorID: delegation.actorID, agentID: delegatedAgentID
             )
             return
         }
@@ -240,18 +270,18 @@ extension CoreService {
            task.worktreeBranch == nil {
             do {
                 let provider = sourceControlProvider(for: project, task: task)
-                let result = try await createOrReclaimWorktree(
+                let result = try await provider.createWorktree(
                     repoPath: repoPath,
                     taskId: task.id,
-                    worktreeRootPath: defaultWorktreeRootPath(projectID: project.id),
-                    provider: provider
+                    baseBranch: "HEAD",
+                    worktreeRootPath: defaultWorktreeRootPath(projectID: project.id)
                 )
                 task.worktreeBranch = result.branchName
                 task.sourceControlProviderId = provider.id
                 worktreePath = result.worktreePath
             } catch {
                 guard pickupGeneration == projectStopGenerations[projectID, default: 0] else { return }
-                let failureMessage = "Worktree creation failed: \(error.localizedDescription). Task blocked before worker launch to avoid modifying the repository without an isolated worktree."
+                let failureMessage = "Worktree creation failed: \(error.localizedDescription). Task blocked before worker launch; any existing checkout was preserved."
                 logger.warning(
                     "visor.task.worktree_failed",
                     metadata: [
@@ -292,28 +322,39 @@ extension CoreService {
                 }
                 return
             }
-        } else if task.worktreeBranch != nil {
-            if let repoPath = project.repoPath {
-                worktreePath = sourceControlProvider(for: project, task: task).worktreePath(
-                    repoPath: repoPath,
-                    taskId: task.id,
-                    worktreeRootPath: defaultWorktreeRootPath(projectID: project.id)
+        } else if let branch = task.worktreeBranch, let repoPath = project.repoPath {
+            let provider = sourceControlProvider(for: project, task: task)
+            let path = provider.worktreePath(
+                repoPath: repoPath, taskId: task.id, worktreeRootPath: defaultWorktreeRootPath(projectID: project.id)
+            )
+            if provider is GitCLISourceControlProvider,
+               (try? await gitWorktreeService.taskCheckoutMatches(repoPath: repoPath, worktreePath: path, branchName: branch)) != true {
+                await blockReadyTaskFlowProblem(
+                    project: project, taskIndex: taskIndex, task: task, previousStatus: task.status,
+                    stage: "worktree_unavailable", channelID: delegation.channelID, workerID: nil,
+                    message: "Task checkout for branch \(branch) is missing or does not match at \(path). Restore the task checkout before retrying.",
+                    actorID: delegation.actorID, agentID: delegatedAgentID
                 )
+                return
             }
+            worktreePath = path
         }
 
-        guard pickupGeneration == projectStopGenerations[projectID, default: 0],
-              let latestPickupProject = await store.project(id: projectID),
+        guard let latestPickupProject = await store.project(id: projectID),
+              pickupGeneration == projectStopGenerations[projectID, default: 0],
               latestPickupProject.automaticTaskPickupEnabled,
-              let latestPickupTask = latestPickupProject.tasks.first(where: { $0.id == taskID }),
-              latestPickupTask.status == ProjectTaskStatus.ready.rawValue,
-              pickupRulesPermit(project: latestPickupProject, task: latestPickupTask) else { return }
-        // Keep settings changed while worktree preparation was awaiting I/O.
-        project.autopilotSettings = latestPickupProject.autopilotSettings
+              let latestIndex = latestPickupProject.tasks.firstIndex(where: { $0.id == taskID }),
+              latestPickupProject.tasks[latestIndex] == requestedTask,
+              latestPickupProject.repoPath == project.repoPath,
+              latestPickupProject.reviewSettings == project.reviewSettings,
+              taskDependenciesSatisfied(project: latestPickupProject, task: requestedTask),
+              pickupRulesPermit(project: latestPickupProject, task: requestedTask) else { return }
+        // Never overwrite sibling task changes made while preparing this worktree.
+        project = latestPickupProject
         let prevStatusForLog = task.status
         task.status = ProjectTaskStatus.inProgress.rawValue
         task.updatedAt = Date()
-        project.tasks[taskIndex] = task
+        project.tasks[latestIndex] = task
         project.updatedAt = Date()
         await store.saveProject(project)
         await kanbanEventService.push(KanbanEvent(type: .taskUpdated, projectId: project.id, task: task))
@@ -1186,14 +1227,7 @@ extension CoreService {
             await deliverToChannelPlugin(channelId: event.channelId, content: reviewMessage)
 
         case .agent:
-            let diff: String
-            if let repoPath = project.repoPath, let branchName = task.worktreeBranch {
-                let provider = sourceControlProvider(for: project, task: task)
-                let baseBranch = (try? await provider.defaultBranch(at: repoPath)) ?? "main"
-                diff = (try? await provider.branchDiff(at: repoPath, branchName: branchName, baseBranch: baseBranch, maxBytes: 512 * 1024))?.text ?? "Diff unavailable."
-            } else {
-                diff = "No worktree branch available."
-            }
+            let diff = (try? await taskReviewDiff(project: project, task: task).diff) ?? "Diff unavailable."
             let reviewObjective = buildReviewObjective(task: task, projectID: project.id, diff: diff)
             task.status = ProjectTaskStatus.needsReview.rawValue
             task.claimedActorId = handoffDelegate.actorID
@@ -1284,13 +1318,21 @@ extension CoreService {
 
         if let repoPath = project.repoPath, let branchName = task.worktreeBranch {
             let provider = sourceControlProvider(for: project, task: task)
-            let targetBranch = (try? await provider.defaultBranch(at: repoPath)) ?? "main"
-            try await provider.mergeBranch(repoPath: repoPath, branchName: branchName, targetBranch: targetBranch)
             let worktreePath = provider.worktreePath(
                 repoPath: repoPath,
                 taskId: taskID,
                 worktreeRootPath: defaultWorktreeRootPath(projectID: project.id)
             )
+            if provider is GitCLISourceControlProvider, gitWorktreeService.isGitWorkingCopy(repoPath: worktreePath) {
+                guard try await gitWorktreeService.taskCheckoutMatches(repoPath: repoPath, worktreePath: worktreePath, branchName: branchName),
+                      try await !gitWorktreeService.hasUncommittedChanges(repoPath: worktreePath) else {
+                    // The legacy approval action merges committed branches only.
+                    // Do not move to Done or discard uncommitted review work.
+                    throw ProjectError.conflict
+                }
+            }
+            let targetBranch = (try? await provider.defaultBranch(at: repoPath)) ?? "main"
+            try await provider.mergeBranch(repoPath: repoPath, branchName: branchName, targetBranch: targetBranch)
             if try await !launches.retainsCheckout(worktreePath) {
                 try? await provider.removeWorktree(repoPath: repoPath, worktreePath: worktreePath)
             }
@@ -1324,41 +1366,38 @@ extension CoreService {
             throw ProjectError.notFound
         }
 
-        guard let repoPath = project.repoPath else {
+        return try await taskReviewDiff(project: project, task: task)
+    }
+
+    private func taskReviewDiff(project: ProjectRecord, task: ProjectTask) async throws -> TaskDiffResponse {
+        guard let repoPath = project.repoPath, let branchName = task.worktreeBranch else {
+            // The project's shared checkout is not attributable to this task.
             return TaskDiffResponse(diff: "", branchName: "", baseBranch: "", hasChanges: false)
         }
 
-        if let branchName = task.worktreeBranch {
-            let provider = sourceControlProvider(for: project, task: task)
-            let baseBranch = (try? await provider.defaultBranch(at: repoPath)) ?? "main"
-            let diff = (try? await provider.branchDiff(at: repoPath, branchName: branchName, baseBranch: baseBranch, maxBytes: 512 * 1024))?.text ?? ""
-            return TaskDiffResponse(diff: diff, branchName: branchName, baseBranch: baseBranch, hasChanges: !diff.isEmpty)
-        }
-
-        // Fallback: when a task is in review but no dedicated worktree exists, surface the project's working-tree diff.
-        // This is less precise than a task-scoped worktree diff, but it prevents "no diff" when changes were made directly on the repo.
         let provider = sourceControlProvider(for: project, task: task)
-        if task.status == ProjectTaskStatus.needsReview.rawValue,
-           (await provider.inspectRepository(at: repoPath)).isRepository {
-            let worktreePath = provider.worktreePath(
-                repoPath: repoPath,
-                taskId: taskID,
-                worktreeRootPath: defaultWorktreeRootPath(projectID: project.id)
-            )
-            if (await provider.inspectRepository(at: worktreePath)).isRepository {
-                let label = (try? await provider.currentBranch(at: worktreePath)) ?? ""
-                let patch = (try? await provider.workingTreeDiff(at: worktreePath, maxBytes: 512 * 1024)) ?? SourceControlDiffResult(providerId: provider.id)
-                let branchName = label.isEmpty ? "worktree (working-tree)" : "\(label) (working-tree)"
-                return TaskDiffResponse(diff: patch.text, branchName: branchName, baseBranch: "HEAD", hasChanges: patch.hasChanges)
-            }
-
-            let label = (try? await provider.currentBranch(at: repoPath)) ?? ""
-            let patch = (try? await provider.workingTreeDiff(at: repoPath, maxBytes: 512 * 1024)) ?? SourceControlDiffResult(providerId: provider.id)
-            let branchName = label.isEmpty ? "working-tree" : "\(label) (working-tree)"
-            return TaskDiffResponse(diff: patch.text, branchName: branchName, baseBranch: "HEAD", hasChanges: patch.hasChanges)
+        let baseBranch = (try? await provider.defaultBranch(at: repoPath)) ?? "main"
+        let worktreePath = provider.worktreePath(
+            repoPath: repoPath,
+            taskId: task.id,
+            worktreeRootPath: defaultWorktreeRootPath(projectID: project.id)
+        )
+        let maxBytes = 512 * 1024
+        if provider is GitCLISourceControlProvider,
+           try await gitWorktreeService.taskCheckoutMatches(repoPath: repoPath, worktreePath: worktreePath, branchName: branchName) {
+            let patch = try await gitWorktreeService.taskCheckoutPatch(worktreePath: worktreePath, baseBranch: baseBranch, maxBytes: maxBytes)
+            return TaskDiffResponse(diff: patch, branchName: branchName, baseBranch: baseBranch, hasChanges: !patch.isEmpty)
         }
 
-        return TaskDiffResponse(diff: "", branchName: "", baseBranch: "", hasChanges: false)
+        let committed = try await provider.branchDiff(at: repoPath, branchName: branchName, baseBranch: baseBranch, maxBytes: maxBytes)
+        if !(provider is GitCLISourceControlProvider), provider.capabilities.contains(.workingTreeDiff),
+           (await provider.inspectRepository(at: worktreePath)).branch == branchName,
+           committed.text.utf8.count < maxBytes {
+            let working = try await provider.workingTreeDiff(at: worktreePath, maxBytes: maxBytes - committed.text.utf8.count)
+            let text = [committed.text, working.text].filter { !$0.isEmpty }.joined(separator: "\n")
+            return TaskDiffResponse(diff: text, branchName: branchName, baseBranch: baseBranch, hasChanges: committed.hasChanges || working.hasChanges)
+        }
+        return TaskDiffResponse(diff: committed.text, branchName: branchName, baseBranch: baseBranch, hasChanges: committed.hasChanges)
     }
 
     public func listReviewComments(projectID: String, taskID: String) async -> [ReviewComment] {
@@ -1915,6 +1954,16 @@ extension CoreService {
         )
     }
 
+    func delegatedTaskFinalizationInstruction(taskID: String) async -> String {
+        if let projectID = await projectID(containingTaskID: taskID),
+           let project = await store.project(id: projectID),
+           let task = project.tasks.first(where: { $0.id == taskID }),
+           task.worktreeBranch != nil, usesManualKanbanReview(project: project, task: task) {
+            return "If task `\(taskID)` is verified and not yet in Needs Review, call `project.task_update` with status=`needs_review` and concrete completionNote evidence. Leave it in Needs Review and do not approve it yourself."
+        }
+        return "If task `\(taskID)` is complete and not already marked done, call `project.task_update` with status=`done`, completionConfidence=`done`, and concrete completionNote evidence."
+    }
+
     private func attemptDelegatedTaskFinishRescueIfNeeded(
         agentID: String,
         session: AgentSessionSummary,
@@ -1935,7 +1984,7 @@ extension CoreService {
         Your previous turn produced a response but did not close the delegated worker protocol.
 
         Do not continue implementation or analysis. Close the worker now:
-        1. If task `\(taskID)` is complete and not already marked done, call `project.task_update` with status=`done`, completionConfidence=`done`, and concrete completionNote evidence.
+        1. \(await delegatedTaskFinalizationInstruction(taskID: taskID))
         2. Then call `agent_delegate.finish` as your final tool call.
         3. If the task is not complete or you cannot provide evidence, call `agent_delegate.finish` with status=`blocked` or `failed` and explain why.
 
@@ -2348,31 +2397,10 @@ extension CoreService {
         return result
     }
 
-    func createOrReclaimWorktree(
-        repoPath: String,
-        taskId: String,
-        worktreeRootPath: String,
-        provider: any SourceControlProvider
-    ) async throws -> SourceControlWorktreeResult {
-        do {
-            return try await provider.createWorktree(
-                repoPath: repoPath,
-                taskId: taskId,
-                baseBranch: "HEAD",
-                worktreeRootPath: worktreeRootPath
-            )
-        } catch GitWorktreeError.worktreeAlreadyExists(let existingPath) {
-            guard try await !launches.retainsCheckout(existingPath) else {
-                throw LaunchRunService.Failure.unavailable("This worktree is retained by a chat launch configuration. Remove the configuration before recreating it.")
-            }
-            try? await provider.removeWorktree(repoPath: repoPath, worktreePath: existingPath)
-            return try await provider.createWorktree(
-                repoPath: repoPath,
-                taskId: taskId,
-                baseBranch: "HEAD",
-                worktreeRootPath: worktreeRootPath
-            )
-        }
+    private func usesManualKanbanReview(project: ProjectRecord, task: ProjectTask) -> Bool {
+        project.repoPath != nil && project.reviewSettings.enabled && project.reviewSettings.approvalMode == .human
+            && task.kind != .planning && !isAutopilotManagedTask(project: project, task: task)
+            && task.teamId == nil && task.stageAssignments == nil
     }
 
     func buildWorkerObjective(task: ProjectTask, project: ProjectRecord, worktreePath: String? = nil) -> String {
@@ -2444,20 +2472,24 @@ extension CoreService {
             workspaceLines.append("Working directory: \(worktreePath)")
             workspaceLines.append("Repository root: \(repoRoot)")
             workspaceLines.append("All code changes MUST be made inside this worktree.")
-            workspaceLines.append("Commit changes to the worktree branch before completing the task.")
+            workspaceLines.append("A commit is not required for review. Leave changes in this worktree unless an authorized commit was explicitly requested. Do not merge or push as part of review handoff.")
         } else if let repoPath = project.repoPath, !repoPath.isEmpty {
             workspaceLines.append("Working directory: \(repoPath)")
         }
         sections.append(workspaceLines.joined(separator: "\n"))
 
         // --- Task lifecycle ---
+        let submitsForHumanReview = worktreePath != nil && usesManualKanbanReview(project: project, task: task)
+        let completionInstruction = submitsForHumanReview
+            ? "When verified, submit for review with `project.task_update` using status=`needs_review` and a brief completionNote with changed files and verification evidence. Do not mark the task done or approve it yourself."
+            : "When the task is truly complete, call `project.task_update` with status=`done`, completionConfidence=`done`, and a brief completionNote."
         sections.append("""
         [Task lifecycle]
         Tasks move through these statuses:
         backlog → ready → in_progress → done
         At any point a task can transition to: waiting_input, blocked, needs_review, cancelled.
         - Your task is now in_progress. The system will NOT mark it done automatically.
-        - When the task is truly complete, call `project.task_update` with status=`done`, completionConfidence=`done`, and a brief completionNote.
+        - \(completionInstruction)
         - If you are missing user input, use the clarification flow below so the task becomes waiting_input.
         - If you are blocked by missing access, dependencies, or an external issue you cannot resolve, call `project.task_update` with status=`blocked`.
         - To update the task status or metadata, use tool `project.task_update`.
@@ -2499,7 +2531,6 @@ extension CoreService {
             2. If the requirements are ambiguous, use the clarification flow above to ask the user.
             3. Implement the changes: write code, create files, run commands as needed.
             4. Verify your work compiles/passes and meets the task requirements.
-            5. If the task is large, break it into logical commits with clear messages.
             Produce working, tested code. Prefer minimal, focused changes over broad rewrites.
             """)
         } else if task.kind == .bugfix {
