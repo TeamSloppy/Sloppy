@@ -14,6 +14,7 @@ struct PullRequestDetailView: View {
 
     let apiClient: SloppyAPIClient
     let item: CodeReviewItem
+    let supportsCommentReplies: Bool
     let showsBackButton: Bool
     let onBack: @MainActor () -> Void
     var onBeginReview: @MainActor () -> Void = {}
@@ -823,7 +824,7 @@ struct PullRequestDetailView: View {
 
     private func commentActions(_ comment: CodeReviewComment) -> some View {
         HStack(spacing: 10) {
-            if item.providerId == "arcadia-code-review" {
+            if supportsCommentReplies {
                 Button(replyingCommentID == comment.id ? "Cancel reply" : "Reply") {
                     if replyingCommentID == comment.id {
                         replyingCommentID = nil

@@ -162,6 +162,7 @@ public struct TaskDiffResponse: Codable, Sendable {
 /// Working-tree diff from the configured source-control provider.
 public struct ProjectWorkingTreeSourceControlResponse: Codable, Sendable {
     public var providerId: String
+    public var providerName: String?
     public var isRepository: Bool
     public var branch: String?
     public var linesAdded: Int
@@ -173,6 +174,7 @@ public struct ProjectWorkingTreeSourceControlResponse: Codable, Sendable {
 
     public init(
         providerId: String,
+        providerName: String? = nil,
         isRepository: Bool,
         branch: String? = nil,
         linesAdded: Int = 0,
@@ -182,6 +184,7 @@ public struct ProjectWorkingTreeSourceControlResponse: Codable, Sendable {
         message: String? = nil
     ) {
         self.providerId = providerId
+        self.providerName = providerName
         self.isRepository = isRepository
         self.branch = branch
         self.linesAdded = linesAdded

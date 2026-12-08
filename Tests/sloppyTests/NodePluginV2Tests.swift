@@ -194,8 +194,12 @@ struct NodePluginV2Tests {
         let reviews = try await provider.listCodeReviews(query: CodeReviewQuery())
 
         #expect(provider.displayName == "Reviews v2")
+        #expect(provider.capabilities.contains("reply_to_comments"))
+        #expect(provider.capabilities.contains("host_credentials"))
+        #expect(provider.capabilities.contains("source_control:scm-v2"))
         #expect(reviews.first?.title == "Plugin pull request")
         #expect(reviews.first?.providerId == "reviews-v2")
+        #expect(reviews.first?.workspaceBranch == "feature/review")
     }
 
     @Test
@@ -280,7 +284,7 @@ process.stdin.on("end", () => {
         code_review: [{
           name: "reviews-v2",
           displayName: "Reviews v2",
-          capabilities: ["list_pull_requests"]
+          capabilities: ["list_pull_requests", "reply_to_comments", "source_control:scm-v2"]
         }]
       }
     });
@@ -312,7 +316,9 @@ process.stdin.on("end", () => {
         state: "open",
         isDraft: false,
         roles: ["authored"],
-        labels: []
+        labels: [],
+        sourceBranch: "accounts/example/feature/review",
+        workspaceBranch: "feature/review"
       }]
     });
     return;

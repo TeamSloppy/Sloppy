@@ -424,9 +424,8 @@ struct WorkspaceEnvironmentPanelView: View {
 
     private var sourceControlProviderTitle: String {
         switch sourceControl?.providerId {
-        case "arcadia-source-control": "Arcadia"
         case "git-cli": "Git"
-        case .some(let providerID): providerID.replacingOccurrences(of: "-", with: " ").capitalized
+        case .some(let providerID): sourceControl?.providerName ?? providerID.replacingOccurrences(of: "-", with: " ").capitalized
         case nil: "Source control"
         }
     }

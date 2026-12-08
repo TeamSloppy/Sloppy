@@ -50,6 +50,8 @@ struct CodeReviewSourceTests {
         #expect(response.items.first?.roles == [.authored, .reviewRequested])
         #expect(response.items.first?.sourceBranch == "feature/pull-request-inbox")
         #expect(response.items.first?.targetBranch == "main")
+        #expect(response.items.first?.workspaceBranch == nil)
+        #expect(response.workspaceReview(branch: "feature/pull-request-inbox", sourceControlProviderID: "git-cli")?.id == response.items.first?.id)
         #expect(response.providers.first?.displayName == "GitHub")
     }
 
@@ -59,20 +61,21 @@ struct CodeReviewSourceTests {
             """
             {
               "item": {
-                "id": "arcadia-code-review:15674740",
-                "providerId": "arcadia-code-review",
-                "providerName": "Arcadia",
-                "repository": "arcadia",
-                "number": 15674740,
+                "id": "example-reviews:42",
+                "providerId": "example-reviews",
+                "providerName": "Example Reviews",
+                "repository": "team/repo",
+                "number": 42,
                 "title": "Read comments and diff",
-                "url": "https://a.yandex-team.ru/review/15674740",
+                "url": "https://example.com/review/42",
+                "workspaceBranch": "feature",
                 "state": "open",
                 "isDraft": false,
                 "roles": ["authored"],
                 "labels": []
               },
               "description": "A detailed review",
-              "sourceBranch": "users/vlad-prusakov/feature",
+              "sourceBranch": "accounts/contributor/feature",
               "targetBranch": "trunk",
               "reviewers": ["reviewer"],
               "comments": [{
@@ -93,10 +96,44 @@ struct CodeReviewSourceTests {
         )
 
         let detail = try JSONDecoder().decode(CodeReviewDetail.self, from: data)
+        #expect(detail.item.workspaceBranch == "feature")
         #expect(detail.comments.first?.filePath == "Sources/File.swift")
         #expect(detail.comments.first?.diffHunk?.contains("+new") == true)
         #expect(detail.description == "A detailed review")
         #expect(detail.diff == "+new")
+    }
+
+    @Test func matchesWorkspaceReviewUsingProviderMetadata() {
+        let matching = CodeReviewItem(
+            id: "review-1",
+            providerId: "example-reviews",
+            providerName: "Example Reviews",
+            repository: "team/repo",
+            title: "Update schema",
+            url: "https://example.com/review/1",
+            sourceBranch: "accounts/contributor/update-schema",
+            workspaceBranch: "update-schema"
+        )
+        var unrelated = matching
+        unrelated.id = "review-2"
+        unrelated.providerId = "other-reviews"
+        unrelated.workspaceBranch = nil
+        unrelated.sourceBranch = "update-schema"
+        let inbox = CodeReviewInboxResponse(
+            items: [unrelated, matching],
+            providers: [
+                .init(id: unrelated.providerId, displayName: "Other Reviews"),
+                .init(id: matching.providerId, displayName: matching.providerName, capabilities: ["source_control:example-scm"])
+            ],
+            failures: [matching.providerId: "Provider unavailable", unrelated.providerId: "Unrelated failure"]
+        )
+
+        #expect(inbox.workspaceReview(branch: "update-schema", sourceControlProviderID: "example-scm") == matching)
+        #expect(inbox.workspaceReview(branch: "update-schema", sourceControlProviderID: unrelated.providerId) == unrelated)
+        #expect(inbox.workspaceReview(branch: "update-schema", sourceControlProviderID: nil) == nil)
+        #expect(inbox.workspaceReview(branch: "other-branch", sourceControlProviderID: "example-scm") == nil)
+        #expect(inbox.workspaceProviderFailure(sourceControlProviderID: "example-scm") == "Provider unavailable")
+        #expect(inbox.workspaceProviderFailure(sourceControlProviderID: "git-cli") == nil)
     }
 
     @Test("API errors expose HTTP status and server details")

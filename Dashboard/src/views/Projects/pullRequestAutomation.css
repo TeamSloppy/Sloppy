@@ -1,0 +1,283 @@
+.pr-automation-settings {
+  min-width: 0;
+  container-type: inline-size;
+}
+
+.pr-automation-header {
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px 16px;
+}
+
+.pr-automation-status {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: .8rem;
+}
+
+.pr-automation-status-line,
+.pr-automation-status-line strong,
+.pr-automation-status a {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.pr-automation-status-line {
+  gap: 4px 12px;
+}
+
+.pr-automation-status-line strong,
+.pr-automation-status a {
+  color: var(--text);
+}
+
+.pr-automation-status :is(strong, a) .material-symbols-rounded {
+  font-size: 1rem;
+}
+
+.pr-automation-status a {
+  width: fit-content;
+  min-height: 28px;
+  text-underline-offset: .2em;
+}
+
+.pr-automation-status p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.pr-automation-settings fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.pr-automation-enable {
+  min-height: 44px;
+  cursor: pointer;
+}
+
+.pr-automation-enable .review-toggle-desc,
+.pr-automation-trigger small {
+  display: block;
+}
+
+.pr-automation-source-option,
+.pr-automation-webhook summary,
+.pr-automation-trigger {
+  cursor: pointer;
+}
+
+.pr-automation-settings .pr-automation-section {
+  border-top: 1px solid var(--line);
+  margin: 16px 0 0;
+  padding-top: 16px;
+}
+
+.pr-automation-source legend,
+.pr-automation-fields label,
+.pr-automation-rules label {
+  margin-bottom: 6px;
+  color: var(--settings-label);
+  font-size: .8125rem;
+}
+
+.pr-automation-settings .pr-automation-source {
+  margin-top: 12px;
+}
+
+.pr-automation-source-options,
+.pr-automation-settings .pr-automation-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px 16px;
+}
+
+.pr-automation-source-option,
+.pr-automation-trigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  font-size: .875rem;
+}
+
+.pr-automation-source-option {
+  border: 1px solid var(--settings-control-border);
+  border-radius: var(--control-radius);
+  background: var(--settings-control-bg);
+  padding: 8px 10px;
+}
+
+.pr-automation-source-option:hover,
+.pr-automation-source-option:has(input:checked) {
+  border-color: var(--line-strong);
+  background: var(--surface-3);
+}
+
+.pr-automation-source-option .material-symbols-rounded {
+  color: var(--muted);
+  font-size: 1.125rem;
+}
+
+.pr-automation-source-option input,
+.pr-automation-trigger input {
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--accent);
+}
+
+.pr-automation-settings .pr-automation-fields {
+  margin: 12px 0 0;
+  row-gap: 12px;
+}
+
+.pr-automation-fields > div {
+  min-width: 0;
+}
+
+.pr-automation-settings :is(.pr-automation-fields, .pr-automation-rules) label {
+  display: block;
+}
+
+.pr-automation-fields .work-picker-field .actor-team-search {
+  padding-inline-end: 28px;
+}
+
+.pr-automation-fields label small,
+.pr-automation-rules label small,
+.pr-automation-rules p,
+.pr-automation-source p,
+.pr-automation-trigger small {
+  color: var(--muted);
+  font-size: .8rem;
+}
+
+.pr-automation-webhook {
+  margin-top: 12px;
+  color: var(--muted);
+  font-size: .8125rem;
+}
+
+.pr-automation-webhook summary {
+  align-content: center;
+  min-height: 36px;
+  color: var(--text);
+}
+
+.pr-automation-webhook ol {
+  margin: 0;
+  padding-inline-start: 22px;
+}
+
+.pr-automation-webhook code {
+  overflow-wrap: anywhere;
+}
+
+.pr-automation-triggers legend {
+  padding: 0;
+}
+
+.pr-automation-trigger + .pr-automation-trigger {
+  border-top: 1px solid var(--line);
+}
+
+.pr-automation-trigger span {
+  padding-block: 4px;
+}
+
+.pr-automation-settings .pr-automation-rules {
+  margin: 16px 0 0;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.pr-automation-rules > div {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.pr-automation-rules textarea {
+  width: 100%;
+  resize: vertical;
+}
+
+.pr-automation-rules p {
+  margin: 6px 0 0;
+}
+
+.pr-automation-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 16px;
+}
+
+.pr-automation-actions button {
+  min-height: 44px;
+}
+
+.pr-automation-actions p {
+  margin: 0;
+  color: var(--muted);
+  font-size: .8125rem;
+}
+
+.pr-automation-settings :is(a, summary):focus-visible,
+.pr-automation-settings [tabindex="-1"]:focus {
+  outline: 2px solid var(--settings-focus);
+  outline-offset: 3px;
+}
+
+.pr-automation-settings .pr-automation-field-error {
+  display: block;
+  margin: 4px 0;
+  color: var(--danger);
+}
+
+.settings-main .pr-automation-settings .pr-automation-fields input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.pr-automation-errors,
+.pr-automation-status .pr-automation-status-error {
+  border-inline-start: 2px solid var(--danger);
+  padding-inline-start: 8px;
+  color: var(--danger);
+}
+
+.pr-automation-errors {
+  margin: 12px 0;
+  font-size: .875rem;
+  overflow-wrap: anywhere;
+}
+
+.pr-automation-errors :is(p, ul) {
+  margin: 4px 0 0;
+}
+
+.pr-automation-errors a {
+  color: inherit;
+  text-decoration: underline;
+}
+
+.pr-automation-form-body:disabled label,
+.pr-automation-form-body:disabled input {
+  cursor: default;
+}
+
+@container (min-width: 460px) {
+  .pr-automation-source-options,
+  .pr-automation-settings .pr-automation-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

@@ -2,6 +2,7 @@ import Foundation
 
 public enum PullRequestEventKind: String, Codable, Sendable, Hashable, CaseIterable {
     case reviewRequested = "review_requested"
+    case authoredReady = "authored_ready"
     case feedbackReceived = "feedback_received"
 }
 
@@ -113,6 +114,8 @@ public struct PullRequestCommentReplyReceipt: Codable, Sendable, Equatable {
 }
 
 public struct PullRequestAutomationSettings: Codable, Sendable, Equatable {
+    public static let reviewInstructionsLimit = 4_000
+
     public var enabled: Bool
     public var agentId: String
     public var account: String
@@ -121,11 +124,13 @@ public struct PullRequestAutomationSettings: Codable, Sendable, Equatable {
     public var intervalSeconds: Int
     public var githubRepository: String?
     public var reviewNewGitHubPullRequests: Bool?
+    public var reviewInstructions: String?
 
     public init(
         enabled: Bool, agentId: String, account: String,
         kinds: [PullRequestEventKind], reviewIDs: [String] = [], intervalSeconds: Int = 60,
-        githubRepository: String? = nil, reviewNewGitHubPullRequests: Bool? = nil
+        githubRepository: String? = nil, reviewNewGitHubPullRequests: Bool? = nil,
+        reviewInstructions: String? = nil
     ) {
         self.enabled = enabled
         self.agentId = agentId
@@ -135,6 +140,7 @@ public struct PullRequestAutomationSettings: Codable, Sendable, Equatable {
         self.intervalSeconds = intervalSeconds
         self.githubRepository = githubRepository
         self.reviewNewGitHubPullRequests = reviewNewGitHubPullRequests
+        self.reviewInstructions = reviewInstructions
     }
 }
 

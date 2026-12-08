@@ -1,3 +1,14 @@
+:root {
+  --settings-control-bg: var(--surface);
+  --settings-control-border: var(--line);
+  --settings-label: var(--muted);
+  --settings-focus: var(--accent);
+  --settings-primary-bg: var(--surface);
+  --settings-primary-border: var(--accent);
+  --settings-primary-text: var(--accent);
+  --settings-primary-hover: var(--surface-3);
+}
+
 .settings-shell {
   display: grid;
   grid-template-columns: 260px minmax(0, 1fr);
@@ -996,9 +1007,23 @@
   transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease, opacity 120ms ease;
 }
 
+.settings-main button.settings-primary-action,
 .settings-toast-actions button:last-child {
-  border-color: var(--accent);
-  color: var(--accent);
+  border-color: var(--settings-primary-border);
+  background: var(--settings-primary-bg);
+  color: var(--settings-primary-text);
+}
+
+.settings-main button.settings-primary-action:hover:not(:disabled),
+.settings-toast-actions button:last-child:hover:not(:disabled) {
+  background: var(--settings-primary-hover);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-main button.settings-primary-action,
+  .settings-toast-actions button:last-child {
+    transition: none;
+  }
 }
 
 .settings-raw-editor {

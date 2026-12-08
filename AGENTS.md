@@ -3,13 +3,19 @@
 Guidance for coding agents working in this repository.
 Project type: SwiftPM agent runtime (Swift 6.2) + React/Vite dashboard + Apple client.
 
+## Recommended development workflow
+
+- Prefer [GitHub Spec Kit](https://github.com/github/spec-kit) for new features, substantial improvements, and non-trivial bug fixes.
+- For features and improvements, start with expected behavior and acceptance criteria. When the Codex integration is available, use `$speckit-specify` and `$speckit-clarify` before planning and breaking the implementation into tasks. Check the finished change against the specification.
+- For bug fixes, record the reproduction and expected behavior before changing code, then verify the original reproduction and add a focused regression test.
+
 ## Visual design and brand
 
 - Read [Sloppy Visual Design](docs/dashboard-style.md) before creating or changing product UI, brand assets, websites, documentation visuals, or presentations. It is the canonical design reference, approved on 2026-10-05.
-- Follow the approved editorial style: warm paper `#f5f2e9`, forest dark `#20261e`, ink `#242521`, soft mint `#c8e2ae`, and restrained coral `#d94e34`; use generous space, large sans-serif headings, flat compositions, and thin separators.
+- Use the approved editorial palette for websites, editorial documentation, and brand materials. Follow the surface-specific design guidance for the web Dashboard and native clients.
 - Preserve the approved wordmark **`sloppy.`**: lowercase, terminal period, system sans-serif stack, `font-weight: 750`, and tracking `-1.2px` at `29px` (scale proportionally). On forest dark, use paper lettering and a mint period; on paper, use ink for the entire wordmark. Compare with the two reference images in the design document. Do not substitute a monospaced, rounded, or decorative logo font.
 - Use sans-serif for interface and editorial text; reserve monospace for code and technical data. Avoid introducing the legacy acid-lime palette, hard offset shadows, or grids of decorative cards into new designs.
-- Existing Dashboard/docs colors and typography are a legacy implementation, not the target visual identity. Apply the design within the requested change; keep native control behavior, accessibility, and feature-specific interaction rules.
+- Follow the [Dashboard design system](docs/dashboard-style.md#web-dashboard-design-system) for web Dashboard changes. Use Minimal as the visual reference and reuse Dashboard theme tokens and shared controls so user-selected themes continue to work. Keep native control behavior, accessibility, and feature-specific interaction rules.
 
 ## Scope and stack
 

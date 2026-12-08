@@ -466,6 +466,10 @@ The host calls `listCodeReviews` with a provider-neutral query:
 
 The result is an array of `CodeReviewItem` objects. Required fields are `id`, `providerId`, `providerName`, `repository`, `title`, `url`, `state`, `isDraft`, `roles`, and `labels`; providers may also return `number`, `author`, `reviewDecision`, `checksStatus`, `createdAt`, and `updatedAt`. Use ISO-8601 timestamps. Provider failures are isolated: `GET /v1/code-reviews` returns successful items alongside a `failures` map, while `GET /v1/code-reviews/providers` lists every registered provider.
 
+The native client shows comment replies when a provider declares `reply_to_comments`. The `host_credentials` capability enables access-token settings when Sloppy Core can store credentials in the system Keychain. Sloppy's Node.js adapter also uses this capability for providers that declare `read_details` or `reply_to_comments`, since those methods accept a token from Sloppy Core.
+
+To associate reviews with a workspace using a separate source-control provider, include `source_control:<provider-id>` in the review provider's capabilities. Providers that share the same ID are associated automatically. Return `sourceBranch` for the review's source ref and `workspaceBranch` if the corresponding checkout uses a different branch name. The client matches the checkout branch to `workspaceBranch` when supplied and otherwise to `sourceBranch`.
+
 ### Node.js Plugin API v2
 
 New Node.js plugins can opt into the schema-first SDK protocol with `apiVersion`:
@@ -783,6 +787,16 @@ must leave enough state for the next call to recover missing events.
 
 ### Enable PR automation for a project
 
+In the Dashboard, open **Project Settings → PR Auto-review**. Choose the
+source, enter the account to watch, select an agent, and enable the triggers
+you want. You can restrict the subscription to specific PRs. After the first
+event is processed, **Open latest PR chat** takes you to the result.
+
+Use **Review rules** to give the agent project-specific criteria such as
+compatibility requirements, testing expectations, or the desired review format.
+Saved rules apply when Sloppy prepares new auto-review and feedback messages.
+Clear the field to return to standard review criteria.
+
 Select a Source Control provider and repository path for the project. Send
 an authenticated `PUT /v1/projects/{projectId}/pr-automation` with this body,
 using the login and agent ID for the project:
@@ -794,7 +808,8 @@ using the login and agent ID for the project:
   "account": "review-login",
   "kinds": ["review_requested", "feedback_received"],
   "reviewIDs": [],
-  "intervalSeconds": 60
+  "intervalSeconds": 60,
+  "reviewInstructions": "Check API compatibility and test coverage for migrations."
 }
 ```
 
@@ -803,11 +818,18 @@ limit the scope. Read the subscription status and latest chat with `GET` at
 the same path. Disable the subscription by sending `enabled: false` with the
 current settings.
 
-For GitHub, add `githubRepository` with the repository's `owner/name`. The
-Core process needs `SLOPPY_GITHUB_PR_WEBHOOK_SECRET`, and GitHub needs the same
+`reviewInstructions` accepts up to 4,000 characters in UTF-16. Omit it to keep
+the saved rules or send an empty string to clear them.
+
+For GitHub, connect GitHub Access in Sloppy so the agent can read the diff and
+add `githubRepository` with the repository's `owner/name`. The Core process
+needs `SLOPPY_GITHUB_PR_WEBHOOK_SECRET`, and GitHub needs the same
 secret at `POST /v1/pr-automation/github/webhook`. Subscribe to pull requests,
 pull request reviews, pull request review comments, and issue comments. Set
-`reviewNewGitHubPullRequests` to `true` to review newly opened non-draft PRs.
+`reviewNewGitHubPullRequests` to `true` with `review_requested` to also review
+newly opened non-draft PRs by others. Add `authored_ready` to `kinds` to review
+your own GitHub PR when it opens ready for review or leaves draft. Sloppy
+deduplicates ready events for the same PR and head revision.
 
 The agent prepares a result in the linked PR chat. It can apply a fix to a
 verified task worktree in a chat configured to ask for tool approval. To publish
@@ -820,7 +842,7 @@ Source-control plugins let project review isolation use something other than `gi
 ```bash
 sloppy source-control list
 sloppy project update my-project \
-  --repo-path /arcadia/my-service \
+  --repo-path /repos/my-service \
   --source-control-provider command-source-control
 ```
 
@@ -844,30 +866,29 @@ or:
 
 ### Command Adapter Example
 
-The repository includes `Plugins/command-source-control`, a Node.js adapter that runs configured CLI commands. For Arcadia-style mounts, install or copy it into the Sloppy workspace plugins directory and edit `plugin.json`:
+The repository includes `Plugins/command-source-control`, a Node.js adapter that runs configured CLI commands. Install or copy it into the Sloppy workspace plugins directory and configure your source-control commands in `plugin.json`. This example uses Git to demonstrate the command templates.
 
 ```json
 {
-  "name": "arcadia-mount",
+  "name": "command-source-control",
   "protocol": "source_control",
   "runtime": "nodejs",
   "entrypoint": "index.js",
   "config": {
-    "displayName": "Arcadia Mount",
+    "displayName": "Custom Source Control",
     "worktreeRootName": ".sloppy-worktree",
-    "capabilities": ["worktrees", "working_tree_diff", "branch_diff", "merge"],
+    "capabilities": ["worktrees", "working_tree_diff", "branch_diff"],
     "commands": {
-      "createWorktree": "arc mount --source {repoPath} --target {worktreePath}",
-      "removeWorktree": "umount {worktreePath} && rm -rf {worktreePath}",
-      "workingTreeDiff": "arc diff --path {path}",
-      "branchDiff": "arc diff --from {baseBranch} --to {branchName} --path {repoPath}",
-      "mergeBranch": "arc merge --source {branchName} --target {targetBranch} --path {repoPath}"
+      "createWorktree": ["git", "-C", "{repoPath}", "worktree", "add", "-b", "{branchName}", "{worktreePath}", "{baseBranch}"],
+      "removeWorktree": ["git", "-C", "{repoPath}", "worktree", "remove", "{worktreePath}"],
+      "workingTreeDiff": ["git", "-C", "{path}", "diff", "HEAD"],
+      "branchDiff": ["git", "-C", "{repoPath}", "diff", "{baseBranch}...{branchName}"]
     }
   }
 }
 ```
 
-Command templates receive `{repoPath}`, `{taskId}`, `{worktreePath}`, `{branchName}`, `{baseBranch}`, `{targetBranch}`, and `{relativePath}`. If an operation command is missing, Sloppy receives an unsupported-operation error instead of guessing.
+Command templates receive `{repoPath}`, `{path}`, `{taskId}`, `{worktreePath}`, `{branchName}`, `{baseBranch}`, `{targetBranch}`, and `{relativePath}`. If an operation command is missing, Sloppy receives an unsupported-operation error instead of guessing.
 
 ---
 

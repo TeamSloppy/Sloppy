@@ -4944,6 +4944,7 @@ body.agent-chat-no-page-scroll .page {
 .agent-tools-switch-track {
   width: 100%;
   height: 100%;
+  pointer-events: none;
   border-radius: 0;
   border: 1px solid var(--line-strong);
   background: rgba(255, 255, 255, 0.06);
@@ -4970,6 +4971,18 @@ body.agent-chat-no-page-scroll .page {
 .agent-tools-switch input:checked+.agent-tools-switch-track::after {
   transform: translateX(18px);
   background: #fff;
+}
+
+.agent-tools-switch input:focus-visible + .agent-tools-switch-track {
+  outline: 2px solid var(--settings-focus);
+  outline-offset: 3px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-tools-switch-track,
+  .agent-tools-switch-track::after {
+    transition: none;
+  }
 }
 
 .agent-tools-guardrail-grid {

@@ -17,7 +17,7 @@ struct PullRequestsScreen: View {
     @State private var errorMessage: String?
     @State private var recoveryMessage: String?
     @State private var selectedReviewID: CodeReviewReference?
-    @State private var isShowingArcadiaCredential = false
+    @State private var credentialProvider: CodeReviewProviderDescriptor?
     @Environment(\.theme) private var theme
 
 #if !os(macOS)
@@ -55,8 +55,8 @@ struct PullRequestsScreen: View {
             .onChange(of: filters) { _, filters in
                 filterStore.save(filters, endpoint: apiClient.endpoint)
             }
-            .sheet(isPresented: $isShowingArcadiaCredential) {
-                ArcadiaCredentialSheet(apiClient: apiClient)
+            .sheet(item: $credentialProvider) { provider in
+                CodeReviewCredentialSheet(apiClient: apiClient, provider: provider)
             }
     }
 
@@ -146,10 +146,18 @@ struct PullRequestsScreen: View {
     }
 
     private func reviewDetail(_ item: CodeReviewItem, showsBackButton: Bool = false) -> some View {
-        PullRequestDetailView(apiClient: apiClient, item: item, showsBackButton: showsBackButton,
+        let provider = response.providers.first { $0.id == item.providerId }
+        return PullRequestDetailView(
+            apiClient: apiClient,
+            item: item,
+            supportsCommentReplies: provider?.supportsCommentReplies == true,
+            showsBackButton: showsBackButton,
             onBack: { selectedReviewID = nil },
-            onBeginReview: onBeginReview, onLinkChat: onLinkChat, onSendReview: onSendReview)
-            .id(item.reviewReference)
+            onBeginReview: onBeginReview,
+            onLinkChat: onLinkChat,
+            onSendReview: onSendReview
+        )
+        .id(item.reviewReference)
     }
 
     private var selectedItem: CodeReviewItem? {
@@ -227,6 +235,8 @@ struct PullRequestsScreen: View {
 
     @ViewBuilder
     private var inboxActions: some View {
+        let credentialProviders = response.providers.filter(\.supportsHostCredential)
+
         Menu {
             Picker("State", selection: $filters.state) {
                 ForEach(CodeReviewState.allCases) { state in
@@ -248,14 +258,24 @@ struct PullRequestsScreen: View {
         .buttonStyle(.borderless)
         .accessibilityLabel("Filter pull requests")
 
-        if response.providers.contains(where: { $0.id == "arcadia-code-review" }) {
+        if credentialProviders.count == 1, let provider = credentialProviders.first {
             Button {
-                isShowingArcadiaCredential = true
+                credentialProvider = provider
             } label: {
                 Image(systemName: "key")
             }
             .buttonStyle(.borderless)
-            .accessibilityLabel("Configure Arcadia token")
+            .accessibilityLabel("Configure \(provider.displayName) token")
+        } else if !credentialProviders.isEmpty {
+            Menu {
+                ForEach(credentialProviders) { provider in
+                    Button(provider.displayName) { credentialProvider = provider }
+                }
+            } label: {
+                Image(systemName: "key")
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Configure provider tokens")
         }
 
 #if !os(iOS)
@@ -453,10 +473,9 @@ struct PullRequestsScreen: View {
 }
 
 @MainActor
-private struct ArcadiaCredentialSheet: View {
-    private let providerID = "arcadia-code-review"
-
+private struct CodeReviewCredentialSheet: View {
     let apiClient: SloppyAPIClient
+    let provider: CodeReviewProviderDescriptor
 
     @Environment(\.dismiss) private var dismiss
     @FocusState private var isTokenFocused: Bool
@@ -468,14 +487,14 @@ private struct ArcadiaCredentialSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 6) {
-                Text("Arcadia access")
+                Text("\(provider.displayName) access")
                     .font(.title3.weight(.semibold))
-                Text("Your token is stored only in this device’s Keychain. It is not saved in the plugin configuration.")
+                Text("Sloppy Core stores your token in its credential store.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
 
-            SecureField("Arc OAuth token", text: $token)
+            SecureField("Access token", text: $token)
                 .appTextField()
                 .focused($isTokenFocused)
 
@@ -517,7 +536,7 @@ private struct ArcadiaCredentialSheet: View {
 
     private func load() async {
         do {
-            status = try await apiClient.fetchCodeReviewCredentialStatus(providerID: providerID)
+            status = try await apiClient.fetchCodeReviewCredentialStatus(providerID: provider.id)
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription
@@ -528,7 +547,7 @@ private struct ArcadiaCredentialSheet: View {
         isWorking = true
         defer { isWorking = false }
         do {
-            status = try await apiClient.saveCodeReviewCredential(providerID: providerID, token: token)
+            status = try await apiClient.saveCodeReviewCredential(providerID: provider.id, token: token)
             token = ""
             errorMessage = nil
             dismiss()
@@ -541,7 +560,7 @@ private struct ArcadiaCredentialSheet: View {
         isWorking = true
         defer { isWorking = false }
         do {
-            status = try await apiClient.deleteCodeReviewCredential(providerID: providerID)
+            status = try await apiClient.deleteCodeReviewCredential(providerID: provider.id)
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription

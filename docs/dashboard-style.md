@@ -7,7 +7,7 @@ title: Sloppy Visual Design
 
 This is the canonical visual design reference for Sloppy, approved by the owner on **2026-10-05**. The references are the owner-approved HTML presentation, stored separately from the repository, and the two owner-supplied wordmark images below. Its design values are preserved in this document.
 
-Use this direction for product UI, websites, documentation visuals, presentations, and brand materials: warm paper, deep forest backgrounds, compact bold typography, generous space, and restrained color. Product interfaces retain functional controls and platform conventions.
+Use the editorial direction for websites, documentation visuals, presentations, and brand materials. It uses warm paper, deep forest backgrounds, compact bold typography, generous space, and restrained color. Follow the shared direction for the [web Dashboard](#web-dashboard-design-system) and the platform guidance below for native product interfaces.
 
 ## Approved wordmark
 
@@ -84,7 +84,7 @@ Use the base class on paper; add `sloppy-wordmark-on-dark` on forest. If exact c
 
 ## Palette
 
-These values were captured from the approved HTML presentation and are preserved here as the canonical palette.
+These values were captured from the approved HTML presentation and are preserved here as the editorial palette.
 
 | Role | Value | Use |
 | --- | --- | --- |
@@ -139,7 +139,28 @@ On its reference canvas the presentation uses `56px` top padding, `90px` horizon
 
 ## Product interfaces
 
-Apply palette, typography, and spacing while respecting the information and interaction model.
+Apply the visual system of the target surface while preserving its controls, accessibility, and layout conventions.
+
+### Web Dashboard design system
+
+The Dashboard is a neutral dark workspace. **Minimal** is the default theme and the reference for new settings, lists, and editor views. Use theme tokens so screens follow the user's theme and accent settings. Keep the workspace flat, with thin separators, compact headings, and clear control states.
+
+| Role | Dashboard tokens | Minimal reference |
+| --- | --- | --- |
+| Canvas and panel | `--bg`, `--surface` | `#050505`, `#080808` |
+| Raised and selected surfaces | `--surface-2`, `--surface-3` | `#101010`, `#1c1c1c` |
+| Text and supporting text | `--text`, `--muted` | `#f5f5f5`, `#a1a1a1` |
+| Separators and stronger outlines | `--line`, `--line-strong` | `#292929`, `#666666` |
+| Settings fields | `--settings-control-bg`, `--settings-control-border`, `--settings-label` | `#0b0b0b`, `#393939`, `#b0b0b0` |
+| Settings keyboard focus | `--settings-focus` | `#4e9bff` |
+| Settings primary action | `--settings-primary-bg`, `--settings-primary-border`, `--settings-primary-text`, `--settings-primary-hover` | Light fill and border, dark text, quieter light fill on hover |
+| Status | `--success`, `--warn`, `--danger` | `#7ac991`, `#d6a768`, `#f17c7c` |
+
+Use `--font-ui` for product text and `--font-mono` for code, paths, and technical values. Use the existing Material Symbols icon family and `--control-radius` for controls. Keep the configured `--accent` for focus or selection where the shared component calls for it. Status and selection have a text label, icon, or checked state alongside color.
+
+Build settings within `.settings-shell` and `.settings-main`. Use `.entry-editor-card` and `.entry-editor-head` for the page body and title, `.entry-form-grid` for related fields, and `.agent-tools-switch` for Boolean settings. Use the `.actor-team-search` dropdown pattern for searchable choices. Space sections with thin separators, use `.settings-primary-action` for the main save button, and place form feedback next to the affected controls or action. Put optional setup instructions in a disclosure. Stack field and option columns in narrow containers.
+
+The theme registry lives in `Dashboard/src/shared/ui/dashboardTheme.ts`. Theme colors live in `Dashboard/src/styles/themes/`. Shared settings roles and actions live in `Dashboard/src/styles/settings.css` with Minimal defaults in `Dashboard/src/styles/themes/minimal-settings.css`. Inspect new screens alongside an existing Dashboard screen and check keyboard focus, contrast, and narrow widths.
 
 ### iOS application direction
 
@@ -174,7 +195,7 @@ Check relevant light and dark surfaces, logo spelling and color, typography, ali
 
 ## Existing implementation and migration
 
-The current Dashboard stylesheet and docs theme still contain the earlier black/acid-lime palette, hard borders, and Fira Code-first typography. Those values describe the existing implementation; they are **not the approved target identity for new work**.
+The default Dashboard surface uses the neutral dark Minimal theme. The selectable Brutalist theme retains the original acid-lime and monospaced treatment. Editorial material uses the brand palette above. Follow the guidance for the surface you are changing and keep use of theme variants consistent within each screen.
 
 This document supersedes the previous visual guidance on this page. Apply it within each requested task, preserving working behavior and unrelated changes. Documentation changes alone do not migrate the Dashboard, native clients, website, or docs theme.
 

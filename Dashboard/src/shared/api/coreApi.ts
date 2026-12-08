@@ -103,6 +103,44 @@ interface RequestOptions {
   signal?: AbortSignal;
 }
 
+export type PullRequestAutomationEvent = "review_requested" | "authored_ready" | "feedback_received";
+
+export interface PullRequestAutomationSettings {
+  enabled: boolean;
+  agentId: string;
+  account: string;
+  kinds: PullRequestAutomationEvent[];
+  reviewIDs: string[];
+  intervalSeconds: number;
+  githubRepository?: string;
+  reviewNewGitHubPullRequests?: boolean;
+  reviewInstructions?: string;
+}
+
+export interface PullRequestAutomationStatus {
+  settings: PullRequestAutomationSettings;
+  lastPollAt?: string;
+  lastError?: string;
+  pendingEvents: number;
+  latestSession?: { agentId: string; sessionId: string };
+}
+
+export async function fetchPullRequestAutomation(projectId: string, signal?: AbortSignal) {
+  const response = await requestJson<PullRequestAutomationStatus>({
+    path: `/v1/projects/${encodeURIComponent(projectId)}/pr-automation`, signal
+  });
+  if (!response.ok) throw new Error(formatHttpError(response.status, response.data));
+  return response.data;
+}
+
+export async function savePullRequestAutomation(projectId: string, settings: PullRequestAutomationSettings) {
+  const response = await requestJson<PullRequestAutomationStatus, PullRequestAutomationSettings>({
+    path: `/v1/projects/${encodeURIComponent(projectId)}/pr-automation`, method: "PUT", body: settings
+  });
+  if (!response.ok || !response.data) throw new Error(formatHttpError(response.status, response.data));
+  return response.data;
+}
+
 interface ChannelEventsQuery {
   limit?: number;
   cursor?: string;
