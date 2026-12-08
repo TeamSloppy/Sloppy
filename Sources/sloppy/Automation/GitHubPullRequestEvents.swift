@@ -40,6 +40,12 @@ struct GitHubPullRequestEvents: Decodable {
         let authored = pr.user.login.lowercased() == account
         let repo = repository.full_name
         let reference = CodeReviewReference(providerId: "github", reviewId: "github:\(repo)#\(pr.number)", repository: repo)
+        if type == "pull_request", authored, settings.kinds.contains(.authoredReady),
+           action == "opened" || action == "ready_for_review" {
+            let key = pr.head?.sha ?? deliveryID
+            return .init(id: "authored-review:\(pr.number):\(key)", kind: .authoredReady, review: reference,
+                         title: pr.title, url: pr.html_url, actor: sender.login, revision: pr.head?.sha)
+        }
         if type == "pull_request", !authored, settings.kinds.contains(.reviewRequested) {
             let requested = action == "review_requested" && requested_reviewer?.login.lowercased() == account
             let opened = settings.reviewNewGitHubPullRequests == true && ["opened", "ready_for_review"].contains(action)

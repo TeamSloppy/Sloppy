@@ -19,6 +19,7 @@ import {
 import { PROJECT_IMAGE_ICON_MAX_BYTES, ProjectIcon, isProjectImageIcon } from "../../components/ProjectIcon";
 import { WorkspaceDirectoriesEditor } from "./WorkspaceDirectoriesEditor";
 import { TaskPickupRulesEditor } from "./TaskPickupRulesEditor";
+import { PullRequestAutomationSettings } from "./PullRequestAutomationSettings";
 import { clonePickupRules, pickupRulesError } from "./taskPickupRules";
 
 const SETTINGS_TABS = [
@@ -27,6 +28,7 @@ const SETTINGS_TABS = [
     { id: "loop", title: "Task Loop Mode", icon: "sync" },
     { id: "autopilot", title: "Workers", icon: "robot_2" },
     { id: "review", title: "Git Worktree & Review", icon: "rate_review" },
+    { id: "pr_automation", title: "PR Auto-review", icon: "reviews" },
     { id: "task_sync", title: "Task Sync", icon: "sync_alt" },
     { id: "mesh", title: "Mesh Sharing", icon: "hub" }
 ];
@@ -2461,6 +2463,14 @@ export function ProjectSettingsTab({
                 return renderAutopilot();
             case "review":
                 return renderReview();
+            case "pr_automation":
+                return <PullRequestAutomationSettings
+                    key={project.id}
+                    projectId={project.id}
+                    repositorySlug={project.taskSyncSettings?.repositorySlug}
+                    provider={sourceControlProviders.find((item) => item.id === project.sourceControlProviderId)}
+                    hasRepository={Boolean(project.repoPath)}
+                />;
             case "task_sync":
                 return renderTaskSync();
             case "mesh":

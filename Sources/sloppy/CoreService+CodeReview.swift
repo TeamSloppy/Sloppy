@@ -9,11 +9,16 @@ extension CoreService {
 
     public func listCodeReviewProviders() -> [CodeReviewProviderDescriptor] {
         codeReviewProviders.values
-            .map {
-                CodeReviewProviderDescriptor(
-                    id: $0.id,
-                    displayName: $0.displayName,
-                    capabilities: Array($0.capabilities).sorted()
+            .map { provider in
+                #if canImport(Security)
+                let capabilities = provider.capabilities
+                #else
+                let capabilities = provider.capabilities.subtracting(["host_credentials"])
+                #endif
+                return CodeReviewProviderDescriptor(
+                    id: provider.id,
+                    displayName: provider.displayName,
+                    capabilities: capabilities.sorted()
                 )
             }
             .sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }

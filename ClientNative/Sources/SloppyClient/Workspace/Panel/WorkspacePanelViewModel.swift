@@ -71,7 +71,7 @@ final class WorkspacePanelViewModel {
     private(set) var codeReviewLoadError: String?
     private(set) var isLoadingEnvironment = false
     private(set) var environmentLoadError: String?
-    private var availableCodeReviews: [CodeReviewItem] = []
+    private var codeReviewInbox: CodeReviewInboxResponse?
     private var environmentRefreshID = UUID()
 
     var changesLinesAdded: Int {
@@ -95,6 +95,9 @@ final class WorkspacePanelViewModel {
         project = nil
         sourceControl = nil
         directoryChanges = []
+        codeReviewInbox = nil
+        codeReview = nil
+        codeReviewLoadError = nil
         Task {
             await refreshEnvironment()
             if mode == .files {
@@ -153,18 +156,12 @@ final class WorkspacePanelViewModel {
         sourceControl = nextSourceControl
         directoryChanges = nextDirectoryChanges
         project = nextProject
-        availableCodeReviews = nextCodeReviews?.items ?? []
-        codeReview = Self.matchingCodeReview(
-            in: availableCodeReviews,
-            branch: nextSourceControl?.branch
-        )
+        codeReviewInbox = nextCodeReviews
+        updateWorkspaceReview()
         if nextSourceControl == nil {
             environmentLoadError = "Could not load source-control information."
         }
-        if let providerID = Self.codeReviewProviderID(for: nextSourceControl?.providerId),
-           let failure = nextCodeReviews?.failures[providerID] {
-            codeReviewLoadError = failure
-        } else if nextCodeReviews == nil {
+        if nextCodeReviews == nil {
             codeReviewLoadError = "Could not load code-review information."
         }
         isLoadingEnvironment = false
@@ -177,45 +174,16 @@ final class WorkspacePanelViewModel {
             return
         }
         self.sourceControl = sourceControl
-        codeReview = Self.matchingCodeReview(
-            in: availableCodeReviews,
-            branch: sourceControl.branch
-        )
+        updateWorkspaceReview()
         environmentLoadError = nil
         isLoadingEnvironment = false
     }
 
-    nonisolated static func matchingCodeReview(
-        in reviews: [CodeReviewItem],
-        branch: String?
-    ) -> CodeReviewItem? {
-        guard let branch = normalizedBranch(branch, providerID: nil) else { return nil }
-        return reviews.first { review in
-            normalizedBranch(review.sourceBranch, providerID: review.providerId) == branch
-        }
-    }
-
-    nonisolated private static func normalizedBranch(
-        _ rawValue: String?,
-        providerID: String?
-    ) -> String? {
-        guard var value = rawValue?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !value.isEmpty else {
-            return nil
-        }
-        if providerID == "arcadia-code-review" {
-            let components = value.split(separator: "/", omittingEmptySubsequences: true)
-            if components.count > 2, components[0] == "users" {
-                value = components.dropFirst(2).joined(separator: "/")
-            }
-        }
-        return value
-    }
-
-    nonisolated private static func codeReviewProviderID(for sourceControlProviderID: String?) -> String? {
-        switch sourceControlProviderID {
-        case "arcadia-source-control": "arcadia-code-review"
-        default: nil
+    private func updateWorkspaceReview() {
+        let providerID = sourceControl?.providerId
+        codeReview = codeReviewInbox?.workspaceReview(branch: sourceControl?.branch, sourceControlProviderID: providerID)
+        if let codeReviewInbox {
+            codeReviewLoadError = codeReviewInbox.workspaceProviderFailure(sourceControlProviderID: providerID)
         }
     }
 

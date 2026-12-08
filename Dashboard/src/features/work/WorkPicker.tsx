@@ -1,12 +1,15 @@
 import React, { useId, useState } from "react";
 
-export function WorkPicker({ label, value, options, onChange }: {
+export function WorkPicker({ label, value, options, onChange, inputId, inputAttributes }: {
   label: string;
   value: string;
   options: { id: string; label: string }[];
   onChange: (id: string) => void;
+  inputId?: string;
+  inputAttributes?: Pick<React.AriaAttributes, "aria-invalid" | "aria-describedby">;
 }) {
-  const id = useId();
+  const generatedId = useId();
+  const id = inputId ?? generatedId;
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
@@ -21,7 +24,7 @@ export function WorkPicker({ label, value, options, onChange }: {
     <div className="work-picker actor-team-search-wrap">
       <label htmlFor={id}>{label}</label>
       <div className="work-picker-field">
-        <input id={id} className="actor-team-search" role="combobox" aria-expanded={open}
+        <input {...inputAttributes} id={id} className="actor-team-search" role="combobox" aria-expanded={open}
           aria-controls={`${id}-list`} aria-autocomplete="list"
           aria-activedescendant={open && filtered.length ? `${id}-option-${Math.min(index, filtered.length - 1)}` : undefined}
           value={open ? query : selected?.label || ""} placeholder={selected?.label || `Choose ${label.toLowerCase()}…`}

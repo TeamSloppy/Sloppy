@@ -213,7 +213,7 @@ sloppy project get <projectId>
 # Create / update / delete
 sloppy project create --name "API Refactor"
 sloppy project create --name "Mobile" --description "iOS and Android work"
-sloppy project create --name "Arcadia Service" --repo-path /arcadia/service --source-control-provider arcadia-mount
+sloppy project create --name "Example Service" --repo-path /repos/service --source-control-provider command-source-control
 sloppy project update <projectId> --name "New Name"
 sloppy project update <projectId> --source-control-provider git-cli
 sloppy project delete <projectId>

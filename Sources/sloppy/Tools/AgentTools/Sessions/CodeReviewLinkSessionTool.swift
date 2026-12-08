@@ -11,7 +11,7 @@ struct CodeReviewLinkSessionTool: CoreTool {
 
     var parameters: GenerationSchema {
         .objectSchema([
-            .init(name: "providerId", description: "Code-review provider ID, e.g. github or arcadia-code-review", schema: DynamicGenerationSchema(type: String.self)),
+            .init(name: "providerId", description: "The registered code-review provider ID for this pull request", schema: DynamicGenerationSchema(type: String.self)),
             .init(name: "reviewId", description: "Exact provider-scoped PR ID, e.g. github:owner/repo#42", schema: DynamicGenerationSchema(type: String.self)),
         ])
     }

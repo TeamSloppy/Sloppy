@@ -299,11 +299,16 @@ struct NodeCodeReviewProvider: CodeReviewProvider {
         self.displayName = codeReview?.displayName
             ?? manifest.config["displayName"]?.asString
             ?? manifest.name
-        self.capabilities = Set(
+        var capabilities = Set(
             codeReview?.capabilities
                 ?? manifest.config["capabilities"]?.asArray?.compactMap(\.asString)
                 ?? ["list_pull_requests"]
         )
+        // These Node RPC operations already accept a token supplied by Core.
+        if !capabilities.isDisjoint(with: ["read_details", "reply_to_comments"]) {
+            capabilities.insert("host_credentials")
+        }
+        self.capabilities = capabilities
         self.runtime = try NodePluginRuntime(
             manifest: manifest,
             pluginDirectory: pluginDirectory,

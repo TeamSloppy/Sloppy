@@ -451,6 +451,7 @@ extension CoreService {
         guard repository.isRepository else {
             return ProjectWorkingTreeSourceControlResponse(
                 providerId: provider.id,
+                providerName: provider.displayName,
                 isRepository: false,
                 branch: nil,
                 linesAdded: 0,
@@ -466,6 +467,7 @@ extension CoreService {
             let patch = try await provider.workingTreeDiff(at: rootPath, maxBytes: 512 * 1024)
             return ProjectWorkingTreeSourceControlResponse(
                 providerId: provider.id,
+                providerName: provider.displayName,
                 isRepository: true,
                 branch: status.repository.branch,
                 linesAdded: status.linesAdded,
@@ -477,6 +479,7 @@ extension CoreService {
         } catch {
             return ProjectWorkingTreeSourceControlResponse(
                 providerId: provider.id,
+                providerName: provider.displayName,
                 isRepository: true,
                 branch: nil,
                 linesAdded: 0,

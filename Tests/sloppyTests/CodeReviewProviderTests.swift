@@ -171,17 +171,23 @@ struct CodeReviewProviderTests {
         #expect(response.items.map(\.providerId) == ["gitlab"])
         #expect(response.failures["broken"] == "Provider unavailable")
         #expect(response.providers.contains(where: { $0.id == "github" }))
-        #expect(response.providers.contains(where: { $0.id == "gitlab" }))
+        let provider = response.providers.first { $0.id == "gitlab" }
+        #expect(provider?.capabilities.contains("reply_to_comments") == true)
+        #if canImport(Security)
+        #expect(provider?.capabilities.contains("host_credentials") == true)
+        #else
+        #expect(provider?.capabilities.contains("host_credentials") == false)
+        #endif
     }
 
     @Test("Core delegates a pull-request detail request to its provider")
     func coreLoadsDetail() async throws {
         let service = CoreService(config: .test, persistenceBuilder: InMemoryCorePersistenceBuilder())
-        await service.registerCodeReviewProvider(FixedCodeReviewProvider(id: "arcadia", shouldFail: false))
+        await service.registerCodeReviewProvider(FixedCodeReviewProvider(id: "custom-reviews", shouldFail: false))
 
-        let detail = try await service.codeReviewDetail(providerID: "arcadia", reviewID: "15674740", maxDiffBytes: 64)
+        let detail = try await service.codeReviewDetail(providerID: "custom-reviews", reviewID: "1", maxDiffBytes: 64)
 
-        #expect(detail.item.id == "arcadia:team/repo#1")
+        #expect(detail.item.id == "custom-reviews:team/repo#1")
         #expect(detail.comments.map(\.body) == ["Please add a test"])
         #expect(detail.diff == "+new")
     }
@@ -195,6 +201,7 @@ private struct FixedCodeReviewProvider: CodeReviewProvider {
     let id: String
     let shouldFail: Bool
     var displayName: String { id.capitalized }
+    var capabilities: Set<String> { ["list_pull_requests", "reply_to_comments", "host_credentials"] }
 
     func listCodeReviews(query: CodeReviewQuery) async throws -> [CodeReviewItem] {
         if shouldFail { throw Unavailable() }
@@ -224,7 +231,7 @@ private struct FixedCodeReviewProvider: CodeReviewProvider {
                 url: "https://reviews.example/team/repo/1",
                 roles: [.reviewRequested]
             ),
-            sourceBranch: "users/vlad-prusakov/feature",
+            sourceBranch: "feature",
             targetBranch: "trunk",
             reviewers: ["reviewer"],
             comments: [CodeReviewComment(id: "comment-1", author: "reviewer", body: "Please add a test")],

@@ -34,7 +34,7 @@ struct WorkspaceEnvironmentPanelSourceTests {
 
         #expect(panelViewModel.contains("func refreshEnvironment() async"))
         #expect(panelViewModel.contains("fetchProjectWorkingTreeSourceControl"))
-        #expect(panelViewModel.contains("availableCodeReviews"))
+        #expect(panelViewModel.contains("codeReviewInbox"))
         #expect(panelViewModel.contains("fetchProject(id: context.projectId)"))
         #expect(panelViewModel.contains("func synchronizeSourceControl"))
         #expect(environmentView.contains("Source-control information unavailable."))
@@ -43,7 +43,8 @@ struct WorkspaceEnvironmentPanelSourceTests {
         #expect(environmentView.contains("viewModel.changesLinesDeleted"))
         #expect(environmentView.contains("title: \"Commit or push\""))
         #expect(panelViewModel.contains("fetchCodeReviews"))
-        #expect(panelViewModel.contains("matchingCodeReview"))
+        #expect(panelViewModel.contains(".workspaceReview("))
+        #expect(environmentView.contains("sourceControl?.providerName"))
         #expect(environmentView.contains("review.providerName"))
         #expect(environmentView.contains("No open review"))
         #expect(environmentView.contains("ServerAddress.isLoopbackHost"))

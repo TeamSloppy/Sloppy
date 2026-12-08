@@ -28,10 +28,17 @@ public struct CodeReviewProviderDescriptor: Codable, Sendable, Equatable, Identi
     public var displayName: String
     public var capabilities: [String]
 
+    public var supportsHostCredential: Bool { capabilities.contains("host_credentials") }
+    public var supportsCommentReplies: Bool { capabilities.contains("reply_to_comments") }
+
     public init(id: String, displayName: String, capabilities: [String] = []) {
         self.id = id
         self.displayName = displayName
         self.capabilities = capabilities
+    }
+
+    fileprivate func handlesSourceControl(_ providerID: String) -> Bool {
+        id == providerID || capabilities.contains("source_control:\(providerID)")
     }
 }
 
@@ -54,6 +61,7 @@ public struct CodeReviewItem: Codable, Sendable, Equatable, Identifiable {
     public var updatedAt: Date?
     public var sourceBranch: String? = nil
     public var targetBranch: String? = nil
+    public var workspaceBranch: String? = nil
 
     public init(
         id: String,
@@ -73,7 +81,8 @@ public struct CodeReviewItem: Codable, Sendable, Equatable, Identifiable {
         createdAt: Date? = nil,
         updatedAt: Date? = nil,
         sourceBranch: String? = nil,
-        targetBranch: String? = nil
+        targetBranch: String? = nil,
+        workspaceBranch: String? = nil
     ) {
         self.id = id
         self.providerId = providerId
@@ -93,6 +102,7 @@ public struct CodeReviewItem: Codable, Sendable, Equatable, Identifiable {
         self.updatedAt = updatedAt
         self.sourceBranch = sourceBranch
         self.targetBranch = targetBranch
+        self.workspaceBranch = workspaceBranch
     }
 }
 
@@ -162,5 +172,27 @@ public struct CodeReviewInboxResponse: Codable, Sendable, Equatable {
         self.items = items
         self.providers = providers
         self.failures = failures
+    }
+
+    public func workspaceReview(branch: String?, sourceControlProviderID: String?) -> CodeReviewItem? {
+        guard let branch = branch?.trimmingCharacters(in: .whitespacesAndNewlines), !branch.isEmpty else {
+            return nil
+        }
+        let providerIDs = Set(workspaceProviders(sourceControlProviderID).map(\.id))
+        let matches = items.filter { item in
+            guard providerIDs.isEmpty || providerIDs.contains(item.providerId) else { return false }
+            let checkoutBranch = item.workspaceBranch ?? item.sourceBranch
+            return checkoutBranch?.trimmingCharacters(in: .whitespacesAndNewlines) == branch
+        }
+        return matches.count == 1 ? matches.first : nil
+    }
+
+    public func workspaceProviderFailure(sourceControlProviderID: String?) -> String? {
+        workspaceProviders(sourceControlProviderID).lazy.compactMap { self.failures[$0.id] }.first
+    }
+
+    private func workspaceProviders(_ sourceControlProviderID: String?) -> [CodeReviewProviderDescriptor] {
+        guard let sourceControlProviderID else { return [] }
+        return providers.filter { $0.handlesSourceControl(sourceControlProviderID) }
     }
 }

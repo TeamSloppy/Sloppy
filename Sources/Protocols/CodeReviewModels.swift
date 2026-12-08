@@ -59,6 +59,8 @@ public struct CodeReviewItem: Codable, Sendable, Equatable, Identifiable {
     public var updatedAt: Date?
     public var sourceBranch: String?
     public var targetBranch: String?
+    /// The branch reported by source control when it differs from the review service's ref.
+    public var workspaceBranch: String?
 
     public init(
         id: String,
@@ -78,7 +80,8 @@ public struct CodeReviewItem: Codable, Sendable, Equatable, Identifiable {
         createdAt: Date? = nil,
         updatedAt: Date? = nil,
         sourceBranch: String? = nil,
-        targetBranch: String? = nil
+        targetBranch: String? = nil,
+        workspaceBranch: String? = nil
     ) {
         self.id = id
         self.providerId = providerId
@@ -98,6 +101,7 @@ public struct CodeReviewItem: Codable, Sendable, Equatable, Identifiable {
         self.updatedAt = updatedAt
         self.sourceBranch = sourceBranch
         self.targetBranch = targetBranch
+        self.workspaceBranch = workspaceBranch
     }
 }
 
