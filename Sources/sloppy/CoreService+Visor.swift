@@ -252,9 +252,11 @@ extension CoreService {
 
     /// Processes autonomous task execution for all projects.
     public func processAutonomousExecution() async {
+        await processKanbanQueue()
         let projects = await store.listProjects()
         for project in projects {
-            guard project.automaticTaskPickupEnabled, project.autopilotSettings.enabled else { continue }
+            guard project.automaticTaskPickupEnabled, project.autopilotSettings.enabled,
+                  activeKanbanQueueRun(projectID: project.id) == nil else { continue }
             await processProjectAutopilot(project)
         }
     }
@@ -576,7 +578,9 @@ extension CoreService {
         _ planned: [ProjectAutopilotPlanner.PlannedTask],
         rootIndex: Int,
         project: inout ProjectRecord,
-        capacity: Int
+        capacity: Int,
+        queueActorID: String? = nil,
+        explicitQueue: Bool = false
     ) -> [String] {
         let root = project.tasks[rootIndex]
         let settings = project.autopilotSettings
@@ -613,22 +617,25 @@ extension CoreService {
             project.tasks[taskIndex] = ProjectTask(
                 id: taskID,
                 title: plannedTask.title,
-                description: autopilotChildDescription(root: root, plannedTask: plannedTask, settings: settings),
+                description: autopilotChildDescription(root: root, plannedTask: plannedTask, settings: explicitQueue ? nil : settings),
                 priority: root.priority,
                 status: status,
                 kind: plannedTask.kind,
+                actorId: explicitQueue ? queueActorID : nil,
                 parentTaskId: root.id,
-                createdBy: "autopilot",
+                createdBy: explicitQueue ? "kanban_queue" : "autopilot",
                 dependsOnTaskIds: dependsOnTaskIds,
                 selectedModel: root.selectedModel,
-                tags: normalizeTaskTags(root.tags + plannedTask.tags + settings.includedTags),
+                tags: normalizeTaskTags(root.tags + plannedTask.tags + (explicitQueue ? [] : settings.includedTags)),
                 createdAt: now,
                 updatedAt: now
             )
         }
 
-        project.tasks[rootIndex].status = ProjectTaskStatus.inProgress.rawValue
-        project.tasks[rootIndex].updatedAt = now
+        if !explicitQueue {
+            project.tasks[rootIndex].status = ProjectTaskStatus.inProgress.rawValue
+            project.tasks[rootIndex].updatedAt = now
+        }
         project.updatedAt = now
         return readyIDs
     }
@@ -636,27 +643,30 @@ extension CoreService {
     func autopilotChildDescription(
         root: ProjectTask,
         plannedTask: ProjectAutopilotPlanner.PlannedTask,
-        settings: ProjectAutopilotSettings
+        settings: ProjectAutopilotSettings?
     ) -> String {
         var lines = [
             plannedTask.description,
             "",
-            "[Autopilot context]",
+            settings == nil ? "[Kanban context]" : "[Autopilot context]",
             "Parent objective: \(root.title)",
             root.description.isEmpty ? "Parent details: (none)" : "Parent details: \(root.description)",
-            "",
-            "[Allowed permissions]",
-            "- Web/search: \(settings.canUseWeb ? "allowed" : "not allowed")",
-            "- Edit files: \(settings.canEditFiles ? "allowed" : "not allowed")",
-            "- Run commands: \(settings.canRunCommands ? "allowed" : "not allowed")",
-            "- Start localhost: \(settings.canStartLocalhost ? "allowed" : "not allowed")",
-            "- Commit: \(settings.canCommit ? "allowed" : "not allowed")",
-            "- Push: \(settings.canPush ? "allowed" : "not allowed")",
-            "",
-            "[Verification requirement]",
-            "Report concrete completion evidence before marking this task done."
+            ""
         ]
-        if settings.canStartLocalhost {
+        if let settings {
+            lines += [
+                "[Allowed permissions]",
+                "- Web/search: \(settings.canUseWeb ? "allowed" : "not allowed")",
+                "- Edit files: \(settings.canEditFiles ? "allowed" : "not allowed")",
+                "- Run commands: \(settings.canRunCommands ? "allowed" : "not allowed")",
+                "- Start localhost: \(settings.canStartLocalhost ? "allowed" : "not allowed")",
+                "- Commit: \(settings.canCommit ? "allowed" : "not allowed")",
+                "- Push: \(settings.canPush ? "allowed" : "not allowed")",
+                ""
+            ]
+        }
+        lines += ["[Verification requirement]", "Report concrete completion evidence before closing this task."]
+        if settings?.canStartLocalhost == true {
             lines.append("If you start a local server, report the localhost URL.")
         }
         if !plannedTask.verificationHints.isEmpty {
@@ -855,13 +865,13 @@ extension CoreService {
         return metadata
     }
 
-    func makeProjectAutopilotPlanner(project: ProjectRecord, rootTask: ProjectTask) -> ContextualProjectAutopilotPlanner {
-        makeProjectAutopilotPlanner(project: project, rootTaskID: rootTask.id)
+    func makeProjectAutopilotPlanner(project: ProjectRecord, rootTask: ProjectTask, executorAgentID: String? = nil) -> ContextualProjectAutopilotPlanner {
+        makeProjectAutopilotPlanner(project: project, rootTaskID: rootTask.id, executorAgentID: executorAgentID)
     }
 
-    func makeProjectAutopilotPlanner(project: ProjectRecord, rootTaskID: String) -> ContextualProjectAutopilotPlanner {
+    func makeProjectAutopilotPlanner(project: ProjectRecord, rootTaskID: String, executorAgentID: String? = nil) -> ContextualProjectAutopilotPlanner {
         let modelProvider = self.modelProvider
-        let context = autopilotPlanningContext(project: project, modelProvider: modelProvider)
+        let context = autopilotPlanningContext(project: project, modelProvider: modelProvider, executorAgentID: executorAgentID)
         let logger = self.logger
         let planner = ProjectAutopilotPlanner { prompt in
             guard let modelProvider else {
@@ -894,9 +904,10 @@ extension CoreService {
 
     func autopilotPlanningContext(
         project: ProjectRecord,
-        modelProvider: (any ModelProvider)?
+        modelProvider: (any ModelProvider)?,
+        executorAgentID: String? = nil
     ) -> AutopilotPlanningContext {
-        let agentID = normalizeWhitespace(project.autopilotSettings.defaultAgentId ?? "")
+        let agentID = normalizeWhitespace(executorAgentID ?? project.autopilotSettings.defaultAgentId ?? "")
         var agentRuntimeType = "(unknown)"
         var selectedModel: String?
         var agentConfigError: String?

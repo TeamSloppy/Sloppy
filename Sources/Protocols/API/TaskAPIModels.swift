@@ -904,3 +904,64 @@ public struct TaskClarificationAnswerRequest: Codable, Sendable {
         self.note = note
     }
 }
+
+// MARK: - Explicit Kanban queue
+
+public enum KanbanQueueIntent: String, Codable, Sendable {
+    case execute
+    case decompose
+}
+
+public struct KanbanQueueRequest: Codable, Sendable {
+    public var intent: KanbanQueueIntent
+
+    public init(intent: KanbanQueueIntent) {
+        self.intent = intent
+    }
+}
+
+public struct KanbanQueueRun: Codable, Sendable, Equatable, Identifiable {
+    public enum Phase: String, Codable, Sendable {
+        case queued, planning, waiting, running, completed, blocked
+    }
+
+    public enum Reason: String, Codable, Sendable {
+        case pickupPaused = "pickup_paused"
+        case projectPolicy = "project_policy"
+        case workerCapacity = "worker_capacity"
+        case dependencies
+        case invalidGraph = "invalid_graph"
+        case executor
+        case clarification
+        case review
+        case planningFailed = "planning_failed"
+        case executionFailed = "execution_failed"
+    }
+
+    public let id: UUID
+    public let projectId: String
+    public let taskId: String
+    public let intent: KanbanQueueIntent
+    public var phase: Phase
+    public var reason: Reason?
+    public var message: String?
+    public var childTaskIds: [String]
+    public var currentTaskId: String?
+    public var executorAgentId: String?
+    public var clarificationId: String?
+    public var createdAt: Date
+    public var updatedAt: Date
+
+    public init(projectId: String, taskId: String, intent: KanbanQueueIntent) {
+        self.id = UUID()
+        self.projectId = projectId
+        self.taskId = taskId
+        self.intent = intent
+        self.phase = .queued
+        self.childTaskIds = []
+        self.createdAt = Date()
+        self.updatedAt = createdAt
+    }
+
+    public var isTerminal: Bool { phase == .completed || phase == .blocked }
+}

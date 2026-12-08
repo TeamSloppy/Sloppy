@@ -671,6 +671,38 @@ struct ProjectsAPIRouter: APIRouter {
             return CoreRouter.json(status: HTTPStatus.notFound, payload: ["error": "Comment not found"])
         }
 
+        let queuePath = "/v1/projects/:projectId/tasks/:taskId/queue"
+        router.post(queuePath, metadata: RouteMetadata(summary: "Opt a task into the Kanban queue", description: "Queues one task with an explicit execute or decompose intent", tags: ["Projects"])) { request in
+            guard let body = request.body, let payload = CoreRouter.decode(body, as: KanbanQueueRequest.self) else {
+                return CoreRouter.json(status: HTTPStatus.badRequest, payload: ["error": ErrorCode.invalidBody])
+            }
+            do {
+                let run = try await service.enqueueKanbanTask(
+                    projectID: request.pathParam("projectId") ?? "", taskID: request.pathParam("taskId") ?? "", request: payload
+                )
+                return CoreRouter.encodable(status: 202, payload: run)
+            } catch let error as CoreService.ProjectError {
+                return CoreRouter.projectErrorResponse(error, fallback: ErrorCode.projectUpdateFailed)
+            } catch let error as CoreService.KanbanQueueAdmissionError {
+                return CoreRouter.json(status: HTTPStatus.conflict, payload: ["error": error.rawValue, "message": error.message])
+            } catch {
+                return CoreRouter.json(status: HTTPStatus.internalServerError, payload: ["error": ErrorCode.projectUpdateFailed])
+            }
+        }
+
+        router.get(queuePath, metadata: RouteMetadata(summary: "Read the latest opt-in Kanban attempt", description: "Returns the attempt ID, progress and reason for waiting or blocking", tags: ["Projects"])) { request in
+            do {
+                let run = try await service.getKanbanQueueRun(
+                    projectID: request.pathParam("projectId") ?? "", taskID: request.pathParam("taskId") ?? ""
+                )
+                return CoreRouter.encodable(status: HTTPStatus.ok, payload: run)
+            } catch let error as CoreService.ProjectError {
+                return CoreRouter.projectErrorResponse(error, fallback: ErrorCode.projectReadFailed)
+            } catch {
+                return CoreRouter.json(status: HTTPStatus.internalServerError, payload: ["error": ErrorCode.projectReadFailed])
+            }
+        }
+
         // MARK: - Task Clarifications
 
         router.get("/v1/projects/:projectId/tasks/:taskId/clarifications", metadata: RouteMetadata(summary: "List task clarifications", description: "Returns all clarification requests for a task", tags: ["Projects"])) { request in

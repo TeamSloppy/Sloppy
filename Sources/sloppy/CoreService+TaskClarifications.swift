@@ -106,6 +106,10 @@ extension CoreService {
             )
         }
 
+        if let run = activeKanbanQueueRun(projectID: normalizedProject),
+           run.taskId == record.taskId || run.currentTaskId == record.taskId {
+            kickKanbanQueue()
+        }
         return record
     }
 
@@ -145,12 +149,22 @@ extension CoreService {
         guard var project = await store.project(id: normalizedProject) else {
             return record
         }
+        let hasPending = await store.listClarifications(projectId: normalizedProject, taskId: record.taskId)
+            .contains(where: { $0.status == .pending })
+        project = await store.project(id: normalizedProject) ?? project
         if let taskIndex = project.tasks.firstIndex(where: { $0.id.lowercased() == normalizedTaskLowercased }) {
             let previousTask = project.tasks[taskIndex]
-            let hasPending = await store.listClarifications(projectId: normalizedProject, taskId: project.tasks[taskIndex].id)
-                .contains(where: { $0.status == .pending })
-            if !hasPending {
-                project.tasks[taskIndex].status = ProjectTaskStatus.ready.rawValue
+            let pilot = activeKanbanQueueRun(projectID: normalizedProject)
+            if !hasPending, previousTask.status == ProjectTaskStatus.waitingInput.rawValue {
+                // A planner goes back to planning; a running pilot worker consumes the
+                // persisted answer in its own session. Neither should start a new Ready pickup.
+                if pilot?.currentTaskId == previousTask.id {
+                    project.tasks[taskIndex].status = ProjectTaskStatus.inProgress.rawValue
+                } else if pilot?.taskId == previousTask.id, pilot?.intent == .decompose {
+                    project.tasks[taskIndex].status = ProjectTaskStatus.backlog.rawValue
+                } else {
+                    project.tasks[taskIndex].status = ProjectTaskStatus.ready.rawValue
+                }
                 project.tasks[taskIndex].updatedAt = now
                 project.updatedAt = now
                 await store.saveProject(project)
@@ -164,6 +178,7 @@ extension CoreService {
                     task: project.tasks[taskIndex],
                     resumePoint: "Resume task \(project.tasks[taskIndex].id) after clarification answer"
                 )
+                if pilot?.taskId == previousTask.id || pilot?.currentTaskId == previousTask.id { kickKanbanQueue() }
             }
         }
 

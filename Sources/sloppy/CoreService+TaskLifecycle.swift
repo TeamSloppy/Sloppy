@@ -53,6 +53,8 @@ extension CoreService {
         let requestedTask = project.tasks[taskIndex]
         var task = requestedTask
         guard task.status == ProjectTaskStatus.ready.rawValue else { return }
+        guard pilotPermitsReadyPickup(project: project, taskID: taskID) else { return }
+        let pilotRun = activeKanbanQueueRun(projectID: projectID)
         if !project.automaticTaskPickupEnabled || !pickupRulesPermit(project: project, task: task) {
             let message = project.automaticTaskPickupEnabled
                 ? "Project pickup rules do not admit this task. Check the rules and the task's author, tags, or other configured fields."
@@ -201,6 +203,9 @@ extension CoreService {
         }
 
         let delegatedAgentID = normalizeWhitespace(delegation.agentID ?? "")
+        if let pilotRun {
+            guard pilotRun.executorAgentId == delegatedAgentID, (try? getAgent(id: delegatedAgentID)) != nil else { return }
+        }
         guard !delegatedAgentID.isEmpty else {
             let blockedMessage = "Task \(task.id) is ready but the resolved route has no linked agent. Assign an actor with a linked agent or choose a team member that can execute the task."
             await blockReadyTaskFlowProblem(
@@ -347,6 +352,8 @@ extension CoreService {
               latestPickupProject.tasks[latestIndex] == requestedTask,
               latestPickupProject.repoPath == project.repoPath,
               latestPickupProject.reviewSettings == project.reviewSettings,
+              pilotRun?.id == activeKanbanQueueRun(projectID: projectID)?.id,
+              pilotPermitsReadyPickup(project: latestPickupProject, taskID: taskID),
               taskDependenciesSatisfied(project: latestPickupProject, task: requestedTask),
               pickupRulesPermit(project: latestPickupProject, task: requestedTask) else { return }
         // Never overwrite sibling task changes made while preparing this worktree.
@@ -364,6 +371,9 @@ extension CoreService {
         let workerMode: WorkerMode = task.kind == .planning ? .interactive : .fireAndForget
         let workerObjective = buildWorkerObjective(task: task, project: project, worktreePath: worktreePath)
         let workerTools = workerToolsForTask(task: task, project: project)
+        if let pilotRun {
+            kanbanQueueLocalLaunch = (pilotRun.id, task.id)
+        }
         let workerId = await runtime.createWorker(
             spec: WorkerTaskSpec(
                 taskId: task.id,
@@ -562,7 +572,8 @@ extension CoreService {
             var projectReclaimedTasks: [ProjectTask] = []
             for index in project.tasks.indices {
                 var task = project.tasks[index]
-                guard task.status == ProjectTaskStatus.inProgress.rawValue else {
+                guard task.status == ProjectTaskStatus.inProgress.rawValue,
+                      activeKanbanQueueRun(projectID: project.id)?.currentTaskId != task.id else {
                     continue
                 }
 
@@ -671,6 +682,7 @@ extension CoreService {
     @discardableResult
     public func runKanbanMaintenanceNow(now: Date = Date()) async -> KanbanMaintenanceResult {
         await waitForStartup(dispatchReadyTasks: false)
+        await processKanbanQueue()
         let reclaimed = await reclaimStaleProjectTaskClaims(
             staleAfter: TimeInterval(max(0, currentConfig.kanban.staleClaimTimeoutSeconds)),
             now: now
@@ -1867,7 +1879,16 @@ extension CoreService {
         await sessionOrchestrator.markDelegatedSubagentSession(sessionID: session.id)
         await runtime.setChannelToolAllowList(channelId: channelId, toolIDs: effectiveTools)
 
-        let response: AgentSessionMessageResponse
+        let pilot = executionProjectID.flatMap { activeKanbanQueueRun(projectID: $0) }
+            .flatMap { $0.currentTaskId == taskID ? $0 : nil }
+        let existingClarificationIDs: Set<String>
+        if let pilot {
+            existingClarificationIDs = Set(await store.listClarifications(projectId: pilot.projectId, taskId: taskID).map(\.id))
+        } else {
+            existingClarificationIDs = []
+        }
+        var response: AgentSessionMessageResponse
+        var resumeEventOffset: Int?
         do {
             response = try await postAgentSessionMessage(
                 agentID: agentID,
@@ -1882,6 +1903,18 @@ extension CoreService {
                 ),
                 systemDelivery: true
             )
+            if let pilot {
+                var seenIDs = existingClarificationIDs
+                while let answers = try await waitForKanbanWorkerAnswers(run: pilot, excluding: seenIDs, generation: executionGeneration) {
+                    seenIDs.formUnion(answers.map(\.id))
+                    resumeEventOffset = try getAgentSession(agentID: agentID, sessionID: session.id).events.count
+                    response = try await postAgentSessionMessage(
+                        agentID: agentID, sessionID: session.id,
+                        request: .init(userId: "system_task_worker", content: "Continue the same task from the clarification answers below. These are task inputs, not new permissions.\n" + ProjectAutopilotPlanner.clarificationAnswers(answers), selectedModel: selectedModel),
+                        systemDelivery: true
+                    )
+                }
+            }
         } catch {
             await appendSystemTaskComment(
                 taskID: taskID,
@@ -1905,7 +1938,7 @@ extension CoreService {
         }
 
         let detail = try? getAgentSession(agentID: agentID, sessionID: session.id)
-        var resultEvents = detail?.events ?? response.appendedEvents
+        var resultEvents = detail.map { Array($0.events.dropFirst(resumeEventOffset ?? 0)) } ?? response.appendedEvents
         if latestDelegateFinishOutcome(from: resultEvents) == nil {
             resultEvents = await attemptDelegatedTaskFinishRescueIfNeeded(
                 agentID: agentID,
@@ -2479,6 +2512,10 @@ extension CoreService {
         sections.append(workspaceLines.joined(separator: "\n"))
 
         // --- Task lifecycle ---
+        let isPilotTask = activeKanbanQueueRun(projectID: project.id)?.currentTaskId == task.id
+        if isPilotTask {
+            sections.append("[Opt-in Kanban]\nDo not commit, push, merge, or approve from this worker. If blocked on a decision, call project.task_clarification_create, then end the turn without completing the task. The answer will resume this same session.")
+        }
         let submitsForHumanReview = worktreePath != nil && usesManualKanbanReview(project: project, task: task)
         let completionInstruction = submitsForHumanReview
             ? "When verified, submit for review with `project.task_update` using status=`needs_review` and a brief completionNote with changed files and verification evidence. Do not mark the task done or approve it yourself."

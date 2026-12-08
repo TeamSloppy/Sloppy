@@ -11,3 +11,5 @@ This directory tracks architecture decisions for Sloppy runtime behavior.
 - [ADR 0007: Realtime Speech-to-Speech Mode](0007-realtime-speech-to-speech-mode.md)
 
 - [ADR 0011: Bind worker reuse to an explicit execution target](0011-bind-worker-reuse-to-execution-target.md)
+
+- [ADR 0014: Separate Kanban execution from publication](0014-kanban-execution-policy.md)

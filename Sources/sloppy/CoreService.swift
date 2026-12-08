@@ -334,6 +334,10 @@ public actor CoreService {
     var projectPlanningCancellations: [String: [UUID: @Sendable () -> Void]] = [:]
     var projectStopGenerations: [String: Int] = [:]
     var readyTaskPickups: Set<String> = []
+    var kanbanQueueAdmissionInProgress = false
+    var kanbanQueueTickInProgress = false
+    var kanbanQueueTickRequested = false
+    var kanbanQueueLocalLaunch: (runID: UUID, taskID: String)?
     var sessionEnvironmentOverrides: [String: [String: String]] = [:]
     var channelExtraRoots: [String: [String]] = [:]
     var channelWorkingDirectories: [String: String] = [:]

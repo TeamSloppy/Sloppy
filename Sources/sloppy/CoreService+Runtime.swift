@@ -95,6 +95,9 @@ extension CoreService {
                         await recordProjectAnalyticsFactIfNeeded(enrichedEvent)
                         await handleKanbanRuntimeEvent(enrichedEvent)
                         await handleVisorEvent(enrichedEvent)
+                        if enrichedEvent.messageType == .workerCompleted || enrichedEvent.messageType == .workerFailed {
+                            await kickKanbanQueue()
+                        }
                         await handleMemoryCheckpointRuntimeEvent(enrichedEvent)
                         await extractAndPersistTokenUsage(from: enrichedEvent)
                         await emitNotificationIfNeeded(from: enrichedEvent)

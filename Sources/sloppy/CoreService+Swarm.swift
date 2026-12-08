@@ -1089,7 +1089,9 @@ extension CoreService {
                 && finish?["synthetic"] == .bool(true) && finish?["status"] == .string("failed")
             let declaredBlocked = event.messageType == .workerFailed
                 && finish?["finished"] == .bool(true) && finish?["status"] == .string("blocked")
+            let isPilotTask = activeKanbanQueueRun(projectID: project.id)?.currentTaskId == task.id
             let preservesBlockedStatus = task.status == ProjectTaskStatus.blocked.rawValue || missingCompletion || declaredBlocked
+                || (isPilotTask && event.messageType == .workerFailed)
             var effectiveFailureNote = failureNote
             appendTaskLifecycleLog(
                 projectID: project.id,
@@ -1253,7 +1255,7 @@ extension CoreService {
                 let currentActorIsReviewer = task.stageAssignments != nil
                     ? task.activeStage == .review
                     : currentNode?.systemRole == .reviewer
-                if resolvedStatus == ProjectTaskStatus.done.rawValue, !currentActorIsReviewer {
+                if resolvedStatus == ProjectTaskStatus.done.rawValue, !currentActorIsReviewer, !isPilotTask {
                     let teamDelegate = await nextTeamHandoffDelegate(project: project, task: task)
                     completionHandoffDelegate = task.stageAssignments != nil ? teamDelegate
                         : teamDelegate ?? autopilotReviewerDelegate(project: project, task: task)

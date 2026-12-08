@@ -56,3 +56,16 @@ func projectAutopilotPlannerRejectsUnknownDependencies() throws {
         _ = try ProjectAutopilotPlanner.decode(json)
     }
 }
+
+@Test
+func projectAutopilotPlannerRejectsCyclicDependencies() {
+    let json = """
+    {"subtasks":[
+        {"id":"a","title":"A","description":"First","dependsOn":["b"]},
+        {"id":"b","title":"B","description":"Second","dependsOn":["a"]}
+    ]}
+    """
+    #expect(throws: ProjectAutopilotPlanner.PlannerError.self) {
+        _ = try ProjectAutopilotPlanner.decode(json)
+    }
+}

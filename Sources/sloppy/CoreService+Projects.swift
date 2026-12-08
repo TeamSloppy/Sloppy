@@ -1313,6 +1313,9 @@ extension CoreService {
 
         let changedBy = request.changedBy ?? "user"
         let previousStatus = project.tasks[taskIndex].status
+        defer {
+            if activeKanbanQueueRun(projectID: normalizedProject) != nil { kickKanbanQueue() }
+        }
         let oldTask = project.tasks[taskIndex]
         var task = oldTask
         let requestedCompletionNote = normalizedCompletionNote(request.completionNote)
@@ -2006,6 +2009,8 @@ extension CoreService {
 
         var promotedTasks: [ProjectTask] = []
         let now = Date()
+        let optIn = activeKanbanQueueRun(projectID: projectID)
+
 
         // Pre-compute the autopilot active count before any promotion mutations.
         // This is used to enforce sequential/assistive capacity so we do not
@@ -2019,7 +2024,8 @@ extension CoreService {
 
         for index in project.tasks.indices {
             var task = project.tasks[index]
-            guard task.status == ProjectTaskStatus.backlog.rawValue,
+            guard optIn?.taskId != task.id, optIn?.childTaskIds.contains(task.id) != true,
+                  task.status == ProjectTaskStatus.backlog.rawValue,
                   task.dependsOnTaskIds.contains(completedTaskID),
                   pickupRulesPermit(project: project, task: task),
                   taskDependenciesSatisfied(project: project, task: task)

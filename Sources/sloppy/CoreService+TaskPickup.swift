@@ -8,7 +8,9 @@ extension CoreService {
         var visited = Set<String>()
         // Generated subtasks inherit their root's admission criteria rather than
         // being rejected because the planner is their local author.
-        while candidate.createdBy == "autopilot", let parentID = candidate.parentTaskId {
+        let optedInChildren = task.createdBy == "kanban_queue" ? activeKanbanQueueRun(projectID: project.id)?.childTaskIds ?? [] : []
+        while candidate.createdBy == "autopilot" || optedInChildren.contains(candidate.id) {
+            guard let parentID = candidate.parentTaskId else { break }
             guard visited.insert(candidate.id).inserted,
                   let parent = project.tasks.first(where: { $0.id == parentID }) else { return false }
             candidate = parent
