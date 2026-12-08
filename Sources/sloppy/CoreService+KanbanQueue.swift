@@ -12,7 +12,7 @@ extension CoreService {
             switch self {
             case .occupied: "An opt-in Kanban attempt already owns the pilot slot."
             case .ineligible: "Choose a non-archived backlog or Ready execution card, or a backlog root goal for decomposition."
-            case .incompatiblePolicy: "Turn off legacy Autopilot and automatic review approval before opting in."
+            case .incompatiblePolicy: "Turn off legacy Autopilot, automatic review approval and external task sync before opting in."
             }
         }
     }
@@ -42,7 +42,9 @@ extension CoreService {
         }
         // Do not race an ordinary Ready pickup already launching in this project.
         guard !readyTaskPickups.contains(where: { $0.hasPrefix("\(projectID):") }) else { throw KanbanQueueAdmissionError.occupied }
-        let run = KanbanQueueRun(projectId: projectID, taskId: task.id, intent: request.intent)
+        var run = KanbanQueueRun(projectId: projectID, taskId: task.id, intent: request.intent)
+        run.reviewRequired = project.autopilotSettings.reviewerAgentId != nil
+            || (project.repoPath != nil && project.reviewSettings.enabled)
         try saveKanbanQueueRun(run)
         kickKanbanQueue()
         return run
@@ -61,7 +63,7 @@ extension CoreService {
         workspaceRootURL.appendingPathComponent(".sloppy/kanban-queue.json")
     }
 
-    private func readKanbanQueueHistory() throws -> [KanbanQueueRun] {
+    func readKanbanQueueHistory() throws -> [KanbanQueueRun] {
         do {
             return try JSONDecoder().decode([KanbanQueueRun].self, from: Data(contentsOf: kanbanQueueURL))
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
@@ -69,7 +71,7 @@ extension CoreService {
         }
     }
 
-    private func saveKanbanQueueRun(_ run: KanbanQueueRun) throws {
+    func saveKanbanQueueRun(_ run: KanbanQueueRun) throws {
         var history = try readKanbanQueueHistory()
         if let index = history.firstIndex(where: { $0.id == run.id }) {
             history[index] = run
@@ -90,7 +92,10 @@ extension CoreService {
     func pilotPermitsReadyPickup(project: ProjectRecord, taskID: String) -> Bool {
         do {
             let run = try readKanbanQueueHistory().first { $0.projectId == project.id && !$0.isTerminal }
-            guard let run else { return true }
+            guard let run else { return try !isReviewOnlyKanbanCard(projectID: project.id, taskID: taskID) }
+            if run.reviewRequired == true,
+               let attempt = run.executionAttempts?.last(where: { $0.taskId == taskID }),
+               attempt.state == .reserved || attempt.state == .blocked { return false }
             return run.phase == .running && run.currentTaskId == taskID && kanbanQueuePolicyPermits(project)
         } catch {
             logger.error("kanban.queue.pickup_state_unavailable", metadata: ["error": .string(error.localizedDescription)])
@@ -124,7 +129,7 @@ extension CoreService {
         }
     }
 
-    private func updateKanbanQueueRun(
+    func updateKanbanQueueRun(
         _ run: inout KanbanQueueRun, _ phase: KanbanQueueRun.Phase,
         reason: KanbanQueueRun.Reason? = nil, message: String? = nil
     ) throws {
@@ -138,7 +143,8 @@ extension CoreService {
     }
 
     func kanbanQueuePolicyPermits(_ project: ProjectRecord) -> Bool {
-        !project.autopilotSettings.enabled && !(project.reviewSettings.enabled && project.reviewSettings.approvalMode == .auto)
+        !project.autopilotSettings.enabled && !project.taskSyncSettings.enabled
+            && !(project.reviewSettings.enabled && project.reviewSettings.approvalMode == .auto)
     }
 
     private func supportsKanbanQueue(_ task: ProjectTask) -> Bool {
@@ -157,7 +163,7 @@ extension CoreService {
         }
         guard project.automaticTaskPickupEnabled, kanbanQueuePolicyPermits(project) else {
             let reason: KanbanQueueRun.Reason = project.automaticTaskPickupEnabled ? .projectPolicy : .pickupPaused
-            try updateKanbanQueueRun(&run, .waiting, reason: reason, message: "Enable Ready pickup, with legacy Autopilot and automatic approval off, to continue.")
+            try updateKanbanQueueRun(&run, .waiting, reason: reason, message: "Enable Ready pickup, with legacy Autopilot, automatic approval and external task sync off, to continue.")
             return
         }
         guard pickupRulesPermit(project: project, task: root) else {
@@ -203,6 +209,10 @@ extension CoreService {
         let workers = await runtime.workerSnapshots()
         let picked = workers.filter { $0.status == .running || $0.status == .queued || $0.status == .waitingInput }
         let candidateIDs = Set(candidates.map(\.id))
+        if run.reviewRequired == true,
+           let currentID = run.currentTaskId, let current = tasksByID[currentID], candidateIDs.contains(currentID),
+           current.statusValue != .blocked, current.statusValue != .cancelled,
+           try await reconcileKanbanReview(&run, project: &project, task: current) { return }
         if let currentID = run.currentTaskId, let current = tasksByID[currentID],
            current.status == ProjectTaskStatus.inProgress.rawValue || current.status == ProjectTaskStatus.waitingInput.rawValue,
            kanbanQueueLocalLaunch?.runID != run.id || kanbanQueueLocalLaunch?.taskID != currentID,
@@ -266,6 +276,17 @@ extension CoreService {
             return
         }
         run.executorAgentId = agentID
+        if run.reviewRequired == true {
+            let reviewerID = project.autopilotSettings.reviewerAgentId
+            guard project.repoPath != nil, project.reviewSettings.enabled,
+                  (try? getAgent(id: agentID))?.runtime.type == .native,
+                  let reviewerID, reviewerID != agentID, (try? getAgent(id: reviewerID))?.runtime.type == .native,
+                  run.reviewerAgentId == nil || run.reviewerAgentId == reviewerID else {
+                try updateKanbanQueueRun(&run, .waiting, reason: .reviewer, message: "Independent review needs a local Git worktree and a separate native reviewer agent. Check the project's reviewer and worktree settings.")
+                return
+            }
+            run.reviewerAgentId = reviewerID
+        }
 
         if candidates.isEmpty {
             try await decomposeKanbanQueueRoot(&run, project: project, root: root, actorID: delegation.actorID)
@@ -346,7 +367,7 @@ extension CoreService {
         }
     }
 
-    private func setKanbanQueueTaskStatus(project: inout ProjectRecord, taskID: String, status: ProjectTaskStatus) async {
+    func setKanbanQueueTaskStatus(project: inout ProjectRecord, taskID: String, status: ProjectTaskStatus) async {
         guard let index = project.tasks.firstIndex(where: { $0.id == taskID }) else { return }
         let prior = project.tasks[index].status
         project.tasks[index].status = status.rawValue

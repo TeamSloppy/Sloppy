@@ -96,8 +96,8 @@ public extension RuntimeSystem {
     }
 
     /// Creates worker and attaches it to channel tracking.
-    func createWorker(spec: WorkerTaskSpec, autoStart: Bool = true) async -> String {
-        let workerId = await workers.spawn(spec: spec, autoStart: autoStart)
+    func createWorker(spec: WorkerTaskSpec, autoStart: Bool = true, workerId: String = UUID().uuidString) async -> String {
+        let workerId = await workers.spawn(spec: spec, autoStart: autoStart, workerId: workerId)
         await channels.attachWorker(channelId: spec.channelId, workerId: workerId)
         return workerId
     }

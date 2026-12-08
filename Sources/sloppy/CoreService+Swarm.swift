@@ -1080,6 +1080,7 @@ extension CoreService {
                 continue
             }
 
+            if isJournaledKanbanWorker(projectID: project.id, taskID: taskID, workerID: event.workerId) { return }
             var task = project.tasks[taskIndex]
             guard task.status != ProjectTaskStatus.cancelled.rawValue else { continue }
             // An explicit block (including missing delegated completion) needs

@@ -9,6 +9,7 @@ enum GitWorktreeError: Error, LocalizedError {
     case mergeConflict(String)
     case commandFailed(Int32, String)
     case commandTimedOut
+    case patchTooLarge
     case invalidPath
 
     var errorDescription: String? {
@@ -27,6 +28,8 @@ enum GitWorktreeError: Error, LocalizedError {
             return "Git command failed (exit \(code)): \(output)"
         case .commandTimedOut:
             return "Git command timed out"
+        case .patchTooLarge:
+            return "The complete task patch exceeds the review size limit"
         case .invalidPath:
             return "Invalid repository path"
         }
@@ -336,7 +339,7 @@ struct GitWorktreeService: Sendable {
         return !output.isEmpty
     }
 
-    func taskCheckoutPatch(worktreePath: String, baseBranch: String, maxBytes: Int) async throws -> String {
+    func taskCheckoutPatch(worktreePath: String, baseBranch: String, maxBytes: Int, requireComplete: Bool = false) async throws -> String {
         let base = try await resolveRevision(repoPath: worktreePath, reference: baseBranch)
         let (baseCode, mergeBase) = try await runGit(args: ["merge-base", base, "HEAD"], cwd: worktreePath)
         guard baseCode == 0 else { throw GitWorktreeError.commandFailed(baseCode, mergeBase) }
@@ -372,6 +375,7 @@ struct GitWorktreeService: Sendable {
                 patch += addition
             }
         }
+        if requireComplete && patch.utf8.count >= maxBytes { throw GitWorktreeError.patchTooLarge }
         return Self.truncateUTF8(patch, maxBytes: maxBytes).0
     }
 

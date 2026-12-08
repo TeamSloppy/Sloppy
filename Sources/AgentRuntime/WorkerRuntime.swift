@@ -171,8 +171,8 @@ public actor WorkerRuntime {
     }
 
     /// Creates worker state and optionally starts execution.
-    public func spawn(spec: WorkerTaskSpec, autoStart: Bool = true) async -> String {
-        let workerId = UUID().uuidString
+    public func spawn(spec: WorkerTaskSpec, autoStart: Bool = true, workerId: String = UUID().uuidString) async -> String {
+        guard workers[workerId] == nil else { return workerId }
         let now = Date()
         workers[workerId] = WorkerState(
             spec: spec,

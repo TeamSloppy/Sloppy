@@ -1319,6 +1319,11 @@ extension CoreService {
         let oldTask = project.tasks[taskIndex]
         var task = oldTask
         let requestedCompletionNote = normalizedCompletionNote(request.completionNote)
+        if let status = request.status, try normalizeTaskStatus(status) == ProjectTaskStatus.done.rawValue,
+           let run = activeKanbanQueueRun(projectID: normalizedProject), run.reviewRequired == true,
+           run.taskId == task.id || run.childTaskIds.contains(task.id) {
+            throw ProjectError.conflict
+        }
         if let status = request.status,
            try normalizeTaskStatus(status) == ProjectTaskStatus.done.rawValue,
            requiresCompletionConfirmation(changedBy: changedBy) {

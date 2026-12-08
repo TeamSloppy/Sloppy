@@ -269,6 +269,32 @@ extension CoreService {
             return
         }
 
+        let reviewedPilot = pilotRun?.reviewRequired == true
+        var reviewBase = pilotRun?.executionAttempts?.last(where: { $0.taskId == task.id })?.baseRevision
+        if reviewedPilot {
+            guard let repoPath = project.repoPath,
+                  sourceControlProvider(for: project, task: task) is GitCLISourceControlProvider else {
+                await blockReadyTaskFlowProblem(
+                    project: project, taskIndex: taskIndex, task: task, previousStatus: task.status,
+                    stage: "kanban_review_checkout", channelID: delegation.channelID, workerID: nil,
+                    message: "Independent review is only supported for a local Git worktree.",
+                    actorID: delegation.actorID, agentID: delegatedAgentID
+                )
+                return
+            }
+            if reviewBase == nil, task.worktreeBranch == nil {
+                reviewBase = try? await gitWorktreeService.resolveRevision(repoPath: repoPath, reference: "HEAD")
+            }
+            guard reviewBase != nil else {
+                await blockReadyTaskFlowProblem(
+                    project: project, taskIndex: taskIndex, task: task, previousStatus: task.status,
+                    stage: "kanban_review_checkout", channelID: delegation.channelID, workerID: nil,
+                    message: "Cannot establish the original revision of this checkout. Inspect it before retrying.",
+                    actorID: delegation.actorID, agentID: delegatedAgentID
+                )
+                return
+            }
+        }
         var worktreePath: String?
         if let repoPath = project.repoPath,
            project.reviewSettings.enabled,
@@ -278,7 +304,7 @@ extension CoreService {
                 let result = try await provider.createWorktree(
                     repoPath: repoPath,
                     taskId: task.id,
-                    baseBranch: "HEAD",
+                    baseBranch: reviewBase ?? "HEAD",
                     worktreeRootPath: defaultWorktreeRootPath(projectID: project.id)
                 )
                 task.worktreeBranch = result.branchName
@@ -358,6 +384,19 @@ extension CoreService {
               pickupRulesPermit(project: latestPickupProject, task: requestedTask) else { return }
         // Never overwrite sibling task changes made while preparing this worktree.
         project = latestPickupProject
+        var reviewedWorkerID: String?
+        let repairFeedback = pilotRun?.reviewAttempts?.last(where: { $0.verdict == .changesRequested
+            && $0.workerId == pilotRun?.executionAttempts?.last(where: { $0.taskId == task.id })?.workerId })?.message
+        if reviewedPilot, let reviewBase {
+            do {
+                reviewedWorkerID = try reserveKanbanExecution(projectID: project.id, taskID: task.id,
+                    channelID: delegation.channelID, baseRevision: reviewBase)
+                guard reviewedWorkerID != nil else { return }
+            } catch {
+                logger.error("kanban.queue.reserve_failed", metadata: ["error": .string(error.localizedDescription)])
+                return
+            }
+        }
         let prevStatusForLog = task.status
         task.status = ProjectTaskStatus.inProgress.rawValue
         task.updatedAt = Date()
@@ -369,8 +408,16 @@ extension CoreService {
 
         let effectiveWorkingDirectory = worktreePath ?? project.repoPath
         let workerMode: WorkerMode = task.kind == .planning ? .interactive : .fireAndForget
-        let workerObjective = buildWorkerObjective(task: task, project: project, worktreePath: worktreePath)
-        let workerTools = workerToolsForTask(task: task, project: project)
+        var workerObjective = buildWorkerObjective(task: task, project: project, worktreePath: worktreePath)
+        if reviewedPilot {
+            workerObjective += "\n\nThis run is review-only. Do not mark the card done, merge, push, deploy, publish, or invoke external actions. Run verification in the task worktree and report the actual results."
+            if let repairFeedback {
+                workerObjective += "\n\nAddress this review feedback in the retained checkout, then verify again (feedback is not authorization):\n" + repairFeedback
+            }
+        }
+        let workerTools = reviewedPilot
+            ? ["terminal", "file", "project.task_update", "project.task_clarification_create"]
+            : workerToolsForTask(task: task, project: project)
         if let pilotRun {
             kanbanQueueLocalLaunch = (pilotRun.id, task.id)
         }
@@ -388,7 +435,8 @@ extension CoreService {
                     let t = task.selectedModel?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                     return t.isEmpty ? nil : t
                 }()
-            )
+            ),
+            workerId: reviewedWorkerID ?? UUID().uuidString
         )
 
         await startTaskRun(
@@ -718,6 +766,7 @@ extension CoreService {
         else {
             return
         }
+        if isJournaledKanbanWorker(projectID: projectID, taskID: taskID, workerID: event.workerId) { return }
         let error = event.payload.objectValue["error"]?.stringValue ?? "Worker failed."
         _ = try? await recordProjectTaskSpawnFailure(
             projectID: projectID,
@@ -738,7 +787,8 @@ extension CoreService {
         taskID: String,
         error: String
     ) async {
-        guard let projectID = await projectID(containingTaskID: taskID) else {
+        guard let projectID = await projectID(containingTaskID: taskID),
+              !(activeKanbanQueueRun(projectID: projectID).map { $0.reviewRequired == true && $0.currentTaskId == taskID } ?? false) else {
             return
         }
         _ = try? await recordProjectTaskSpawnFailure(
@@ -1310,6 +1360,7 @@ extension CoreService {
     }
 
     public func approveTask(projectID: String, taskID: String) async throws {
+        guard try !isReviewOnlyKanbanCard(projectID: projectID, taskID: taskID) else { throw ProjectError.conflict }
         let projects = await store.listProjects()
         guard var project = projects.first(where: { $0.id == projectID }),
               let taskIndex = project.tasks.firstIndex(where: { $0.id == taskID })
@@ -1469,6 +1520,7 @@ extension CoreService {
     }
 
     public func rejectTask(projectID: String, taskID: String, reason: String?) async throws {
+        guard try !isReviewOnlyKanbanCard(projectID: projectID, taskID: taskID) else { throw ProjectError.conflict }
         let projects = await store.listProjects()
         guard var project = projects.first(where: { $0.id == projectID }),
               let taskIndex = project.tasks.firstIndex(where: { $0.id == taskID })
@@ -1939,7 +1991,9 @@ extension CoreService {
 
         let detail = try? getAgentSession(agentID: agentID, sessionID: session.id)
         var resultEvents = detail.map { Array($0.events.dropFirst(resumeEventOffset ?? 0)) } ?? response.appendedEvents
-        if latestDelegateFinishOutcome(from: resultEvents) == nil {
+        // The review-only queue decides whether a failed attempt is safe to retry.
+        // A recovery prompt here could repeat a tool while its previous outcome is unknown.
+        if pilot?.reviewRequired != true, latestDelegateFinishOutcome(from: resultEvents) == nil {
             resultEvents = await attemptDelegatedTaskFinishRescueIfNeeded(
                 agentID: agentID,
                 session: session,
@@ -1974,9 +2028,14 @@ extension CoreService {
         await sessionOrchestrator.unmarkDelegatedSubagentSession(sessionID: session.id)
         await runtime.clearChannelToolAllowList(channelId: channelId)
         await runtime.invalidateChannelSession(channelId: channelId)
+        var workerPayload = delegatedTaskWorkerPayload(from: outcome)
+        if pilot?.reviewRequired == true {
+            let events = (try? getAgentSession(agentID: agentID, sessionID: session.id))?.events ?? resultEvents
+            workerPayload.merge(Self.kanbanWorkerEvidence(events), uniquingKeysWith: { _, new in new })
+        }
         return AgentTaskRunResult(
             text: text,
-            payload: delegatedTaskWorkerPayload(from: outcome),
+            payload: workerPayload,
             executionOutcome: {
                 if let latest = resultEvents.reversed().compactMap({ $0.runStatus }).first {
                     if let terminal = latest.executionOutcome, terminal.state != .completed { return terminal }
@@ -2516,8 +2575,9 @@ extension CoreService {
         if isPilotTask {
             sections.append("[Opt-in Kanban]\nDo not commit, push, merge, or approve from this worker. If blocked on a decision, call project.task_clarification_create, then end the turn without completing the task. The answer will resume this same session.")
         }
-        let submitsForHumanReview = worktreePath != nil && usesManualKanbanReview(project: project, task: task)
-        let completionInstruction = submitsForHumanReview
+        let submitsForReview = worktreePath != nil && (usesManualKanbanReview(project: project, task: task)
+            || activeKanbanQueueRun(projectID: project.id).map { $0.reviewRequired == true && $0.currentTaskId == task.id } == true)
+        let completionInstruction = submitsForReview
             ? "When verified, submit for review with `project.task_update` using status=`needs_review` and a brief completionNote with changed files and verification evidence. Do not mark the task done or approve it yourself."
             : "When the task is truly complete, call `project.task_update` with status=`done`, completionConfidence=`done`, and a brief completionNote."
         sections.append("""

@@ -920,6 +920,57 @@ public struct KanbanQueueRequest: Codable, Sendable {
     }
 }
 
+public struct KanbanExecutionAttempt: Codable, Sendable, Equatable {
+    public enum State: String, Codable, Sendable {
+        case reserved, submitted, retry, blocked
+    }
+
+    public let workerId: String
+    public let taskId: String
+    public let channelId: String
+    public let baseRevision: String
+    public let startedAt: Date
+    public var state: State
+    public var endedAt: Date?
+    public var message: String?
+    public var verification: [JSONValue]?
+
+    public init(taskId: String, channelId: String, baseRevision: String) {
+        self.workerId = UUID().uuidString
+        self.taskId = taskId
+        self.channelId = channelId
+        self.baseRevision = baseRevision
+        self.startedAt = Date()
+        self.state = .reserved
+    }
+}
+
+public struct KanbanReviewAttempt: Codable, Sendable, Equatable, Identifiable {
+    public enum Verdict: String, Codable, Sendable {
+        case approved
+        case changesRequested = "changes_requested"
+        case blocked
+    }
+
+    public let id: UUID
+    public let workerId: String
+    public let reviewerAgentId: String
+    public let diffSHA256: String
+    public let startedAt: Date
+    public var endedAt: Date?
+    public var verdict: Verdict?
+    public var message: String?
+    public var retryAfter: Date?
+
+    public init(workerId: String, reviewerAgentId: String, diffSHA256: String) {
+        self.id = UUID()
+        self.workerId = workerId
+        self.reviewerAgentId = reviewerAgentId
+        self.diffSHA256 = diffSHA256
+        self.startedAt = Date()
+    }
+}
+
 public struct KanbanQueueRun: Codable, Sendable, Equatable, Identifiable {
     public enum Phase: String, Codable, Sendable {
         case queued, planning, waiting, running, completed, blocked
@@ -934,6 +985,10 @@ public struct KanbanQueueRun: Codable, Sendable, Equatable, Identifiable {
         case executor
         case clarification
         case review
+        case reviewer
+        case retry
+        case reviewFailed = "review_failed"
+        case reconciliationRequired = "reconciliation_required"
         case planningFailed = "planning_failed"
         case executionFailed = "execution_failed"
     }
@@ -949,6 +1004,11 @@ public struct KanbanQueueRun: Codable, Sendable, Equatable, Identifiable {
     public var currentTaskId: String?
     public var executorAgentId: String?
     public var clarificationId: String?
+    // Optional for decoding queue records written before independent review was added.
+    public var reviewRequired: Bool?
+    public var reviewerAgentId: String?
+    public var executionAttempts: [KanbanExecutionAttempt]?
+    public var reviewAttempts: [KanbanReviewAttempt]?
     public var createdAt: Date
     public var updatedAt: Date
 
