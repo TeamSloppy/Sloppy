@@ -3,6 +3,19 @@ import Foundation
 public enum AgentRuntimeType: String, Codable, Sendable, Equatable {
     case native
     case acp
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let value = try container.decode(String.self)
+        if let type = Self(rawValue: value) {
+            self = type
+        } else if value.wholeMatch(of: /native_v[1-9][0-9]*/) != nil {
+            // Older builds stored the native engine version in the runtime type.
+            self = .native
+        } else {
+            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unknown agent runtime type: \(value)")
+        }
+    }
 }
 
 public struct AgentRuntimeConfig: Codable, Sendable, Equatable {

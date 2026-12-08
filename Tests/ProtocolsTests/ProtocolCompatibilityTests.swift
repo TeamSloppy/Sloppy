@@ -32,6 +32,31 @@ func agentRuntimeConfigDecodesMissingSharedMemoryAsEnabled() throws {
     #expect(config.sharedMemoryEnabled == true)
 }
 
+@Test(arguments: ["native_v2", "native_v8"])
+func agentRuntimeConfigDecodesLegacyNativeType(_ type: String) throws {
+    let json = Data("""
+    {
+        "type": "\(type)",
+        "storageRuntimeType": "native",
+        "nativeEngine": "legacy",
+        "sharedMemoryEnabled": false
+    }
+    """.utf8)
+    let config = try JSONDecoder().decode(AgentRuntimeConfig.self, from: json)
+
+    #expect(config == AgentRuntimeConfig(type: .native, sharedMemoryEnabled: false))
+    #expect(try JSONEncoder().encode(config.type) == Data(#""native""#.utf8))
+}
+
+@Test
+func agentRuntimeConfigRejectsUnknownRuntimeType() {
+    let json = Data(#"{"type":"native_vunknown"}"#.utf8)
+
+    #expect(throws: DecodingError.self) {
+        try JSONDecoder().decode(AgentRuntimeConfig.self, from: json)
+    }
+}
+
 @Test
 func envelopeDecodesWithUnknownFields() throws {
     // Given: JSON with extra fields not defined in EventEnvelope
