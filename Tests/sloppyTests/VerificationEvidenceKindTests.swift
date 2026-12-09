@@ -3,6 +3,13 @@ import Testing
 @testable import sloppy
 
 @Test
+func verificationKindRecognizesDirectNamedMakeTestTargets() {
+    #expect(AgentSessionOrchestrator.verificationKind(command: "make", arguments: ["test-second"]) == .test)
+    #expect(AgentSessionOrchestrator.verificationKind(command: "make", arguments: ["test-"]) == nil)
+    #expect(AgentSessionOrchestrator.verificationKind(command: "make", arguments: ["test-second", "-n"]) == nil)
+}
+
+@Test
 func verificationKindRecognizesScriptAndTestRunners() {
     typealias Kind = SessionVerificationEvidenceKind
     func kind(_ command: String, _ args: [String]) -> Kind? {

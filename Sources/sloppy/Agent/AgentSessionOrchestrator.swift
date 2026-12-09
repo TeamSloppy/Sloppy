@@ -2832,6 +2832,11 @@ actor AgentSessionOrchestrator {
             if tasks.contains(where: { $0 == "run" }) { return .run }
             return nil
         case "make":
+            // Recognize a single named test target, not dry-run or multi-target invocations.
+            if arguments.count == 1, first.hasPrefix("test-"),
+               first.dropFirst(5).range(of: "^[a-z0-9][a-z0-9_-]*$", options: .regularExpression) != nil {
+                return .test
+            }
             switch first {
             case "test", "check": return .test
             case "build", "all", "": return .build

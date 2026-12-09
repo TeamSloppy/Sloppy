@@ -1,3 +1,4 @@
+import { TaskQueuePanel } from "./TaskQueuePanel";
 import { TaskStageAssignmentsEditor } from "./TaskStageAssignmentsEditor";
 import React, { useState, useRef, useEffect, useCallback, useMemo, forwardRef } from "react";
 import { createPortal } from "react-dom";
@@ -2051,6 +2052,7 @@ export function TaskDetailView({
                             </LinkedMarkdown>
                         </div>
                     )}
+                    <TaskQueuePanel key={JSON.stringify([project.id, task.id])} project={project} task={task} dirty={isDirty} />
                     {attachments.length > 0 ? (
                         <div className="td-attachments">
                             {attachments.map((attachment, index) => (

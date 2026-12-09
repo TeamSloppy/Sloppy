@@ -1066,3 +1066,24 @@ func actorBoardNodeWithReviewerRolePersists() async throws {
     #expect(savedNode.systemRole == .reviewer)
     #expect(savedNode.displayName == "Code Reviewer")
 }
+
+@Test
+func reviewedKanbanWorkerFinalizesThroughDelegateOnly() async throws {
+    let service = CoreService(config: .test, persistenceBuilder: InMemoryCorePersistenceBuilder())
+    let task = ProjectTask(id: "reviewed-pilot", title: "Edit fixture", description: "", priority: "medium", status: "in_progress")
+    let project = ProjectRecord(id: "reviewed-pilot", name: "Pilot", description: "", channels: [], tasks: [task], autopilotSettings: .init(enabled: false))
+    var run = KanbanQueueRun(projectId: project.id, taskId: task.id, intent: .execute)
+    run.phase = .running
+    run.reviewRequired = true
+    run.currentTaskId = task.id
+    try await service.saveKanbanQueueRun(run)
+    await service.store.saveProject(project)
+
+    let objective = await service.buildWorkerObjective(task: task, project: project, worktreePath: "/tmp/pilot")
+    let rescue = await service.delegatedTaskFinalizationInstruction(taskID: task.id)
+    for instruction in [objective, rescue] {
+        #expect(instruction.contains("agent_delegate.finish"))
+        #expect(!instruction.contains("status=`needs_review`"))
+        #expect(!instruction.contains("status=`done`"))
+    }
+}

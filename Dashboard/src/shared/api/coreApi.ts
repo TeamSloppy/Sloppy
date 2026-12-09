@@ -3557,3 +3557,25 @@ export async function submitAgentUIAction(agentId: string, sessionId: string, su
   if (!response.ok) throw Object.assign(new Error(formatHttpError(response.status, response.data)), { status: response.status });
   return response.data;
 }
+
+export type KanbanQueueIntent = "execute" | "decompose";
+export interface KanbanQueueRun {
+  id: string;
+  intent: KanbanQueueIntent;
+  phase: "queued" | "planning" | "waiting" | "running" | "completed" | "blocked";
+  reason?: string;
+  message?: string;
+}
+
+export async function requestTaskQueue(projectId: string, taskId: string, options: {
+  intent?: KanbanQueueIntent;
+  signal?: AbortSignal;
+} = {}): Promise<KanbanQueueRun | null> {
+  const path = `/v1/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}/queue`;
+  const response = await requestJson<KanbanQueueRun & { error?: string }>({
+    path, signal: options.signal, body: options.intent ? { intent: options.intent } : undefined
+  });
+  if (!options.intent && response.status === 404 && response.data?.error === "project_not_found") return null;
+  if (!response.ok || !response.data?.id) throw new Error(formatHttpError(response.status, response.data));
+  return response.data;
+}

@@ -296,6 +296,7 @@ extension CoreService {
             }
         }
         var worktreePath: String?
+        var createdLocalCheckout: GitWorktreeResult?
         if let repoPath = project.repoPath,
            project.reviewSettings.enabled,
            task.worktreeBranch == nil {
@@ -310,6 +311,9 @@ extension CoreService {
                 task.worktreeBranch = result.branchName
                 task.sourceControlProviderId = provider.id
                 worktreePath = result.worktreePath
+                if provider is GitCLISourceControlProvider {
+                    createdLocalCheckout = GitWorktreeResult(worktreePath: result.worktreePath, branchName: result.branchName)
+                }
             } catch {
                 guard pickupGeneration == projectStopGenerations[projectID, default: 0] else { return }
                 let failureMessage = "Worktree creation failed: \(error.localizedDescription). Task blocked before worker launch; any existing checkout was preserved."
@@ -381,7 +385,14 @@ extension CoreService {
               pilotRun?.id == activeKanbanQueueRun(projectID: projectID)?.id,
               pilotPermitsReadyPickup(project: latestPickupProject, taskID: taskID),
               taskDependenciesSatisfied(project: latestPickupProject, task: requestedTask),
-              pickupRulesPermit(project: latestPickupProject, task: requestedTask) else { return }
+              pickupRulesPermit(project: latestPickupProject, task: requestedTask) else {
+            // No worker has received this checkout. Discard only the clean checkout
+            // created by this pickup; never delete existing or dirty worktrees.
+            if let repoPath = project.repoPath, let checkout = createdLocalCheckout {
+                await discardUnassignedGitCheckout(repoPath: repoPath, checkout: checkout, projectID: projectID, taskID: taskID)
+            }
+            return
+        }
         // Never overwrite sibling task changes made while preparing this worktree.
         project = latestPickupProject
         var reviewedWorkerID: String?
@@ -410,7 +421,7 @@ extension CoreService {
         let workerMode: WorkerMode = task.kind == .planning ? .interactive : .fireAndForget
         var workerObjective = buildWorkerObjective(task: task, project: project, worktreePath: worktreePath)
         if reviewedPilot {
-            workerObjective += "\n\nThis run is review-only. Do not mark the card done, merge, push, deploy, publish, or invoke external actions. Run verification in the task worktree and report the actual results."
+            workerObjective += "\n\nThis run is review-only. Do not mark the card done, merge, push, deploy, publish, or invoke external actions. Run each verification command directly as its own runtime.exec call in the task worktree (command and argument array, no shell wrapper); otherwise Core may not have evidence for review. Complete only this card. Core already gates dependencies: do not query the board via CLI or inspect sibling worktrees."
             if let repairFeedback {
                 workerObjective += "\n\nAddress this review feedback in the retained checkout, then verify again (feedback is not authorization):\n" + repairFeedback
             }
@@ -1109,6 +1120,19 @@ extension CoreService {
                 "message": .string(message)
             ]
         )
+    }
+
+    func discardUnassignedGitCheckout(repoPath: String, checkout: GitWorktreeResult, projectID: String, taskID: String) async {
+        do {
+            guard try await gitWorktreeService.taskCheckoutMatches(
+                repoPath: repoPath, worktreePath: checkout.worktreePath, branchName: checkout.branchName
+            ), await store.project(id: projectID)?.tasks.first(where: { $0.id == taskID })?.worktreeBranch == nil else { return }
+            try await gitWorktreeService.removeWorktree(repoPath: repoPath, worktreePath: checkout.worktreePath)
+        } catch {
+            logger.warning("kanban.pickup.unassigned_checkout_preserved", metadata: [
+                "project_id": .string(projectID), "task_id": .string(taskID), "error": .string(error.localizedDescription)
+            ])
+        }
     }
 
     func blockReadyTaskFlowProblem(
@@ -2048,6 +2072,10 @@ extension CoreService {
 
     func delegatedTaskFinalizationInstruction(taskID: String) async -> String {
         if let projectID = await projectID(containingTaskID: taskID),
+           activeKanbanQueueRun(projectID: projectID).map({ $0.reviewRequired == true && $0.currentTaskId == taskID }) == true {
+            return "Report changed files and verification evidence via `agent_delegate.finish` with status=`completed` if verified. Core submits for review; do not call `project.task_update` or `session.complete`."
+        }
+        if let projectID = await projectID(containingTaskID: taskID),
            let project = await store.project(id: projectID),
            let task = project.tasks.first(where: { $0.id == taskID }),
            task.worktreeBranch != nil, usesManualKanbanReview(project: project, task: task) {
@@ -2575,11 +2603,17 @@ extension CoreService {
         if isPilotTask {
             sections.append("[Opt-in Kanban]\nDo not commit, push, merge, or approve from this worker. If blocked on a decision, call project.task_clarification_create, then end the turn without completing the task. The answer will resume this same session.")
         }
-        let submitsForReview = worktreePath != nil && (usesManualKanbanReview(project: project, task: task)
-            || activeKanbanQueueRun(projectID: project.id).map { $0.reviewRequired == true && $0.currentTaskId == task.id } == true)
-        let completionInstruction = submitsForReview
-            ? "When verified, submit for review with `project.task_update` using status=`needs_review` and a brief completionNote with changed files and verification evidence. Do not mark the task done or approve it yourself."
-            : "When the task is truly complete, call `project.task_update` with status=`done`, completionConfidence=`done`, and a brief completionNote."
+        let reviewedPilot = activeKanbanQueueRun(projectID: project.id).map {
+            $0.reviewRequired == true && $0.currentTaskId == task.id
+        } == true
+        let completionInstruction: String
+        if reviewedPilot {
+            completionInstruction = "When verified, call `agent_delegate.finish` with status=`completed` and a summary of changed files and actual checks. Core submits the result for review. Do not call `project.task_update` or `session.complete` for handoff."
+        } else if worktreePath != nil && usesManualKanbanReview(project: project, task: task) {
+            completionInstruction = "When verified, submit for review with `project.task_update` using status=`needs_review` and a brief completionNote with changed files and verification evidence. Do not mark the task done or approve it yourself."
+        } else {
+            completionInstruction = "When the task is truly complete, call `project.task_update` with status=`done`, completionConfidence=`done`, and a brief completionNote."
+        }
         sections.append("""
         [Task lifecycle]
         Tasks move through these statuses:

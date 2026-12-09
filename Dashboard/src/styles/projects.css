@@ -7093,3 +7093,35 @@ body.task-side-view-resizing {
   opacity: 0.6;
   cursor: wait;
 }
+
+.td-queue {
+  display: grid;
+  gap: 8px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.td-queue h3,
+.td-queue p {
+  margin: 0;
+  font-size: 13px;
+}
+
+.td-queue p { color: var(--muted); }
+.td-queue p.td-queue-error { color: var(--danger); }
+.td-queue-status strong { color: var(--text); }
+.td-queue-status span { display: block; margin-top: 4px; }
+.td-queue-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.td-queue-actions button {
+  padding: 6px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--control-radius);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.td-queue-actions button:hover:not(:disabled) { background: var(--surface-3); }
+.td-queue-actions button:focus-visible { outline: 2px solid var(--settings-focus); outline-offset: 2px; }
+.td-queue-actions button:disabled { opacity: 0.5; cursor: not-allowed; }
