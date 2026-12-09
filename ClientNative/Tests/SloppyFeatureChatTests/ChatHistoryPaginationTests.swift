@@ -56,7 +56,7 @@ struct ChatHistoryPaginationTests {
         print("SUGGESTION_HTTP_FIXTURE immediateFeedback=\(feedback) resultReady=\(start.duration(to: .now)) requests=\(fixture.server.commandCount), includes controlled 40ms hold; no production speedup claim")
     }
 
-    @Test func initialLoadIsBoundedAndReadyDoesNotDuplicateIt() async throws {
+    @Test func initialLoadIsBoundedAndReadyCoalescesBehindIt() async throws {
         let fixture = try await HistoryFixture.make(holdsLatest: true)
         defer { fixture.finish() }
         fixture.model.pickSession(.init(id: "one", agentId: "agent", title: "One"))
@@ -70,6 +70,7 @@ struct ChatHistoryPaginationTests {
         #expect(fixture.model.transcript.messages.count == 64)
         #expect(fixture.model.transcript.messages.first?.id == "msg-128")
         #expect(fixture.model.hasEarlierTranscriptMessages)
+        try await fixture.wait { fixture.server.latestCount == 2 && fixture.model.hydrationTask == nil }
         #expect(fixture.server.queries.allSatisfy { $0["eventLimit"] == "64" })
     }
 

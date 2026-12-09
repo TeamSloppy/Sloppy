@@ -14,6 +14,40 @@ import Testing
 @Suite("Project new chat", .serialized)
 @MainActor
 struct ProjectNewChatTests {
+    @Test func sidebarReplacementAndTabCloseReleaseTheOutgoingChat() async throws {
+        let agent = APIAgentRecord(id: "agent", displayName: "Agent")
+        let a = ChatSessionSummary(id: "a", agentId: agent.id, title: "A")
+        let b = ChatSessionSummary(id: "b", agentId: agent.id, title: "B")
+        let fixture = SidebarLongChatFixture(agents: [agent], sessions: [a, b])
+        let settings = ClientSettings()
+        let previous = (settings.lastAgentId, settings.lastProjectId, settings.lastSessionId)
+        defer {
+            settings.lastAgentId = previous.0; settings.lastProjectId = previous.1; settings.lastSessionId = previous.2
+        }
+        let model = MainViewModel(endpoint: fixture.api.endpoint, settings: settings,
+            connectionMonitor: ConnectionMonitor(baseURL: fixture.api.baseURL), cacheStore: ClientCacheStore(path: ":memory:"),
+            apiClient: fixture.api, responseNotificationScheduler: NewChatNotifications(),
+            onOpenSettings: { _ in }, onOpenWorkspace: {})
+        defer { for state in model.tabStates.values { state.chatState?.viewModel.closeSession() } }
+        var previousChat: ChatScreenViewModel?
+        for summary in [a, b, a, b] {
+            model.openSessionChatTab(summary)
+            #expect(previousChat?.selectedSessionId == nil)
+            #expect(previousChat?.streamTask == nil)
+            let id = try #require(model.selectedTabID)
+            let chat = try #require(model.tabStates[id]?.chatState?.viewModel)
+            await chat.waitForInitialData()
+            for _ in 0..<100 where chat.streamTask == nil { try await Task.sleep(for: .milliseconds(10)) }
+            #expect(chat.selectedSessionId == summary.id)
+            _ = try #require(chat.streamTask)
+            previousChat = chat
+        }
+        let closingTask = try #require(previousChat?.streamTask)
+        model.closeTab(try #require(model.selectedTabID))
+        #expect(closingTask.isCancelled)
+        #expect(previousChat?.selectedSessionId == nil)
+    }
+
     @Test(arguments: [false, true])
     func repeatedNewChatsPreserveExistingHistoryAndDrafts(switchBeforeBootstrap: Bool) async throws {
         let agent = APIAgentRecord(id: "agent", displayName: "Agent")
@@ -72,7 +106,7 @@ struct ProjectNewChatTests {
         #expect(second.composerDraft.text == "First draft")
         #expect(first.composerDraft.text == "First draft")
         #expect(original.composerDraft.text == "Unsent original")
-        #expect(original.selectedSessionId == existing.id)
+        #expect(original.selectedSessionId == nil) // The replaced presentation is detached.
         #expect(fixture.posts.count == initialPosts)
         let other = APIProjectRecord(id: "other", name: "Other", actors: [agent.id])
         first.projects = [project, other]

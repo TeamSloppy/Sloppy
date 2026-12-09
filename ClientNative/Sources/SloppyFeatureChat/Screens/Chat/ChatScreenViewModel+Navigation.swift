@@ -155,7 +155,9 @@ extension ChatScreenViewModel {
             agentId: agent.id
         )
         requestTranscriptScrollToEnd()
+        let generation = hydrationGeneration
         Task { @MainActor in
+            guard generation == hydrationGeneration else { return }
             await connectToSession(agentId: agent.id, sessionId: sessionId)
         }
     }

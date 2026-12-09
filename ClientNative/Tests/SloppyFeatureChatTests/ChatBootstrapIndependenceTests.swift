@@ -49,6 +49,39 @@ struct ChatBootstrapIndependenceTests {
         #expect(Set(model.sessionCatalog.map(\.id)) == ["fast-chat", slowStatus == 200 ? "slow-chat" : "cached-slow"])
     }
 
+    @Test func explicitChatOpensBeforeItsAgentCatalogReturns() async throws {
+        let gate = CatalogGate.shared
+        gate.reset(status: 200)
+        defer { gate.release() }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [CatalogGateURLProtocol.self]
+        let api = SloppyAPIClient(baseURL: URL(string: "http://catalog.invalid")!,
+                                  session: URLSession(configuration: configuration),
+                                  authSessionStore: AuthSessionStore(persistence: .memory))
+        let settings = ClientSettings()
+        let previous = (settings.lastAgentId, settings.lastProjectId, settings.lastSessionId)
+        defer {
+            settings.lastAgentId = previous.0; settings.lastProjectId = previous.1; settings.lastSessionId = previous.2
+        }
+        let model = ChatScreenViewModel(apiClient: api, cacheStore: ClientCacheStore(path: ":memory:"),
+                                        settings: settings, connectionMonitor: ConnectionMonitor(baseURL: api.baseURL),
+                                        restoresLastSession: false, loadsGlobalSessionCatalog: true,
+                                        responseNotificationScheduler: BootstrapNotifications(),
+                                        sessionStreamProvider: { _, _ in AsyncStream { _ in } }, onOpenSettings: { _ in })
+        defer { model.closeSession() }
+        model.openSessionFromSummary(.init(id: "explicit", agentId: "slow", title: "Target chat"))
+        let deadline = ContinuousClock.now + .seconds(2)
+        while model.transcript.messages.isEmpty, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(model.selectedAgent?.id == "slow")
+        #expect(model.selectedSessionId == "explicit")
+        #expect(model.transcript.messages.map(\.id) == ["saved"])
+        #expect(model.isLoadingInitialData)
+        gate.release()
+        await model.waitForInitialData()
+    }
+
     @Test func chatsAndSubmissionBecomeAvailableWhileModelDiscoveryIsStillPending() async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [BootstrapURLProtocol.self]
@@ -164,6 +197,12 @@ private final class CatalogGateURLProtocol: URLProtocol, @unchecked Sendable {
         case "/v1/agent-sessions":
             let id = agent ?? "fast"
             data = (try? encoder.encode([ChatSessionSummary(id: "\(id)-chat", agentId: id, title: id)])) ?? Data()
+        case "/v1/agents/slow/sessions/explicit":
+            let summary = ChatSessionSummary(id: "explicit", agentId: "slow", title: "Target chat", messageCount: 1)
+            let messages: [ChatMessage] = [.init(id: "saved", role: .assistant, segments: [.init(kind: .text, text: "Saved reply")])]
+            let summaryJSON = String(decoding: (try? encoder.encode(summary)) ?? Data(), as: UTF8.self)
+            let messagesJSON = String(decoding: (try? encoder.encode(messages)) ?? Data(), as: UTF8.self)
+            data = Data("{\"summary\":\(summaryJSON),\"events\":[],\"messages\":\(messagesJSON)}".utf8)
         default: data = Data("[]".utf8)
         }
         let response: @Sendable () -> Void = { [self] in

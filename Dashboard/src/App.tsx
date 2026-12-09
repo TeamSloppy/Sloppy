@@ -1,3 +1,4 @@
+import { UIPluginsPanel } from "./features/ui-plugins/UIPluginsPanel";
 import { TextSearchDialog } from "./features/search/TextSearchDialog";
 import { MigrationLaunchNotice } from "./features/migrations/MigrationWizard";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -153,6 +154,7 @@ function DashboardShell({
     if (route.section === "work") setWorkOpened(true);
   }, [route.section]);
   const [isTextSearchOpen, setTextSearchOpen] = useState(false);
+  const [uiPluginsOpen, setUIPluginsOpen] = useState(false);
   useEffect(() => {
     const open = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === "f") {
@@ -610,6 +612,11 @@ function DashboardShell({
               )}
             </button>
             <div className="sidebar-footer-tray">
+              <button type="button" className="ui-plugins-launcher" title="Plugins" aria-label="Plugins" aria-haspopup="dialog" onClick={() => {
+                setUIPluginsOpen(true);
+              }}>
+                <span className="material-symbols-rounded sidebar-icon" aria-hidden="true">extension</span>
+              </button>
               <NotificationBell
                 isCompact={sidebarCompact}
                 onNavigateToAgent={(agentId: string, sessionId?: string) => {
@@ -709,6 +716,7 @@ function DashboardShell({
           />
         ) : null}
       </div>
+      {uiPluginsOpen && <UIPluginsPanel onClose={() => setUIPluginsOpen(false)} />}
       {isTextSearchOpen ? <TextSearchDialog coreApi={dependencies.coreApi} onClose={() => setTextSearchOpen(false)}
         onOpenSession={(hit) => {
           if (hit.source === "channel") setSessionRoute(hit.sessionId);

@@ -149,8 +149,6 @@ extension ChatScreenViewModel {
                 }
             }
         }
-        // Consume live events while history and auxiliary data are fetched.
-        requestSessionHydration(agentId: agentId, sessionId: sessionId)
         await hydrationTask?.value
         await sendNextQueuedMessageIfReady()
     }
@@ -344,7 +342,10 @@ extension ChatScreenViewModel {
         if update.kind == .sessionEvent { streamStateRevision &+= 1 }
         switch update.kind {
         case .sessionReady:
-            if hydrationTask == nil {
+            // Core does not replay events produced before subscription. A real Ready
+            // requires one trailing read even if a pre-subscription snapshot is in flight.
+            // Cursor zero is a local reconnect hint; it need not duplicate an active read.
+            if update.cursor > 0 || hydrationTask == nil {
                 requestSessionHydration(agentId: agentId, sessionId: sessionId)
             }
         case .sessionEvent, .sessionDelta:

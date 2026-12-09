@@ -370,6 +370,7 @@ struct AppKitChatTranscriptCollection: NSViewRepresentable {
                 pendingScrollToEnd = false
             }
             let widthChanged = abs(previousContentWidth - parent.contentWidth) > 0.5
+            let topInsetChanged = abs(previousTopInset - parent.topInset) > 0.5
             let bottomInsetChanged = abs(previousBottomInset - parent.bottomInset) > 0.5
             let identitiesChanged = previousItems.map(\.id) != parent.items.map(\.id)
             let presentationChanged = previousPresentationRevision != parent.presentationRevision
@@ -420,12 +421,13 @@ struct AppKitChatTranscriptCollection: NSViewRepresentable {
             let requiresViewportUpdate = initial
                 || targetedScroll
                 || explicitScroll
+                || topInsetChanged
                 || bottomInsetChanged
                 || widthChanged
                 || identitiesChanged
                 || !visibleChangedIDs.isEmpty
             let viewportAnchor = requiresViewportUpdate
-                ? captureViewportAnchor(followsBottom: followsBottom || bottomInsetChanged || widthChanged)
+                ? captureViewportAnchor(followsBottom: followsBottom || topInsetChanged || bottomInsetChanged || widthChanged)
                 : nil
 
             self.parent = parent
@@ -436,7 +438,7 @@ struct AppKitChatTranscriptCollection: NSViewRepresentable {
             // Changed rows reject their old measurement in cachedHeight, but retain
             // it as an estimate until measured again, including offscreen rows.
             scrollView.automaticallyAdjustsContentInsets = false
-            if initial || previousTopInset != parent.topInset || bottomInsetChanged {
+            if initial || topInsetChanged || bottomInsetChanged {
                 scrollView.contentInsets = NSEdgeInsets(
                     top: parent.topInset,
                     left: 0,
@@ -477,7 +479,7 @@ struct AppKitChatTranscriptCollection: NSViewRepresentable {
                     if targetedScroll, let target = parent.scrollTarget {
                         self.scroll(to: target.itemID, animated: !parent.reduceMotion)
                     } else if explicitScroll || initial {
-                        self.scrollToBottom(animated: explicitScroll && !parent.reduceMotion)
+                        self.scrollToBottom(animated: explicitScroll && !initial && !parent.reduceMotion)
                     } else {
                         self.restoreViewport(viewportAnchor)
                     }

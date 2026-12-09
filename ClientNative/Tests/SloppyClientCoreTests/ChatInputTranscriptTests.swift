@@ -32,7 +32,7 @@ struct ChatInputTranscriptTests {
         #expect(messages.map(\.id) == ["input-request:question", "between", "reply"])
         let exchange = try #require(messages.first?.inputExchange)
         #expect(exchange.response?.status == .answered)
-        #expect(exchange.answers == [.init(id: "scope", title: "Scope", value: "Agent notes")])
+        #expect(exchange.answers == [.init(id: "scope", title: "What should change?", value: "Agent notes")])
         #expect(detail.pendingInputRequest == nil)
         #expect(detail.messages.contains { $0.id == "summary" })
 

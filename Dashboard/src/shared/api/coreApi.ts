@@ -1,3 +1,4 @@
+export { createUIPluginsClient, type UIPluginInstallation, type UIPluginPreview, type UIPluginPermission } from "./uiPlugins";
 import type { TextSearchMode, TextSearchResponse, TextSearchDocument } from "./textSearchTypes";
 import type { UsageBreakdown, UsageQuery } from "../../features/usage/usageModel";
 import { sessionReferencesInText } from "../sessionReferences";

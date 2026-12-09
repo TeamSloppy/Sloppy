@@ -36,6 +36,7 @@ extension CoreRouter {
             AgentPluginsAPIRouter(service: service),
             ArtifactsAPIRouter(service: service),
             SitesAPIRouter(service: service),
+            UIPluginsAPIRouter(service: service),
             WorkspacesAPIRouter(service: service),
             SourceControlAPIRouter(service: service),
             CodeReviewAPIRouter(service: service),

@@ -105,6 +105,63 @@ public struct LongChatTask: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
+/// One task as seen from a particular worker session. A retry in another
+/// session does not overwrite the status of the attempt executed here.
+public struct SidebarWorkerTask: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let title: String?
+    public let status: LongChatTaskStatus?
+
+    public init(id: String, title: String? = nil, status: LongChatTaskStatus? = nil) {
+        self.id = id
+        self.title = title
+        self.status = status
+    }
+}
+
+extension LongChatTask {
+    public static func sidebarRows(for sessionID: String, events: [LongChatTaskEvent]) -> [SidebarWorkerTask] {
+        var latest: [String: LongChatTask] = [:]
+        for event in events {
+            let task = event.task
+            if let previous = latest[task.id],
+               (previous.attempts.last?.updatedAt ?? .distantPast) > (task.attempts.last?.updatedAt ?? .distantPast) {
+                continue
+            }
+            latest[task.id] = task
+        }
+        return latest.values.compactMap { task -> (row: SidebarWorkerTask, date: Date)? in
+            let attempt: LongChatAttempt?
+            if task.reuseSessionId == sessionID, task.attempts.last?.sessionId == nil {
+                attempt = task.attempts.last
+            } else {
+                attempt = task.attempts.last { $0.sessionId == sessionID }
+            }
+            guard let attempt else { return nil }
+            return (.init(id: task.id, title: task.title, status: attempt.status), attempt.updatedAt)
+        }.sorted { lhs, rhs in
+            lhs.date == rhs.date ? lhs.row.id < rhs.row.id : lhs.date > rhs.date
+        }.map(\.row)
+    }
+}
+
+extension ChatSessionSummary {
+    /// Compatibility with Core's generated ordinary-worker title format.
+    /// A renamed worker or a Long Chat worker with a similar title is not a match.
+    public var sidebarOriginalWorkerTaskID: String? {
+        guard kind == "worker" else { return nil }
+        if let taskId, !taskId.isEmpty { return taskId }
+        guard title.hasPrefix("task-") else { return nil }
+        let suffix = title.dropFirst("task-".count)
+        let id = String(suffix.prefix(36))
+        let attempt = suffix.dropFirst(36)
+        guard UUID(uuidString: id) != nil,
+              attempt.isEmpty || (attempt.hasPrefix("-attempt-") && Int(attempt.dropFirst("-attempt-".count)) != nil)
+        else { return nil }
+        return id
+    }
+}
+
 public struct LongChatAssignment: Codable, Sendable, Equatable, Identifiable {
     public var id: String
     public var sourceMessageId: String

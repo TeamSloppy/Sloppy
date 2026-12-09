@@ -530,6 +530,49 @@ struct ChatDeliveryReliabilityTests {
         #expect(fixture.notifications.completions.first?.responsePreview == "Final answer")
     }
 
+    @Test func readyDuringHistoryFetchRecoversReplyWithoutAnotherSocketEvent() async throws {
+        let fixture = try await DeliveryFixture.make()
+        defer { fixture.finish() }
+        let model = fixture.model
+        fixture.server.holdsHistory = true
+        model.retryTranscriptLoad()
+        try await fixture.wait { fixture.server.heldHistoryCount == 1 }
+        model.handleStreamUpdate(.init(kind: .sessionReady, cursor: 0), agentId: "agent", sessionId: "one")
+        model.handleStreamUpdate(.init(kind: .sessionReady, cursor: 1_000_000), agentId: "agent", sessionId: "one")
+        model.handleStreamUpdate(.init(kind: .sessionReady, cursor: 1_000_000), agentId: "agent", sessionId: "one")
+        #expect(fixture.server.heldHistoryCount == 1)
+        fixture.server.historyMessages = [.init(id: "missed-reply", role: .assistant,
+            segments: [.init(kind: .text, text: "Persisted before subscription")])]
+        fixture.server.releaseHistory()
+        try await fixture.wait { model.transcript.messages.contains { $0.id == "missed-reply" } }
+    }
+
+    @Test func firstMessagePostsWhileNewSessionHistoryIsHeld() async throws {
+        let fixture = try await DeliveryFixture.make()
+        defer { fixture.finish() }
+        fixture.model.startNewMessage(agentID: "agent")
+        fixture.server.holdsHistory = true
+        #expect(fixture.model.sendMessage(content: "First message"))
+        try await fixture.wait { fixture.server.creationCount == 1 }
+        fixture.server.releaseCreation()
+        try await fixture.wait { fixture.server.heldHistoryCount == 1 }
+        try await fixture.wait { fixture.server.posts.count == 1 }
+        #expect(fixture.server.posts.first?.path.hasSuffix("/created/messages") == true)
+        fixture.server.releaseHistory()
+    }
+
+    @Test func closingIdleChatCancelsItsStream() async throws {
+        let fixture = try await DeliveryFixture.make()
+        defer { fixture.finish() }
+        let model = fixture.model
+        try await fixture.wait { model.streamTask != nil }
+        let task = try #require(model.streamTask)
+        model.closeSession()
+        #expect(task.isCancelled)
+        #expect(model.streamTask == nil)
+        #expect(model.backgroundStreams.isEmpty)
+    }
+
     @Test("a delayed history response cannot roll a live run back to done")
     func staleHistoryDoesNotOverrideLiveStatus() async throws {
         let fixture = try await DeliveryFixture.make()
@@ -870,8 +913,7 @@ private final class DeliveryHTTPState: @unchecked Sendable {
         }
         if path == "/v1/agents" { request.respond(#"[{"id":"agent","displayName":"Agent"}]"#); return }
         if path.hasSuffix("/sessions") { request.respond("[]"); return }
-        if path.hasSuffix("/one") || path.hasSuffix("/two") {
-            let id = path.hasSuffix("/one") ? "one" : "two"
+        if let id = request.request.url?.lastPathComponent, ["one", "two", "created"].contains(id) {
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .iso8601
             let messages = String(data: (try? encoder.encode(historyMessages)) ?? Data("[]".utf8), encoding: .utf8)!

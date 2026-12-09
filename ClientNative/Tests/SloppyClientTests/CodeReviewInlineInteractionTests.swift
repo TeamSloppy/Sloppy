@@ -41,7 +41,7 @@ struct CodeReviewInlineInteractionTests {
         var attempts: [CodeReviewSubmission] = []
         var failSubmission = true
         let host = NSHostingView(rootView: PullRequestDetailView(
-            apiClient: api, item: item, showsBackButton: false, onBack: {},
+            apiClient: api, item: item, supportsCommentReplies: false, showsBackButton: false, onBack: {},
             onLinkChat: { _, _ in linked += 1 },
             onSendReview: { detail, submission in
                 #expect(detail.item.id == item.id)

@@ -1,0 +1,21 @@
+:root {
+  color-scheme: light dark;
+  --plugin-bg: Canvas;
+  --plugin-fg: CanvasText;
+  --plugin-muted: GrayText;
+  --plugin-border: GrayText;
+  --plugin-accent: Highlight;
+  font: 14px/1.5 system-ui, sans-serif;
+  background: var(--plugin-bg);
+  color: var(--plugin-fg);
+}
+body { margin: 0; }
+main { padding: 1.25rem; overflow-wrap: anywhere; }
+h1 { margin: 0 0 .75rem; font-size: 1.35rem; }
+dl { margin: 1.25rem 0; border-top: 1px solid var(--plugin-border); }
+dl div { padding: .5rem 0; border-bottom: 1px solid var(--plugin-border); }
+dt { color: var(--plugin-muted); }
+dd { margin: 0; }
+button { font: inherit; color: inherit; background: transparent; padding: .4rem .8rem; border: 1px solid var(--plugin-border); border-radius: .4rem; }
+button:focus-visible { outline: 2px solid var(--plugin-accent); outline-offset: 3px; }
+button:disabled { opacity: .6; }

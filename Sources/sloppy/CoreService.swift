@@ -285,6 +285,7 @@ public actor CoreService {
     var kanbanScheduler: KanbanMaintenanceScheduler?
     var autodreamRunner: AutodreamRunner?
     var cronRunner: CronRunner?
+    lazy var uiPluginRegistry = UIPluginRegistry(root: workspaceRootURL.appendingPathComponent(".sloppy/ui-plugins", isDirectory: true))
     var pullRequestAutomationTask: Task<Void, Never>?
     var heartbeatRunner: HeartbeatRunner?
     lazy var proactiveHeartbeatService = makeProactiveHeartbeatService()

@@ -161,6 +161,7 @@ extension CoreService {
             cronRunner = makeCronRunner()
         }
         await cronRunner?.start()
+        await uiPluginRegistry.start()
         startPullRequestAutomation()
 
         if heartbeatRunner == nil {
@@ -247,6 +248,7 @@ extension CoreService {
         await runtime.stopVisorSupervision()
         await memoryOutboxIndexer?.stop()
         await cronRunner?.stop()
+        await uiPluginRegistry.stop()
         stopPullRequestAutomation()
         await heartbeatRunner?.stop()
         await taskSyncRunner?.stop()

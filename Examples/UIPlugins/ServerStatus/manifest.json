@@ -1,0 +1,16 @@
+{
+  "manifestVersion": 1,
+  "id": "team.sloppy.server-status",
+  "version": "0.1.0",
+  "name": "Server Status",
+  "description": "Status of the connected Sloppy Core",
+  "requires": { "pluginApi": 1 },
+  "panel": { "entry": "web/index.html" },
+  "permissions": [
+    { "capability": "core.health.read", "required": true, "reason": "Show the current Core status" },
+    { "capability": "background.schedule", "required": false, "reason": "Refresh even when the panel is closed" }
+  ],
+  "background": {
+    "jobs": [{ "id": "refresh-health", "operation": "core.health.snapshot", "intervalSeconds": 60 }]
+  }
+}

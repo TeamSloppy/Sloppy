@@ -210,7 +210,11 @@ extension ChatScreenViewModel {
                         agentId: agent.id
                     )
                     if let originDraftKey { storeComposerDraft(nil, for: originDraftKey) }
-                    await connectToSession(agentId: agent.id, sessionId: summary.id)
+                    let generation = hydrationGeneration
+                    Task { @MainActor in
+                        guard generation == hydrationGeneration else { return }
+                        await connectToSession(agentId: agent.id, sessionId: summary.id)
+                    }
                     await postMessage(
                         content: messageContent,
                         draftContent: content,
@@ -493,15 +497,15 @@ extension ChatScreenViewModel {
 
     private func drainBackgroundQueue(agentId: String, sessionId: String) {
         let key = deliveryKey(agentId: agentId, sessionId: sessionId)
-        guard var delivery = suspendedDeliveries[key], steeringSubmissions[key] == nil, !delivery.isSending,
-              !delivery.isAwaitingResponse else { return }
-        guard let message = delivery.queue.dequeue() else {
+        guard var delivery = suspendedDeliveries[key], steeringSubmissions[key] == nil, !delivery.isSending else { return }
+        if delivery.queue.isEmpty {
             if let (manager, task) = backgroundStreams.removeValue(forKey: key) {
                 task.cancel()
                 Task { await manager?.disconnect() }
             }
             return
         }
+        guard !delivery.isAwaitingResponse, let message = delivery.queue.dequeue() else { return }
         let content = wireMessageContent(message.content, quotes: message.quotes,
                                          attachments: message.attachments, references: message.references)
         let optimistic = ChatMessage(

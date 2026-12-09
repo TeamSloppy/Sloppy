@@ -228,6 +228,17 @@ extension ChatScreenViewModel {
         loadsCachedSessionsOnly: Bool
     ) async {
         guard !Task.isCancelled else { return }
+        if let pending = pendingSessionSummary,
+           availableAgents.contains(where: { $0.id == pending.agentId }) {
+            // Explicit navigation does not depend on enumerating any agent's sessions.
+            openSessionFromSummary(pending)
+        }
+        if pendingSessionSummary != nil, !loadsCachedSessionsOnly {
+            isResolvingInitialConversation = false
+            transcriptLoadError = "Could not load the agent for this conversation."
+            // Keep the summary so Retry can re-fetch the agent list.
+            return
+        }
         let preferredAgentId = selectedAgent?.id ?? settings.lastAgentId
         guard let agent = availableAgents.first(where: { $0.id == preferredAgentId })
             ?? availableAgents.first else {
@@ -300,10 +311,7 @@ extension ChatScreenViewModel {
     }
 
     private func restorePendingOrLastSession(for agent: APIAgentRecord) {
-        if let pendingSessionSummary {
-            openSessionFromSummary(pendingSessionSummary)
-            return
-        }
+        if pendingSessionSummary != nil { return }
 
         if selectedSessionId == nil,
            restoresLastSession,

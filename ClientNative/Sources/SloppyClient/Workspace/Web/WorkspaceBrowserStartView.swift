@@ -8,6 +8,7 @@ struct WorkspaceBrowserStartView: View {
     let onFocusAddress: @MainActor () -> Void
     let recentSites: [WorkspaceBrowserRecentSite]
     let onOpenRecentSite: @MainActor (URL) -> Void
+    var onOpenPlugins: (@MainActor () -> Void)? = nil
     @Environment(\.theme) private var theme
 
     var body: some View {
@@ -36,6 +37,10 @@ struct WorkspaceBrowserStartView: View {
                                             Label(item.title, systemImage: item.systemImage)
                                         }
                                         .disabled(item.requiresProject && !allowsProjectTools)
+                                    }
+                                    if let onOpenPlugins {
+                                        Divider()
+                                        Button(action: onOpenPlugins) { Label("Plugins", systemImage: "puzzlepiece.extension") }
                                     }
                                 } label: {
                                     Label("More tools…", systemImage: "square.grid.2x2")

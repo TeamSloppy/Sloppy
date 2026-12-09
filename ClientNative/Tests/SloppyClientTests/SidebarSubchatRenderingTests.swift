@@ -13,7 +13,19 @@ import Testing
 struct SidebarSubchatRenderingTests {
     @Test func streamedChildAppearsUnderParentAndOpensItsSession() async throws {
         AppKitTestAccessibility.enable()
-        let fixture = SidebarLongChatFixture(agents: [APIAgentRecord(id: "agent", displayName: "Agent")])
+        let root = ChatSessionSummary(id: "root-\(UUID())", agentId: "agent", title: "Main conversation")
+        let child = ChatSessionSummary(id: "child-\(UUID())", agentId: "agent", title: "Implement browser zoom",
+                                       kind: "long_chat_worker", parentSessionId: root.id)
+        let nested = ChatSessionSummary(id: "nested-\(UUID())", agentId: "agent", title: "Review implementation", parentSessionId: child.id)
+        let events = [("task-one", LongChatTaskStatus.completed), ("task-two", .waitingInput)].map { id, status in
+            var attempt = LongChatAttempt(number: 1)
+            attempt.sessionId = child.id
+            attempt.status = status
+            return LongChatTaskEvent(assignmentId: "assignment", task: .init(id: id, key: id, title: id, objective: "",
+                projectId: nil, resourceKeys: [], dependsOn: [], attempts: [attempt]), reason: "updated")
+        }
+        let fixture = SidebarLongChatFixture(agents: [APIAgentRecord(id: "agent", displayName: "Agent")],
+            sessions: [root, child, nested], tasksBySession: [root.id: events])
         let cache = ClientCacheStore(path: ":memory:")
         await cache.cacheAgents([APIAgentRecord(id: "agent", displayName: "Agent")])
         let settings = ClientSettings()
@@ -36,9 +48,6 @@ struct SidebarSubchatRenderingTests {
             if let layout { UserDefaults.standard.set(layout, forKey: "client_chat_sidebar_layout_mode") }
             else { UserDefaults.standard.removeObject(forKey: "client_chat_sidebar_layout_mode") }
         }
-        let root = ChatSessionSummary(id: "root-\(UUID())", agentId: "agent", title: "Main conversation")
-        let child = ChatSessionSummary(id: "child-\(UUID())", agentId: "agent", title: "Implement browser zoom", parentSessionId: root.id)
-        let nested = ChatSessionSummary(id: "nested-\(UUID())", agentId: "agent", title: "Review implementation", parentSessionId: child.id)
         await cache.cacheSessions(agentId: "agent", projectId: nil, sessions: [root])
         model.chatViewModel.mergeSessionSummary(root)
         model.openSessionChatTab(root)
@@ -81,6 +90,17 @@ struct SidebarSubchatRenderingTests {
         #expect(dock.selectedTab?.chat?.selectedSessionId == child.id)
         #expect(model.selectedTabID == tabID)
         #expect(model.tabEndpoints[try #require(model.selectedTabID)] == fixture.api.endpoint)
+        let taskDisclosureID = "sidebar.session.\(child.storageID).tasks"
+        #expect(AppKitTestAccessibility.element(in: host, identifier: "sidebar.worker-task.task-one") == nil)
+        let tasksDisclosure = try #require(AppKitTestAccessibility.element(in: host, identifier: taskDisclosureID))
+        #expect(AppKitTestAccessibility.press(tasksDisclosure))
+        for _ in 0..<40 {
+            if AppKitTestAccessibility.element(in: host, identifier: "sidebar.worker-task.task-two") != nil { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(AppKitTestAccessibility.element(in: host, identifier: "sidebar.worker-task.task-one") != nil)
+        #expect(AppKitTestAccessibility.element(in: host, identifier: "sidebar.worker-task.task-two") != nil)
+        #expect(dock.selectedTab?.chat?.selectedSessionId == child.id)
         let grandchildRow = try #require(AppKitTestAccessibility.element(in: host, identifier: "sidebar.session.\(nested.storageID)"))
         #expect(AppKitTestAccessibility.press(grandchildRow))
         await dock.selectedTab?.chat?.waitForInitialData()

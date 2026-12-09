@@ -854,6 +854,25 @@ struct ChatNativeTranscriptLayoutTests {
         #expect(abs(fixture.scroll.contentView.bounds.minY - before) <= 1)
     }
 
+    @Test func changingOnlyTopInsetKeepsTheLatestMessageVisible() async {
+        let fixture = TranscriptFixture(heights: Array(repeating: 140, count: 40))
+        defer { fixture.close() }
+        fixture.coordinator.startObservingScroll()
+        await fixture.settle()
+        let original = fixture.coordinator.parent
+        let updated = AppKitChatTranscriptCollection(
+            items: original.items, contentWidth: original.contentWidth,
+            topInset: 52, bottomInset: original.bottomInset,
+            scrollToEndRequest: original.scrollToEndRequest,
+            renderRevision: original.renderRevision, reduceMotion: true,
+            renderer: original.renderer
+        )
+        fixture.coordinator.update(parent: updated, initial: false)
+        await fixture.settle()
+        #expect(fixture.scroll.contentInsets.top == 52)
+        #expect(abs(fixture.scroll.contentView.bounds.maxY - fixture.layout.collectionViewContentSize.height) <= 1)
+    }
+
     @Test("a reader's live scroll cancels pending initial positioning")
     func readerScrollCancelsInitialPositioning() async {
         let fixture = TranscriptFixture(heights: Array(repeating: 140, count: 40))

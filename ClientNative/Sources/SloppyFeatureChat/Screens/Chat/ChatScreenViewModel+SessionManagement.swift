@@ -72,7 +72,8 @@ extension ChatScreenViewModel {
     }
 
     public func openSessionFromSummary(_ session: ChatSessionSummary) {
-        if agents.isEmpty {
+        pendingNavigationRequest = nil
+        guard agents.contains(where: { $0.id == session.agentId }) || selectedAgent?.id == session.agentId else {
             isResolvingInitialConversation = true
             pendingSessionSummary = session
             syncComposerDraft(toSessionId: session.id, projectId: session.projectId, taskId: session.taskId, agentId: session.agentId)

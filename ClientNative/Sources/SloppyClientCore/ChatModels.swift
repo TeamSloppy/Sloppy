@@ -350,8 +350,7 @@ public struct ChatInputExchange: Codable, Sendable, Equatable {
             guard let answer = response.answers.first(where: { $0.questionId == question.id }),
                   let value = answer.customAnswer ?? question.options.first(where: { $0.id == answer.selectedOptionId })?.label
             else { return nil }
-            let header = question.header?.trimmingCharacters(in: .whitespacesAndNewlines)
-            return Answer(id: question.id, title: header.flatMap { $0.isEmpty ? nil : $0 } ?? question.question, value: value)
+            return Answer(id: question.id, title: question.question, value: value)
         }
     }
 }
@@ -859,6 +858,8 @@ public struct ChatEventEnvelope: Decodable, Sendable {
     public var subSession: ChatSubSessionEvent?
     public var longChatTask: LongChatTaskEvent?
 
+    public private(set) var delegatedTaskFinishStatus: LongChatTaskStatus?
+
     private enum CodingKeys: String, CodingKey {
         case id, type, createdAt, message, buildProgress, runStatus, toolCall, toolResult
         case inputRequest, inputResponse, planArtifact, subSession, longChatTask, event
@@ -941,6 +942,7 @@ public struct ChatEventEnvelope: Decodable, Sendable {
             ?? embeddedEvent?.toolCall
         let toolResult = try container.decodeIfPresent(ChatToolResultPayload.self, forKey: .toolResult)
             ?? embeddedEvent?.toolResult
+        delegatedTaskFinishStatus = toolResult?.delegatedTaskFinishStatus
         message = try container.decodeIfPresent(ChatMessage.self, forKey: .message)
             ?? embeddedEvent?.message
             ?? buildProgress?.timelineMessage
@@ -1197,6 +1199,17 @@ private struct ChatToolResultPayload: Decodable, Sendable {
     var data: ChatJSONValue?
     var error: ChatToolErrorPayload?
     var durationMs: Int?
+
+    var delegatedTaskFinishStatus: LongChatTaskStatus? {
+        guard ok, tool == "agent_delegate.finish" || tool == "agents.delegate_finish",
+              case .object(let fields) = data, case .bool(true) = fields["finished"],
+              case .string(let status) = fields["status"] else { return nil }
+        switch status {
+        case "completed": return .completed
+        case "failed", "blocked": return .failed
+        default: return nil
+        }
+    }
 
     func timelineMessage(id: String, createdAt: Date) -> ChatMessage {
         var metadata: [String: String] = [:]

@@ -309,6 +309,39 @@ final class MainViewModel {
         }
     }
 
+    func sidebarWorkerTasks(for session: ChatSessionSummary) async throws -> [SidebarWorkerTask] {
+        // Never ask the active instance for a worker belonging to a different instance.
+        if let sourceID = session.sourceInstanceID, endpoint(for: sourceID) == nil {
+            throw APIError.invalidResponse
+        }
+        let client = apiClient(for: session)
+        var rows: [SidebarWorkerTask] = []
+        if let parentID = session.parentSessionId {
+            let parent = try await client.fetchAgentSession(agentId: session.agentId, sessionId: parentID, eventLimit: 1)
+            rows = LongChatTask.sidebarRows(for: session.id, events: (parent.stateEvents ?? parent.events).compactMap(\.longChatTask))
+        }
+        if let originalID = session.sidebarOriginalWorkerTaskID, !rows.contains(where: { $0.id == originalID }) {
+            // The session's current run status may belong to a continuation, not the original task.
+            var originalStatus: LongChatTaskStatus?
+            if rows.isEmpty {
+                let worker = try await client.fetchAgentSession(agentId: session.agentId, sessionId: session.id, eventLimit: 80)
+                originalStatus = worker.events.reversed().compactMap(\.delegatedTaskFinishStatus).first
+                if originalStatus == nil {
+                    originalStatus = switch SidebarSessionActivity.resolve(
+                        hasPendingInputRequest: worker.pendingInputRequest != nil, runStage: worker.latestRunStatus?.stage
+                    ) {
+                    case .working: .running
+                    case .waitingForInput: .waitingInput
+                    case .failed: .failed
+                    case .completed, .none: nil
+                    }
+                }
+            }
+            rows.append(.init(id: originalID, status: originalStatus))
+        }
+        return rows
+    }
+
     private func liveChatViewModel(for session: ChatSessionSummary) -> ChatScreenViewModel? {
         let sessionEndpoint = session.sourceInstanceID.flatMap(endpoint(for:)) ?? endpoint
         for (tabID, state) in tabStates {
@@ -1868,7 +1901,7 @@ final class MainViewModel {
         let splitStateBeforeClose = desktopSplitState
         let wasSelected = selectedTabID == tabID
         tabs.remove(at: index)
-        tabStates.removeValue(forKey: tabID)
+        tabStates.removeValue(forKey: tabID)?.chatState?.viewModel.closeSession()
 
         if let splitStateBeforeClose {
             if tabID == splitStateBeforeClose.primaryTabID {
@@ -2188,7 +2221,10 @@ final class MainViewModel {
             title: tab.title,
             payload: tab.payload
         )
-        tabStates[selectedTabID] = state
+        let outgoingChat = tabStates.updateValue(state, forKey: selectedTabID)?.chatState?.viewModel
+        if let outgoingChat, outgoingChat !== state.chatState?.viewModel {
+            outgoingChat.closeSession()
+        }
     }
 
     private func activeWorkspaceFilesContext() -> WorkspaceFilesTabContext? {

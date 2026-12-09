@@ -294,12 +294,12 @@ struct ChatInputReceiptView: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
-        VStack(alignment: .leading, spacing: theme.spacing.s) {
+        VStack(alignment: .leading, spacing: theme.spacing.m) {
             Label(status, systemImage: icon)
                 .font(.system(size: theme.typography.caption, weight: .semibold))
                 .foregroundStyle(theme.colors.textSecondary)
 
-            if let title = exchange.request.title, !title.isEmpty {
+            if exchange.answers.isEmpty, let title = exchange.request.title, !title.isEmpty {
                 Text(title)
                     .font(.system(size: theme.typography.body, weight: .semibold))
                     .foregroundStyle(theme.colors.textPrimary)
@@ -308,21 +308,23 @@ struct ChatInputReceiptView: View {
             ForEach(exchange.answers) { answer in
                 VStack(alignment: .leading, spacing: theme.spacing.xs) {
                     Text(answer.title)
-                        .font(.system(size: theme.typography.caption))
+                        .font(.body)
                         .foregroundStyle(theme.colors.textSecondary)
                     Text(answer.value)
-                        .font(.system(size: theme.typography.body, weight: .medium))
+                        .font(.body.weight(.semibold))
                         .foregroundStyle(theme.colors.textPrimary)
                         .textSelection(.enabled)
                 }
                 .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(.leading, theme.spacing.m)
-        .padding(.vertical, theme.spacing.xs)
+        .padding(theme.spacing.m)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(alignment: .leading) {
-            Rectangle().fill(theme.colors.border).frame(width: theme.borders.thin)
+        .background(theme.colors.surfaceRaised, in: RoundedRectangle(cornerRadius: 12))
+        .overlay {
+            RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(theme.colors.border, lineWidth: theme.borders.thin)
+                .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
         .accessibilityElement(children: .contain)
@@ -332,14 +334,15 @@ struct ChatInputReceiptView: View {
     private var status: LocalizedStringKey {
         if exchange.response?.autoApproved == true { return "Agent continued without an answer" }
         return switch exchange.response?.status {
-        case .answered: "Answered"
+        case .answered: "Answers sent"
         case .cancelled: "Cancelled"
         case nil: "Input requested"
         }
     }
 
     private var icon: String {
-        switch exchange.response?.status {
+        if exchange.response?.autoApproved == true { return "arrow.right.circle" }
+        return switch exchange.response?.status {
         case .answered: "checkmark.circle"
         case .cancelled: "xmark.circle"
         case nil: "questionmark.bubble"

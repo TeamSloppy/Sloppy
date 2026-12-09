@@ -6,10 +6,11 @@ final class SidebarLongChatFixture: @unchecked Sendable {
     private let host: String
 
     init(delayedAgentID: String? = nil, fails: Bool = false, agents: [APIAgentRecord] = [],
-         sessions: [ChatSessionSummary] = [], delayedSessionID: String? = nil) {
+         sessions: [ChatSessionSummary] = [], delayedSessionID: String? = nil,
+         tasksBySession: [String: [LongChatTaskEvent]] = [:]) {
         host = "sidebar-agent-\(UUID().uuidString).invalid"
         SidebarLongChatURLProtocol.storage.register(host: host, delayedAgentID: delayedAgentID, fails: fails,
-            agents: agents, sessions: sessions, delayedSessionID: delayedSessionID)
+            agents: agents, sessions: sessions, delayedSessionID: delayedSessionID, tasksBySession: tasksBySession)
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [SidebarLongChatURLProtocol.self]
         api = SloppyAPIClient(baseURL: URL(string: "http://\(host)")!,
@@ -64,16 +65,17 @@ private final class SidebarLongChatURLProtocol: URLProtocol, @unchecked Sendable
             var agents: [APIAgentRecord] = []
             var sessions: [ChatSessionSummary] = []
             var delayedSessionID: String?
+            var tasksBySession: [String: [LongChatTaskEvent]]
         }
         private let lock = NSLock()
         private var scenarios: [String: Scenario] = [:]
 
         func register(host: String, delayedAgentID: String?, fails: Bool, agents: [APIAgentRecord],
-                      sessions: [ChatSessionSummary], delayedSessionID: String?) {
+                      sessions: [ChatSessionSummary], delayedSessionID: String?, tasksBySession: [String: [LongChatTaskEvent]]) {
             lock.lock()
             defer { lock.unlock() }
             scenarios[host] = Scenario(delayedAgentID: delayedAgentID, fails: fails, agents: agents,
-                sessions: sessions, delayedSessionID: delayedSessionID)
+                sessions: sessions, delayedSessionID: delayedSessionID, tasksBySession: tasksBySession)
         }
 
         func posts(host: String) -> [URLRequest] {
@@ -98,10 +100,14 @@ private final class SidebarLongChatURLProtocol: URLProtocol, @unchecked Sendable
                 if url.lastPathComponent == "sessions" {
                     return ((try? encoder.encode(sessions)) ?? Data(), 200, 0)
                 }
+                let taskEvents = (scenarios[host]?.tasksBySession[url.lastPathComponent] ?? []).compactMap { event -> [String: Any]? in
+                    guard let data = try? encoder.encode(event), let task = try? JSONSerialization.jsonObject(with: data) else { return nil }
+                    return ["id": "task-event-\(event.task.id)", "type": "long_chat_task", "longChatTask": task]
+                }
                 if let summary = sessions.first(where: { $0.id == url.lastPathComponent }),
                    let data = try? encoder.encode(summary),
                    let object = try? JSONSerialization.jsonObject(with: data),
-                   let detail = try? JSONSerialization.data(withJSONObject: ["summary": object, "events": []]) {
+                   let detail = try? JSONSerialization.data(withJSONObject: ["summary": object, "events": [], "stateEvents": taskEvents]) {
                     return (detail, 200, scenarios[host]?.delayedSessionID == summary.id ? 0.2 : 0)
                 }
             }

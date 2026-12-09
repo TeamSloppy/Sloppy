@@ -63,4 +63,44 @@ struct ChatSidebarSessionTreeTests {
         let legacy = try JSONSerialization.data(withJSONObject: object)
         #expect(try JSONDecoder().decode(ChatSessionSummary.self, from: legacy).parentSessionId == nil)
     }
+
+    @Test func workerTasksKeepLatestUpdatesAndUseActualSessionIdentity() {
+        func event(_ id: String, _ status: LongChatTaskStatus, in worker: String?,
+                   reuse: String? = nil, previous: String? = nil, at time: Double) -> LongChatTaskEvent {
+            var attempt = LongChatAttempt(number: 2)
+            attempt.status = status
+            attempt.sessionId = worker
+            attempt.updatedAt = Date(timeIntervalSince1970: time)
+            var first = LongChatAttempt(number: 1)
+            first.sessionId = previous
+            first.status = .failed
+            first.updatedAt = Date(timeIntervalSince1970: 0)
+            return .init(assignmentId: "assignment", task: .init(id: id, key: id, title: "Task", objective: "",
+                projectId: nil, resourceKeys: [], dependsOn: [], attempts: previous == nil ? [attempt] : [first, attempt],
+                reuseSessionId: reuse), reason: "update")
+        }
+        let events = [event("first", .completed, in: "worker", at: 2),
+                      event("first", .running, in: "worker", at: 1),
+                      event("queued", .queued, in: nil, reuse: "worker", at: 3),
+                      event("retry", .running, in: "another", previous: "worker", at: 4),
+                      event("unassigned", .queued, in: nil, at: 5)]
+        let rows = LongChatTask.sidebarRows(for: "worker", events: events)
+        #expect(rows.map(\.id) == ["queued", "first", "retry"])
+        #expect(rows.map(\.status) == [.queued, .completed, .failed])
+        #expect(LongChatTask.sidebarRows(for: "another", events: events).map(\.status) == [.running])
+    }
+    @Test func ordinaryWorkerUsesExactLegacyIDAndStructuredFinishStatus() throws {
+        let id = "12345678-1234-1234-1234-123456789012"
+        var worker = ChatSessionSummary(id: "worker", agentId: "agent", title: "task-\(id)-attempt-1", kind: "worker")
+        #expect(worker.sidebarOriginalWorkerTaskID == id)
+        worker.kind = "chat"
+        #expect(worker.sidebarOriginalWorkerTaskID == nil)
+
+        let payload = Data("""
+            {"id":"finish","type":"tool_result","toolResult":{"tool":"agent_delegate.finish","ok":true,
+             "data":{"finished":true,"status":"completed"}}}
+            """.utf8)
+        #expect(try JSONDecoder().decode(ChatEventEnvelope.self, from: payload).delegatedTaskFinishStatus == .completed)
+    }
+
 }

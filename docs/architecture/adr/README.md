@@ -13,3 +13,5 @@ This directory tracks architecture decisions for Sloppy runtime behavior.
 - [ADR 0011: Bind worker reuse to an explicit execution target](0011-bind-worker-reuse-to-execution-target.md)
 
 - [ADR 0014: Separate Kanban execution from publication](0014-kanban-execution-policy.md)
+
+- [ADR 0015: Keep UI plugin execution outside Core’s trust boundary](0015-ui-plugin-trust-boundary.md)

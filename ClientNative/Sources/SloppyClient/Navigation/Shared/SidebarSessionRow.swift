@@ -51,6 +51,7 @@ struct SidebarSessionRow: View {
     let projectName: String?
     var instanceName: String? = nil
     var showsProjectName = true
+    var titleOverride: String? = nil
     let isPinned: Bool
     let isSelected: Bool
     var requiresApproval = false
@@ -68,7 +69,7 @@ struct SidebarSessionRow: View {
     @State private var isHovered = false
     @State private var isRenamePresented = false
 
-    private var title: String { session.displayTitle.isEmpty ? "Chat" : session.displayTitle }
+    private var title: String { titleOverride ?? (session.displayTitle.isEmpty ? "Chat" : session.displayTitle) }
     private var resolvedProjectName: String { projectName ?? "No project" }
 
     var body: some View {

@@ -197,10 +197,15 @@ struct SidebarRecentsList: View {
         LazyVGrid(columns: cardColumns, alignment: .leading, spacing: theme.spacing.s) {
             ForEach(sessions, id: \.storageID) { session in
                 VStack(alignment: .leading, spacing: 2) {
-                    SidebarSessionCard(viewModel: viewModel, session: session, requiresApproval: requiresApproval(session))
-                    ForEach(sections.tree.children(of: session), id: \.storageID) { child in
-                        SidebarSessionBranch(viewModel: viewModel, session: child, tree: sections.tree,
-                            approvalRequiredSessionIDs: approvalRequiredSessionIDs, depth: 1)
+                    if session.isWorker {
+                        SidebarSessionBranch(viewModel: viewModel, session: session, tree: sections.tree,
+                            approvalRequiredSessionIDs: approvalRequiredSessionIDs)
+                    } else {
+                        SidebarSessionCard(viewModel: viewModel, session: session, requiresApproval: requiresApproval(session))
+                        ForEach(sections.tree.children(of: session), id: \.storageID) { child in
+                            SidebarSessionBranch(viewModel: viewModel, session: child, tree: sections.tree,
+                                approvalRequiredSessionIDs: approvalRequiredSessionIDs, depth: 1)
+                        }
                     }
                 }
             }
@@ -243,6 +248,7 @@ struct SidebarSessionItem: View {
     let session: ChatSessionSummary
     var requiresApproval = false
     var showsProjectName = true
+    var titleOverride: String? = nil
 
     private var activityTaskID: String {
         "\(session.storageID):\(session.updatedAt.timeIntervalSince1970)"
@@ -254,6 +260,7 @@ struct SidebarSessionItem: View {
             projectName: viewModel.projectName(for: session),
             instanceName: viewModel.instanceTitle(for: session.sourceInstanceID),
             showsProjectName: showsProjectName,
+            titleOverride: titleOverride,
             isPinned: viewModel.settings.isSessionPinned(session.storageID),
             isSelected: viewModel.selectedChatStorageID == session.storageID,
             requiresApproval: requiresApproval,

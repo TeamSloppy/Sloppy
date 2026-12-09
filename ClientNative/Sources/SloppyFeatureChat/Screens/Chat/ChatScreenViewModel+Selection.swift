@@ -75,7 +75,7 @@ extension ChatScreenViewModel {
 
     /// Releases a detached presentation's current session without cancelling delivery.
     public func closeSession() {
-        if workspaceContext != nil {
+        if workspaceContext != nil || !restoresLastSession {
             initialDataTask?.cancel()
             initialDataTask = nil
         }

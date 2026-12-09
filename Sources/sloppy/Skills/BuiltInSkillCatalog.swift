@@ -37,7 +37,8 @@ enum BuiltInSkillCatalog {
             workflow(),
             deepResearch(),
             a2ui(),
-            sitePublishing()
+            sitePublishing(),
+            uiPluginAuthoring()
         ] + bundledResourceSkills()
     }
 
@@ -183,6 +184,21 @@ enum BuiltInSkillCatalog {
                     """
                 )
             ]
+        )
+    }
+
+    static func uiPluginAuthoring() -> BuiltInSkillDefinition {
+        BuiltInSkillDefinition(
+            owner: "sloppy",
+            repo: "ui-plugin-authoring",
+            name: "ui-plugin-authoring",
+            description: "Propose and package a reusable Sloppy UI plugin for recurring visualization, refresh, or sharing.",
+            userInvocable: true,
+            allowedTools: ["files.list", "files.read", "files.write", "runtime.exec", "artifacts.web.create"],
+            files: ["SKILL.md": loadSkillMarkdown(
+                repo: "ui-plugin-authoring",
+                fallback: "Read the UI plugin package documentation and reference bundle before offering a ZIP. Never install, grant permissions, enable jobs, or publish as part of packaging."
+            )]
         )
     }
 
@@ -358,7 +374,7 @@ enum BuiltInSkillCatalog {
     }
 
     private static func bundledResourceSkills(in root: URL) -> [BuiltInSkillDefinition] {
-        let builtInRepos = Set(["task-spec-writer", "kanban-task-manager", "workflow", "deep-research", "site-publishing", "a2ui"] + AgentChatMode.allCases.map { modeSkillRepo(for: $0) })
+        let builtInRepos = Set(["task-spec-writer", "kanban-task-manager", "workflow", "deep-research", "site-publishing", "a2ui", "ui-plugin-authoring"] + AgentChatMode.allCases.map { modeSkillRepo(for: $0) })
         guard let children = try? FileManager.default.contentsOfDirectory(
             at: root,
             includingPropertiesForKeys: [.isDirectoryKey],
