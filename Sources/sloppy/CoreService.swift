@@ -257,6 +257,9 @@ public actor CoreService {
     let whisperInstaller = WhisperInstaller()
     let swarmPlanner: SwarmPlanner
     let gitWorktreeService: GitWorktreeService
+    var worktreeStorageIsBusy = false
+    var worktreeStorageWaiters: [CheckedContinuation<Void, Never>] = []
+    var removingWorktreePath: String?
     var sourceControlProviders: [String: any SourceControlProvider]
     var taskSyncProviders: [String: any TaskSyncProvider]
     var taskSyncProviderDescriptors: [String: TaskSyncProviderDescriptor]

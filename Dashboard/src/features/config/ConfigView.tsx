@@ -50,6 +50,7 @@ import { ImageGenerationEditor } from "./components/ImageGenerationEditor";
 import { SettingsMainHeader } from "./components/SettingsMainHeader";
 import { SettingsPlaceholder } from "./components/SettingsPlaceholder";
 import { SettingsSidebar } from "./components/SettingsSidebar";
+import { WorktreeStorageEditor } from "./components/WorktreeStorageEditor";
 import { ApprovalsView } from "./components/ApprovalsView";
 import { ConfigRawView } from "./components/ConfigRawView";
 import { ProxyEditor } from "./components/ProxyEditor";
@@ -1796,6 +1797,9 @@ export function ConfigView({
     }
     if (selectedSettings === "sessions") {
       return renderSessionRetentionSettings();
+    }
+    if (selectedSettings === "worktrees") {
+      return <WorktreeStorageEditor />;
     }
     if (selectedSettings === "search-tools") {
       return (

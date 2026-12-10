@@ -442,6 +442,34 @@ struct ChatDeliveryReliabilityTests {
         #expect(fixture.model.transcript.optimisticMessages.isEmpty)
     }
 
+    @Test("a restored draft reuses its wire ID unless the message changes", arguments: [false, true])
+    func retryFromRestoredDraft(edited: Bool) async throws {
+        let fixture = try await DeliveryFixture.make()
+        defer { fixture.finish() }
+        let model = fixture.model
+        model.composerDraft.text = "Read the parser"
+        #expect(model.sendMessage(content: model.composerDraft.text))
+        try await fixture.wait { fixture.server.posts.count == 1 }
+        let original = try #require(fixture.server.posts[0].payload["clientMessageId"] as? String)
+
+        fixture.server.posts[0].request.fail(URLError(.timedOut))
+        try await fixture.wait { !model.isSending && model.composerDraft.text == "Read the parser" }
+        let saved = try #require(model.storedComposerDraft(for: "session:one"))
+        #expect(saved.retry?.messageID.uuidString == original)
+        model.selectSession("two")
+        model.selectSession("one")
+        try await fixture.wait { !model.isLoadingApprovalMode && model.composerDraft.text == "Read the parser" }
+        if edited { model.composerDraft.text += " and the tests" }
+
+        #expect(model.sendMessage(content: model.composerDraft.text))
+        try await fixture.wait { fixture.server.posts.count == 2 }
+        let resent = try #require(fixture.server.posts[1].payload["clientMessageId"] as? String)
+        #expect((resent == original) == !edited)
+        fixture.server.releasePost(1)
+        try await fixture.wait { !model.isSending }
+        #expect(model.composerRetry == nil)
+    }
+
     @Test("reopening a chat replaces a saved model that disappeared from the catalog")
     func unavailableSavedModelIsNotRestored() async throws {
         let fixture = try await DeliveryFixture.make()
@@ -971,6 +999,11 @@ private final class DeliveryURLProtocol: URLProtocol, @unchecked Sendable {
     override func stopLoading() {}
     private let responseLock = NSLock()
     private var responded = false
+    func fail(_ error: Error) {
+        let shouldRespond = responseLock.withLock { if responded { return false }; responded = true; return true }
+        if shouldRespond { client?.urlProtocol(self, didFailWithError: error) }
+    }
+
     func respond(_ json: String, status: Int = 200) {
         let shouldRespond = responseLock.withLock { if responded { return false }; responded = true; return true }
         guard shouldRespond else { return }

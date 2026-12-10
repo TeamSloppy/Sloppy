@@ -23,7 +23,6 @@ struct ChatTranscriptPane: View {
     let isRunActive: Bool
     let runStatusLabel: String
     let runStatusDetails: String?
-    let workingTreeSourceControl: ProjectWorkingTreeSourceControlResponse?
     let inputRequest: ChatPlanInputRequest?
     let isSubmittingInputResponse: Bool
     let inputRequestErrorMessage: String?
@@ -161,6 +160,7 @@ struct ChatTranscriptPane: View {
             ))
         }
 
+        let lastTurnDiffID = lastTurnDiffID
         var previousEntryDate: Date?
         for (index, entry) in transcript.entries.enumerated() {
             if let previousEntryDate,
@@ -184,7 +184,12 @@ struct ChatTranscriptPane: View {
                 bottomSpacing = 0
             }
 
-            if case .message(let message) = entry, let exchange = message.inputExchange {
+            if case .message(let message) = entry, let diff = message.turnDiff {
+                items.append(ChatTranscriptNativeItem(
+                    id: "entry:\(entry.id)",
+                    content: .turnChanges(diff, isLastTurn: message.id == lastTurnDiffID, bottomSpacing: bottomSpacing)
+                ))
+            } else if case .message(let message) = entry, let exchange = message.inputExchange {
                 let isActive = inputRequest?.id == exchange.request.id && exchange.response == nil
                 items.append(ChatTranscriptNativeItem(
                     id: "entry:\(entry.id)",
@@ -211,12 +216,6 @@ struct ChatTranscriptPane: View {
             previousEntryDate = entry.createdAt
         }
 
-        if let workingTreeSourceControl, workingTreeSourceControl.hasChanges {
-            items.append(ChatTranscriptNativeItem(
-                id: "change-summary",
-                content: .changeSummary(workingTreeSourceControl)
-            ))
-        }
         if showsThinkingIndicator {
             items.append(ChatTranscriptNativeItem(
                 id: "thinking-indicator",
@@ -226,6 +225,14 @@ struct ChatTranscriptPane: View {
         return items
     }
 
+    private var lastTurnDiffID: ChatMessage.ID? {
+        for message in transcript.messages.reversed() {
+            if message.turnDiff != nil { return message.id }
+            if message.role == .user { break }
+        }
+        return nil
+    }
+
     private var nativeRenderRevision: UInt {
         var hasher = Hasher()
         hasher.combine(transcript.renderRevision)
@@ -233,7 +240,6 @@ struct ChatTranscriptPane: View {
         hasher.combine(showsThinkingIndicator)
         hasher.combine(runStatusLabel)
         hasher.combine(runStatusDetails)
-        hasher.combine(workingTreeSourceControl?.diff)
         hasher.combine(inputRequest?.id)
         hasher.combine(isSubmittingInputResponse)
         hasher.combine(inputRequestErrorMessage)
@@ -293,10 +299,6 @@ struct ChatTranscriptPane: View {
         ):
             switch entry.presentation {
             case .message(let message):
-                if let diff = message.turnDiff {
-                    rendered = AnyView(ChatTurnDiffView(diff: diff).padding(.bottom, bottomSpacing))
-                    break
-                }
                 rendered = AnyView(
                     HStack(alignment: .top, spacing: 8) {
                         if message.role == .assistant, let agentAvatarID {
@@ -343,10 +345,11 @@ struct ChatTranscriptPane: View {
                     .padding(.bottom, bottomSpacing)
                 )
             }
-        case .changeSummary(let sourceControl):
+        case .turnChanges(let diff, let isLastTurn, let bottomSpacing):
             rendered = AnyView(
-                ChatChangeSummaryView(sourceControl: sourceControl)
+                ChatTurnDiffView(diff: diff, isLastTurn: isLastTurn)
                     .padding(.top, theme.spacing.m)
+                    .padding(.bottom, bottomSpacing)
             )
         case .thinking(let label, let details):
             rendered = AnyView(

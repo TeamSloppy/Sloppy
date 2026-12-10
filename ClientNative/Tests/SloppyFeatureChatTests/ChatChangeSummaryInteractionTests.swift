@@ -40,5 +40,51 @@ struct ChatChangeSummaryInteractionTests {
         #expect(AppKitTestAccessibility.press(button))
         #expect(opened == changed)
     }
+
+    @Test func lastTurnReviewUsesOnlyVerifiedPatches() async throws {
+        AppKitTestAccessibility.enable()
+        let diff = try JSONDecoder().decode(ChatTurnDiff.self, from: Data(#"""
+        {"truncated":true,"files":[
+          {"path":"/repo/First File.swift","attribution":"verified","patch":"--- /repo/First File.swift\n+++ /repo/First File.swift\n@@ -1 +1 @@\n-old\n+new\n","additions":1,"deletions":1},
+          {"path":"/repo/Second.swift","attribution":"verified","patch":"--- /dev/null\n+++ /repo/Second.swift\n@@ -0,0 +1 @@\n+new\n","additions":1,"deletions":0},
+          {"path":"unrelated.swift","attribution":"interleaved","patch":"do not display","additions":100,"deletions":50},
+          {"path":"too-large.swift","attribution":"limited","additions":0,"deletions":0}
+        ]}
+        """#.utf8))
+        var opened: ProjectWorkingTreeSourceControlResponse?
+        var title: String?
+        let host = NSHostingView(rootView: ChatTurnDiffView(diff: diff, isLastTurn: true)
+            .environment(\.workingTreeReviewHandler, { snapshot, name, _ in
+                opened = snapshot
+                title = name
+            })
+            .theme(.sloppyDark)
+            .padding()
+            .background(Theme.sloppyDark.colors.background))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 145),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        defer { window.contentView = nil; window.close() }
+        try await Task.sleep(for: .milliseconds(150))
+        let button = try #require(AppKitTestAccessibility.element(in: host, identifier: "chat.change-summary"))
+        #expect(AppKitTestAccessibility.press(button))
+        let snapshot = try #require(opened)
+        #expect(title == "Last Turn")
+        #expect(snapshot.linesAdded == 2)
+        #expect(snapshot.linesDeleted == 1)
+        #expect(snapshot.diffTruncated)
+        #expect(!snapshot.diff.contains("do not display"))
+        #expect(snapshot.message?.contains("unrelated.swift") == true)
+        #expect(snapshot.message?.contains("too-large.swift") == true)
+        #expect(CodeReviewDiffParser.parse(snapshot.diff).map(\.displayPath) == ["/repo/First File.swift", "/repo/Second.swift"])
+        if let path = ProcessInfo.processInfo.environment["SLOPPY_LAST_TURN_SCREENSHOT"] {
+            let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            try #require(bitmap.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: path))
+        }
+    }
+
 }
 #endif

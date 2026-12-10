@@ -13,22 +13,14 @@ struct ChatChangeSummarySourceTests {
         return try String(chatSourceContentsOf: url, encoding: .utf8)
     }
 
-    @Test("transcript renders source-control summary at the end of the completed turn")
-    func transcriptRendersChangeSummary() throws {
-        let screen = try source("Sources", "SloppyFeatureChat", "Screens", "Chat", "ChatScreen.swift")
-        let summary = try source(
-            "Sources", "SloppyFeatureChat", "Screens", "Chat", "Views", "ChatChangeSummaryView.swift"
-        )
-
-        #expect(screen.contains("content: .changeSummary(workingTreeSourceControl)"))
-        #expect(screen.contains("ChatChangeSummaryView(sourceControl: sourceControl)"))
-        #expect(summary.contains("Text(\"Review\")"))
-        #expect(summary.contains("sourceControl.linesAdded"))
-        #expect(summary.contains("sourceControl.linesDeleted"))
-        #expect(screen.contains("workingTreeSourceControl.hasChanges"))
-        #expect(summary.contains("if sourceControl.hasChanges"))
-        #expect(summary.contains("reviewHandler?(sourceControl, nil, nil)"))
-        #expect(summary.contains("accessibilityIdentifier(\"chat.change-summary\")"))
+    @Test("chat uses the review card for turn snapshots, not the working tree")
+    func transcriptRendersTurnReview() throws {
+        let pane = try source("Sources", "SloppyFeatureChat", "Screens", "Chat", "ChatTranscriptPane.swift")
+        let turn = try source("Sources", "SloppyFeatureChat", "Screens", "Chat", "Views", "ChatTurnDiffView.swift")
+        #expect(pane.contains("content: .turnChanges(diff,"))
+        #expect(!pane.contains("workingTreeSourceControl"))
+        #expect(turn.contains("ChatChangeSummaryView("))
+        #expect(!turn.contains("DisclosureGroup"))
     }
 
     @Test("working-tree details live in workspace blocks instead of above the composer")
@@ -51,7 +43,7 @@ struct ChatChangeSummarySourceTests {
     @Test("view model refreshes changes from typed terminal run statuses")
     func viewModelRefreshesAtTerminalRunStatus() throws {
         let viewModel = try source(
-            "Sources", "SloppyFeatureChat", "Screens", "Chat", "ChatScreenViewModel.swift"
+            "Sources", "SloppyFeatureChat", "Screens", "Chat", "ChatScreenViewModel+RunState.swift"
         )
 
         #expect(viewModel.contains("case .paused, .done, .interrupted:"))

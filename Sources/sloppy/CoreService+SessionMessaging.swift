@@ -89,6 +89,16 @@ extension CoreService: SessionToolService {
               !request.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !request.attachments.isEmpty else { throw PeerSessionMessageError.invalidArguments }
         request.clientMessageId = id
         let storage = try sessionMessageInbox()
+        let detail = try getAgentSession(agentID: agentID, sessionID: sessionID)
+        if request.acknowledgeAfterPersistence == true, !storage.entries.contains(where: { $0.id == id }),
+           let previous = detail.events.first(where: { $0.message?.id == id }) {
+            guard let message = previous.message, message.role == .user, message.userId == request.userId,
+                  request.attachments.isEmpty, message.segments.allSatisfy({ $0.kind == .text }),
+                  message.segments.compactMap(\.text).joined() == request.content.trimmingCharacters(in: .whitespacesAndNewlines) else {
+                throw PeerSessionMessageError.conflict
+            }
+            return .init(summary: detail.summary, appendedEvents: [previous], routeDecision: nil, acceptedForDelivery: true)
+        }
         var candidate = SessionMessageInboxFileStore.Entry(id: id, agentId: agentID, sessionId: sessionID, request: request, origin: origin)
         candidate.steersActiveTurn = steersActiveTurn ? true : nil
         if try shouldRecordLateWorkerReport(candidate) {
@@ -96,10 +106,9 @@ extension CoreService: SessionToolService {
             candidate.recordedOnly = true
         }
         let entry = try storage.enqueue(candidate)
-        let event = try persistSessionInboxMessage(entry)
+        let (summary, event) = try persistSessionInboxMessage(entry, detail: detail)
         scheduleSessionInbox(agentID: agentID, sessionID: sessionID)
-        return .init(summary: try getAgentSession(agentID: agentID, sessionID: sessionID).summary,
-                     appendedEvents: event.map { [$0] } ?? [], routeDecision: nil)
+        return .init(summary: summary, appendedEvents: [event], routeDecision: nil, acceptedForDelivery: true)
     }
 
     func hasQueuedSteeringMessage(agentID: String, sessionID: String) -> Bool {
@@ -109,20 +118,27 @@ extension CoreService: SessionToolService {
         }?.steersActiveTurn == true
     }
 
-    func persistSessionInboxMessage(_ entry: SessionMessageInboxFileStore.Entry) throws -> AgentSessionEvent? {
-        let detail = try getAgentSession(agentID: entry.agentId, sessionID: entry.sessionId)
+    func persistSessionInboxMessage(
+        _ entry: SessionMessageInboxFileStore.Entry,
+        detail: AgentSessionDetail? = nil
+    ) throws -> (AgentSessionSummary, AgentSessionEvent) {
+        let detail = try detail ?? getAgentSession(agentID: entry.agentId, sessionID: entry.sessionId)
         try persistAcceptedUISnapshot(entry)
-        guard !detail.events.contains(where: { $0.message?.id == entry.id }) else { return nil }
+        if let event = detail.events.first(where: { $0.message?.id == entry.id && $0.message?.role == .user }) {
+            return (detail.summary, event)
+        }
         let attachments = try sessionStore.persistAttachments(agentID: entry.agentId, sessionID: entry.sessionId, uploads: entry.request.attachments)
+        let content = uiActionDisplayText(entry).trimmingCharacters(in: .whitespacesAndNewlines)
+        var segments: [AgentMessageSegment] = content.isEmpty ? [] : [.init(kind: .text, text: content)]
+        segments += attachments.map { .init(kind: .attachment, attachment: $0) }
         let event = AgentSessionEvent(
             agentId: entry.agentId, sessionId: entry.sessionId, type: .message,
-            message: .init(id: entry.id, role: .user,
-                           segments: [.init(kind: .text, text: uiActionDisplayText(entry))] + attachments.map { .init(kind: .attachment, attachment: $0) },
+            message: .init(id: entry.id, role: .user, segments: segments,
                            userId: entry.request.userId, peerOrigin: entry.origin,
                            sessionReferences: SessionReferenceContext.references(for: entry.request), supportsA2UI: entry.request.supportsA2UI, uiAction: entry.uiSubmission))
         let summary = try sessionStore.appendEvents(agentID: entry.agentId, sessionID: entry.sessionId, events: [event])
         publishLiveSessionEvents(agentID: entry.agentId, sessionID: entry.sessionId, summary: summary, events: [event])
-        return event
+        return (summary, event)
     }
 
     func scheduleSessionInbox(agentID: String, sessionID: String) {
@@ -150,6 +166,8 @@ extension CoreService: SessionToolService {
             sessionMessageRunners.removeValue(forKey: sessionID)
             Task { [weak self] in await self?.dispatchLongChatWorkers() }
         }
+        // A pre-startup receipt is safe to persist. Wait to claim it until recovery has handled the old queue.
+        await waitForStartup()
         do {
             let storage = try sessionMessageInbox()
             while !sessionMessageIsStopping, !Task.isCancelled,
@@ -162,7 +180,7 @@ extension CoreService: SessionToolService {
                       !activeSessionMessageRuns.contains(sessionID) else { return }
                 // Keep late worker evidence without reopening a completed or superseded turn.
                 if try shouldRecordLateWorkerReport(entry) {
-                    _ = try persistSessionInboxMessage(entry)
+                    _ = try persistSessionInboxMessage(entry, detail: detail)
                     try storage.recordWithoutRun(id: entry.id)
                     continue
                 }
@@ -239,14 +257,11 @@ extension CoreService: SessionToolService {
 
     func recoverSessionMessagesIfNeeded() async {
         guard !sessionMessageRecoveryCompleted else { return }
-        sessionMessageRecoveryCompleted = true
         do {
             let storage = try sessionMessageInbox()
-            try storage.transaction { entries in
-                for index in entries.indices where entries[index].state == .processing {
-                    entries[index].state = .interrupted
-                    entries[index].error = "Core restarted during delivery; inspect the session before sending again."
-                }
+            for entry in storage.entries where entry.state == .processing {
+                try storage.update(id: entry.id, state: .interrupted,
+                                   error: "Core restarted during delivery; inspect the session before sending again.")
             }
             for entry in storage.entries where entry.state == .interrupted {
                 if let detail = try? getAgentSession(agentID: entry.agentId, sessionID: entry.sessionId),
@@ -262,6 +277,7 @@ extension CoreService: SessionToolService {
             for entry in storage.entries where entry.state == .queued {
                 scheduleSessionInbox(agentID: entry.agentId, sessionID: entry.sessionId)
             }
+            sessionMessageRecoveryCompleted = true
         } catch {
             logger.error("session_messages.recovery_failed", metadata: ["error": .string(String(describing: error))])
         }

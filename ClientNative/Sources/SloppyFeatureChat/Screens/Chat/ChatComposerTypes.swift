@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 import SloppyMessageContent
 import Observation
 import SloppyClientCore
@@ -163,12 +164,43 @@ struct StoredComposerDraft {
     var attachments: [ChatComposerAttachment]
     var quotes: [ChatComposerQuote]
     var references: [ChatComposerReference] = []
+    var retry: ChatComposerRetry?
 
     func followed(by later: Self) -> Self {
         let separator = text.isEmpty || later.text.isEmpty ? "" : "\n\n"
         return Self(text: text + separator + later.text,
                     attachments: attachments + later.attachments, quotes: quotes + later.quotes,
-                    references: references + later.references.map { $0.shifted(by: text.utf16.count + separator.utf16.count) })
+                    references: references + later.references.map { $0.shifted(by: text.utf16.count + separator.utf16.count) },
+                    retry: retry ?? later.retry)
+    }
+}
+
+/// A lost receipt leaves delivery uncertain. Only the exact request to the same chat can reuse its ID.
+struct ChatComposerRetry: Codable, Equatable, Sendable {
+    let messageID: UUID
+    let fingerprint: Data
+
+    struct Payload: Encodable {
+        struct Attachment: Encodable {
+            let name: String
+            let mimeType: String
+            let digest: Data
+        }
+
+        let endpoint: String
+        let agentID: String
+        let sessionID: String
+        let content: String
+        let attachments: [Attachment]
+        let selectedModel: String?
+        let reasoningEffort: String?
+
+        var fingerprint: Data? {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = .sortedKeys
+            guard let data = try? encoder.encode(self) else { return nil }
+            return Data(SHA256.hash(data: data))
+        }
     }
 }
 

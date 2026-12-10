@@ -16,6 +16,93 @@ struct SessionMessagingTests {
         return (service, sender, receiver, await service.workspaceRootURL)
     }
 
+    @Test func legacyInboxMigratesInOrderAndOnlyWritesChangedEntries() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let directory = root.appendingPathComponent("session-messages")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let legacyURL = directory.appendingPathComponent("inbox.json")
+        let first = SessionMessageInboxFileStore.Entry(id: UUID().uuidString, agentId: "agent", sessionId: "chat",
+            request: .init(userId: "user", content: "Keep the original order"), state: .delivered)
+        let second = SessionMessageInboxFileStore.Entry(id: UUID().uuidString, agentId: "agent", sessionId: "chat",
+            request: .init(userId: "user", content: "Already waiting"))
+        let original = try JSONEncoder().encode([first, second])
+        try original.write(to: legacyURL)
+
+        let inbox = try SessionMessageInboxFileStore(root: root)
+        #expect(inbox.entries.map(\.id) == [first.id, second.id])
+        let historical = directory.appendingPathComponent("inbox-entries/0.json")
+        let oldDate = Date(timeIntervalSince1970: 1_700_000_000)
+        try FileManager.default.setAttributes([.modificationDate: oldDate], ofItemAtPath: historical.path)
+        let third = SessionMessageInboxFileStore.Entry(id: UUID().uuidString, agentId: "agent", sessionId: "chat",
+            request: .init(userId: "user", content: "Another message"))
+        _ = try inbox.enqueue(third)
+        try inbox.update(id: second.id, state: .processing)
+
+        #expect(try Data(contentsOf: legacyURL) == original)
+        let attributes = try FileManager.default.attributesOfItem(atPath: historical.path)
+        #expect(attributes[.modificationDate] as? Date == oldDate)
+        let reopened = try SessionMessageInboxFileStore(root: root)
+        #expect(reopened.entries.map(\.id) == [first.id, second.id, third.id])
+        #expect(reopened.entries.map(\.state) == [.delivered, .processing, .queued])
+        #expect(try reopened.enqueue(third).id == third.id)
+        #expect(reopened.entries.count == 3)
+    }
+
+    @Test func httpReceiptPrecedesAnIdleSessionsAgentRunAndRetriesReturnTheStoredEvent() async throws {
+        let (service, sender, receiver, root) = try await fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let router = CoreRouter(service: service)
+        let path = "/v1/agents/\(receiver.agentId)/sessions/\(receiver.id)/messages"
+        await service.deferInboxRunnerForTests(receiver.id)
+        #expect(await service.sessionHasActiveRun(agentID: receiver.agentId, sessionID: receiver.id) == false)
+
+        let id = UUID().uuidString
+        var request = AgentSessionPostMessageRequest(
+            userId: "user", content: "Reply when the inbox is released",
+            attachments: [.init(name: "proof.txt", mimeType: "text/plain", sizeBytes: 5,
+                                contentBase64: Data("proof".utf8).base64EncodedString())],
+            mode: .ask, clientMessageId: id, acknowledgeAfterPersistence: true
+        )
+        let body = try JSONEncoder().encode(request)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let response = await router.handle(method: "POST", path: path, body: body)
+        #expect(response.status == 200)
+        let receipt = try decoder.decode(AgentSessionMessageResponse.self, from: response.body)
+        #expect(receipt.acceptedForDelivery == true)
+        let event = try #require(receipt.appendedEvents.first)
+        #expect(receipt.appendedEvents.count == 1)
+        #expect(event.message?.id == id)
+        #expect(event.message?.role == .user)
+        #expect(event.message?.segments.compactMap(\.attachment).count == 1)
+        #expect(try await service.inboxEntriesForTests().map(\.state) == [.queued])
+        let beforeRun = try await service.getAgentSession(agentID: receiver.agentId, sessionID: receiver.id)
+        #expect(beforeRun.events.compactMap(\.message).map(\.id) == [id])
+
+        let retry = await router.handle(method: "POST", path: path, body: body)
+        let repeatedReceipt = try decoder.decode(AgentSessionMessageResponse.self, from: retry.body)
+        #expect(repeatedReceipt.appendedEvents.map(\.id) == [event.id])
+        request.attachments[0].name = "different.txt"
+        let conflict = await router.handle(method: "POST", path: path, body: try JSONEncoder().encode(request))
+        #expect(conflict.status == 409)
+
+        await service.releaseDeferredInboxRunnerForTests(agentID: receiver.agentId, sessionID: receiver.id)
+        try await waitForDelivery(service, id: id)
+        let afterRun = try await service.getAgentSession(agentID: receiver.agentId, sessionID: receiver.id)
+        #expect(afterRun.events.compactMap(\.message).filter { $0.role == .user }.map(\.id) == [id])
+        #expect(afterRun.events.compactMap(\.message).contains { $0.role == .assistant })
+        let assets = try await service.sessionAssetsForTests(agentID: receiver.agentId, sessionID: receiver.id)
+        #expect(assets.count == 1)
+
+        let legacy = await router.handle(method: "POST", path: "/v1/agents/\(sender.agentId)/sessions/\(sender.id)/messages",
+            body: try JSONEncoder().encode(AgentSessionPostMessageRequest(userId: "user", content: "Legacy response", mode: .ask)))
+        let legacyResponse = try decoder.decode(AgentSessionMessageResponse.self, from: legacy.body)
+        #expect(legacyResponse.acceptedForDelivery == nil)
+        #expect(legacyResponse.appendedEvents.compactMap(\.message).contains { $0.role == .assistant })
+        await service.shutdownChannelPlugins()
+    }
+
     @Test func crossAgentReadAndExplicitReply() async throws {
         let (service, sender, receiver, root) = try await fixture()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -128,6 +215,31 @@ struct SessionMessagingTests {
         await service.shutdownChannelPlugins()
     }
 
+    @Test func cancellingAFormResumesAnAlreadyAcceptedChatMessage() async throws {
+        let (service, _, receiver, root) = try await fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let input = PlanInputRequest(questions: [])
+        _ = try await service.appendAgentSessionEvents(agentID: receiver.agentId, sessionID: receiver.id,
+            request: .init(events: [.init(agentId: receiver.agentId, sessionId: receiver.id,
+                type: .inputRequest, inputRequest: input)]))
+        let id = UUID().uuidString
+        let receipt = try await service.postAgentSessionMessage(agentID: receiver.agentId, sessionID: receiver.id,
+            request: .init(userId: "user", content: "Continue with the queued request", mode: .ask,
+                           clientMessageId: id, acknowledgeAfterPersistence: true))
+        #expect(receipt.acceptedForDelivery == true)
+        await service.awaitSessionInboxForTests(receiver.id)
+        #expect(try await service.inboxEntriesForTests().first?.state == .queued)
+
+        _ = try await service.answerAgentPlanInput(agentID: receiver.agentId, sessionID: receiver.id,
+            requestID: input.id, payload: .init(status: .cancelled, answers: [], userId: "user"))
+
+        try await waitForDelivery(service, id: id)
+        let detail = try await service.getAgentSession(agentID: receiver.agentId, sessionID: receiver.id)
+        #expect(detail.events.compactMap(\.message).filter { $0.id == id }.count == 1)
+        #expect(detail.events.compactMap(\.message).contains { $0.role == .assistant })
+        await service.shutdownChannelPlugins()
+    }
+
     @Test func mentionAddsTargetEvidenceToModelContext() async throws {
         let (service, sender, receiver, root) = try await fixture()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -205,6 +317,16 @@ struct SessionMessagingTests {
 }
 
 private extension CoreService {
+    func deferInboxRunnerForTests(_ id: String) { sessionMessageRunners[id] = Task {} }
+    func releaseDeferredInboxRunnerForTests(agentID: String, sessionID: String) {
+        sessionMessageRunners.removeValue(forKey: sessionID)
+        scheduleSessionInbox(agentID: agentID, sessionID: sessionID)
+    }
+    func sessionAssetsForTests(agentID: String, sessionID: String) throws -> [URL] {
+        let journal = try sessionStore.sessionFilePath(agentID: agentID, sessionID: sessionID)
+        let assets = URL(fileURLWithPath: journal).deletingLastPathComponent().appendingPathComponent("assets")
+        return try FileManager.default.contentsOfDirectory(at: assets, includingPropertiesForKeys: nil)
+    }
     func holdSessionInboxForTests(_ id: String) { activeSessionMessageRuns.insert(id) }
     func releaseSessionInboxForTests(agentID: String, sessionID: String) {
         activeSessionMessageRuns.remove(sessionID)

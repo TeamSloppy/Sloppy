@@ -1591,9 +1591,10 @@ func agentSessionPersistsCurrentTurnDiffWithTheFinalStatus() async throws {
     #expect(persisted.events.compactMap(\.runStatus).last?.turnDiff == diff)
 }
 
-@Test(arguments: [1, 2], [AgentChatMode.ask, .build])
+@Test(arguments: [1, 2, 3], [AgentChatMode.ask, .build])
 func nativeChatAutomaticallyContinuesFromSavedSuccessAndFailure(disconnects: Int, mode: AgentChatMode) async throws {
-    let config = CoreConfig.test
+    var config = CoreConfig.test
+    config.compactor.enabled = false // Keep injected disconnects scoped to the chat.
     let root = config.resolvedWorkspaceRootURL()
     defer { try? FileManager.default.removeItem(at: root) }
     let service = CoreService(config: config, currentDirectory: root.path, persistenceBuilder: InMemoryCorePersistenceBuilder())
@@ -1619,21 +1620,24 @@ func nativeChatAutomaticallyContinuesFromSavedSuccessAndFailure(disconnects: Int
     #expect(detail.events.filter { $0.toolCall?.tool == "files.write" }.count == 1)
     #expect(detail.events.contains { $0.toolResult?.tool == "files.read" && $0.toolResult?.ok == false })
     #expect(detail.events.filter { $0.message?.role == .user }.count == 1)
-    let checkpoints = detail.events.compactMap(\.runStatus).compactMap(\.turnCheckpoint)
-    #expect(checkpoints.count == 2)
-    #expect(Set(checkpoints.map(\.turnId)).count == 1)
-    #expect(checkpoints.last?.resumesCheckpointId != nil)
+    let checkpoints = detail.events.filter { $0.runStatus?.turnCheckpoint != nil }
+    let expectedAttempts = min(disconnects, 2) + 1
+    let recovered = disconnects <= 2
+    #expect(checkpoints.count == expectedAttempts)
+    #expect(Set(checkpoints.compactMap { $0.runStatus?.turnCheckpoint?.turnId }).count == 1)
+    for (previous, next) in zip(checkpoints, checkpoints.dropFirst()) {
+        #expect(next.runStatus?.turnCheckpoint?.resumesCheckpointId == previous.id)
+    }
     let terminal = detail.events.compactMap(\.runStatus).filter { $0.stage == .done || $0.stage == .interrupted }
     #expect(terminal.count == 1)
-    #expect(terminal.last?.executionOutcome?.state == (disconnects == 1 && mode == .ask ? .completed : .failed))
-    if disconnects == 1 && mode == .build {
-        #expect(terminal.last?.executionOutcome?.code == "completion_missing")
+    #expect(terminal.last?.executionOutcome?.state == (recovered && mode == .ask ? .completed : .failed))
+    if !recovered || mode == .build {
+        #expect(terminal.last?.executionOutcome?.code == (recovered ? "completion_missing" : "streamInterruptedAfterTools"))
     }
-    #expect(response.appendedEvents.contains { $0.message?.segments.first?.text == "The saved file is ready." } == (disconnects == 1))
+    #expect(response.appendedEvents.contains { $0.message?.segments.first?.text == "The saved file is ready." } == recovered)
     #expect(!detail.events.contains { $0.message?.segments.first?.text == "Unfinished draft before disconnect." })
     let transcripts = await provider.requestedTranscriptsSnapshot().filter { $0.contains { $0.hasPrefix("prompt:") && $0.contains("Write the file and confirm") } }
-    // Both executor requests see both results, but the write is executed only once.
-    #expect(provider.callStore.toolOutputs.count == 4)
+    #expect(provider.callStore.toolOutputs.count == expectedAttempts * 2)
     #expect(transcripts.last?.contains { $0.hasPrefix("toolOutput:") && $0.contains("automatic-restore.txt") } == true)
     #expect(transcripts.last?.filter { $0.hasPrefix("prompt:") }.count == 1)
     await service.stop()

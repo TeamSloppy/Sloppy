@@ -116,6 +116,7 @@ export const SETTINGS_ITEMS = [
     searchTerms: ["repository", "branch", "schedule", "frequency", "time", "conflict", "strategy", "auth token", "sync now"]
   },
   { id: "connect-client", title: "Connect Client", icon: "qr_code", searchTerms: ["client", "qr", "connect", "mobile", "token"] },
+  { id: "worktrees", title: "Worktrees", icon: "hard_drive", searchTerms: ["git", "disk", "storage", "quota", "limit", "cleanup"] },
   { id: "config", title: "Config", icon: "edit_document", searchTerms: ["raw", "json", "runtime", "advanced", "edit config"] },
   { id: "updates", title: "Updates", icon: "system_update", searchTerms: ["version", "check", "update", "release", "upgrade"] },
   // { id: "logging", title: "Logging", icon: "description" }

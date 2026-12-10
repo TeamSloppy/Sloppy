@@ -221,6 +221,9 @@ struct ProjectsAPIRouter: APIRouter {
                     status: HTTPStatus.ok,
                     payload: ProjectSourceControlCreateWorktreeResponse(worktree: result)
                 )
+            } catch let error as WorktreeStorageError {
+                let status = if case .limitReached = error { HTTPStatus.conflict } else { HTTPStatus.internalServerError }
+                return CoreRouter.json(status: status, payload: ["error": "worktree_storage_unavailable", "message": error.localizedDescription])
             } catch let error as CoreService.ProjectError {
                 return CoreRouter.projectErrorResponse(error, fallback: ErrorCode.projectUpdateFailed)
             } catch {

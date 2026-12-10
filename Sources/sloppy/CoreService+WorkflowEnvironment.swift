@@ -119,6 +119,7 @@ extension CoreService {
         let url = URL(fileURLWithPath: binding.workingDirectory)
         var directory: ObjCBool = false
         guard url.path == canonicalWorkflowDirectory(url.path),
+              removingWorktreePath.map({ url.path != $0 && !url.path.hasPrefix($0 + "/") }) ?? true,
               FileManager.default.fileExists(atPath: url.path, isDirectory: &directory), directory.boolValue else {
             throw WorkflowGraphContracts.Violation("The pinned workflow directory is missing or was replaced by a symlink.")
         }
@@ -151,8 +152,8 @@ extension CoreService {
                 if binding.preparation == .pending {
                     binding.preparation = .creating
                     try await journal.bindEnvironment(binding)
-                    let result = try await provider.createWorktree(repoPath: binding.projectRoot, taskId: state.run.id,
-                        baseBranch: binding.baseRevision ?? "HEAD", worktreeRootPath: URL(fileURLWithPath: binding.workingDirectory).deletingLastPathComponent().path)
+                    let result = try await createManagedWorktree(provider: provider, repoPath: binding.projectRoot, taskID: state.run.id,
+                        baseBranch: binding.baseRevision ?? "HEAD", rootPath: URL(fileURLWithPath: binding.workingDirectory).deletingLastPathComponent().path)
                     guard result.worktreePath == binding.workingDirectory else { throw WorkflowError.invalidPayload }
                     binding.branch = result.branchName
                 } else {

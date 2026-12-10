@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import { mkdir, readFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { mkdtemp, mkdir, readFile, rm } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { createServer } from "vite";
@@ -40,13 +43,23 @@ const manifest = { id: "team.sloppy.server-status", name: "Server Status", versi
   { capability: "background.schedule", required: false, reason: "Refresh without an open client" },
   { capability: "network.http", required: false, reason: "Not supported by v1" }
 ] };
-const payload = Buffer.from([80, 75, 5, 6, ...Array(18).fill(0)]);
+const repo = new URL("../../", import.meta.url);
+const fixture = new URL("Examples/UIPlugins/ServerStatus/", repo);
+const assets = await Promise.all(["web/index.html", "web/assets/app.css", "web/assets/app.js"].map(async (path) => ({
+  path, base64: (await readFile(new URL(path, fixture))).toString("base64")
+})));
+const temporary = await mkdtemp(join(tmpdir(), "sloppy-ui-plugin-dashboard-"));
+const archivePath = join(temporary, "server-status.sloppy-plugin.zip");
+let changed = false;
+let payload;
 const prefix = "/v1/ui-plugins";
 const calls = [];
 let installed = null;
 let browser;
 const output = new URL("../../.build/ui-plugins-dashboard/", import.meta.url);
 try {
+  execFileSync("python3", [fileURLToPath(new URL("scripts/ui-plugins/package.py", repo)), fileURLToPath(fixture), archivePath]);
+  payload = await readFile(archivePath);
   await server.listen();
   browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH });
   const page = await browser.newPage({ viewport: { width: 375, height: 900 } });
@@ -61,6 +74,9 @@ try {
     if (path === prefix && call.method === "GET") body = installed ? [installed] : [];
     else if (path === `${prefix}/preview`) body = { manifest, previewId: "fixture-preview", supportedCapabilities: ["core.health.read", "background.schedule"] };
     else if (path.endsWith("/activate") || call.method === "PATCH") body = installed = { manifest, grants: call.body.grants };
+    else if (path.endsWith("/panel")) body = { entry: "web/index.html", assets: changed
+      ? assets.map((asset) => asset.path.endsWith("app.js") ? { ...asset, base64: Buffer.concat([Buffer.from(asset.base64, "base64"), Buffer.from("\n")]).toString("base64") } : asset)
+      : assets };
     else if (path.endsWith("/health")) body = { stale: true, snapshot: null };
     else if (path.endsWith("/refresh")) body = { stale: false, snapshot: { status: "running", version: "fixture-version", updatedAt: "2026-12-09T09:00:00Z" } };
     else if (path.endsWith("/package")) body = { archiveBase64: payload.toString("base64") };
@@ -101,6 +117,22 @@ try {
   await record.getByRole("button", { name: "Refresh now" }).click();
   await record.getByText(/Core is online.*fixture-version/).waitFor();
   assert.equal(await dialog.locator("iframe").count(), 0);
+  await record.getByRole("button", { name: "Open web panel" }).click();
+  const webPanel = record.frameLocator('iframe[title="Server Status web panel"]');
+  await webPanel.getByText("Snapshot is stale").waitFor();
+  assert.equal(await dialog.locator("iframe").getAttribute("sandbox"), "allow-scripts");
+  assert.equal(await webPanel.locator("html").evaluate(() => globalThis.origin), "null");
+  await webPanel.getByRole("button", { name: "Refresh now" }).click();
+  await webPanel.getByText("Core is online").waitFor();
+  await webPanel.getByText("fixture-version").waitFor();
+  await page.screenshot({ path: fileURLToPath(new URL("server-status-web-375.png", output)) });
+  await record.getByRole("button", { name: "Close web panel" }).click();
+  changed = true;
+  const reads = calls.filter((call) => call.path.endsWith("/health")).length;
+  await record.getByRole("button", { name: "Open web panel" }).click();
+  await dialog.getByRole("alert").filter({ hasText: "does not match the reviewed Server Status panel" }).waitFor();
+  assert.equal(await dialog.locator("iframe").count(), 0);
+  assert.equal(calls.filter((call) => call.path.endsWith("/health")).length, reads);
   const download = page.waitForEvent("download");
   await record.getByRole("button", { name: "Export ZIP" }).click();
   const archive = await download;
@@ -112,8 +144,9 @@ try {
   await dialog.waitFor({ state: "hidden" });
   assert.equal(await launcher.evaluate((element) => element === document.activeElement), true);
   assert.deepEqual(errors, []);
-  console.log("PASS: Dashboard UI plugin consent, installed grants, ZIP export, responsive layout and keyboard dismissal (mock Core).");
+  console.log("PASS: Dashboard UI plugin consent, installed grants, ZIP export, reference web panel, modified-asset rejection, responsive layout and keyboard dismissal (mock Core).");
 } finally {
   await browser?.close();
   await server.close();
+  await rm(temporary, { recursive: true, force: true });
 }

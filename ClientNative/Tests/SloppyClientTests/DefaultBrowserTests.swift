@@ -62,6 +62,25 @@ struct DefaultBrowserTests {
         }
     }
 
+    @Test func switchingFromStandaloneBrowseKeepsTheLocalConnectionAndTabs() throws {
+        try withRoot { root, defaults in
+            let server = try #require(URL(string: "http://localhost:25101"))
+            let page = try #require(URL(string: "https://example.com/work"))
+            root.handleDeepLink(page)
+            root.appState = .chat(server)
+            let selectedID = root.browserWorkspace.selectedID
+
+            root.openWorkFromStandaloneBrowser()
+
+            #expect(root.appState == .chat(server))
+            #expect(root.launchPreferences.mode == .instance)
+            #expect(!root.showsStandaloneBrowser)
+            #expect(!root.browserWorkspace.isBrowsing)
+            #expect(root.browserWorkspace.selectedID == selectedID)
+            #expect(BrowserWorkspaceState(defaults: defaults).selectedTab?.url == page)
+        }
+    }
+
     @Test(arguments: ["javascript:alert(1)", "file:///tmp/page.html", "mailto:test@example.com", "https://", "unknown://example.com"])
     func unsupportedExternalURLsDoNotChangeNavigation(_ input: String) throws {
         try withRoot { root, _ in

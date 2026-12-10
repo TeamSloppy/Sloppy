@@ -302,11 +302,12 @@ extension CoreService {
            task.worktreeBranch == nil {
             do {
                 let provider = sourceControlProvider(for: project, task: task)
-                let result = try await provider.createWorktree(
+                let result = try await createManagedWorktree(
+                    provider: provider,
                     repoPath: repoPath,
-                    taskId: task.id,
+                    taskID: task.id,
                     baseBranch: reviewBase ?? "HEAD",
-                    worktreeRootPath: defaultWorktreeRootPath(projectID: project.id)
+                    rootPath: defaultWorktreeRootPath(projectID: project.id)
                 )
                 task.worktreeBranch = result.branchName
                 task.sourceControlProviderId = provider.id
@@ -376,6 +377,7 @@ extension CoreService {
         }
 
         guard let latestPickupProject = await store.project(id: projectID),
+              worktreePath.map({ URL(fileURLWithPath: $0).resolvingSymlinksInPath().path != removingWorktreePath }) ?? true,
               pickupGeneration == projectStopGenerations[projectID, default: 0],
               latestPickupProject.automaticTaskPickupEnabled,
               let latestIndex = latestPickupProject.tasks.firstIndex(where: { $0.id == taskID }),
@@ -742,6 +744,7 @@ extension CoreService {
     public func runKanbanMaintenanceNow(now: Date = Date()) async -> KanbanMaintenanceResult {
         await waitForStartup(dispatchReadyTasks: false)
         await processKanbanQueue()
+        await maintainWorktreeStorage()
         let reclaimed = await reclaimStaleProjectTaskClaims(
             staleAfter: TimeInterval(max(0, currentConfig.kanban.staleClaimTimeoutSeconds)),
             now: now
@@ -1393,6 +1396,7 @@ extension CoreService {
         }
         var task = project.tasks[taskIndex]
         let prevApproveStatus = task.status
+        var mergedGitBranches: (head: String, target: String)?
 
         guard await hasReviewCompletionComment(
             projectID: projectID,
@@ -1420,7 +1424,9 @@ extension CoreService {
             }
             let targetBranch = (try? await provider.defaultBranch(at: repoPath)) ?? "main"
             try await provider.mergeBranch(repoPath: repoPath, branchName: branchName, targetBranch: targetBranch)
-            if try await !launches.retainsCheckout(worktreePath) {
+            if provider is GitCLISourceControlProvider {
+                mergedGitBranches = (branchName, targetBranch)
+            } else if try await !launches.retainsCheckout(worktreePath) {
                 try? await provider.removeWorktree(repoPath: repoPath, worktreePath: worktreePath)
             }
         }
@@ -1443,6 +1449,9 @@ extension CoreService {
             message: "Task approved and merged."
         )
         logger.info("visor.task.approved", metadata: ["project_id": .string(projectID), "task_id": .string(taskID)])
+        if let mergedGitBranches {
+            await cleanMergedTaskWorktree(projectID: projectID, taskID: taskID, merge: mergedGitBranches)
+        }
     }
 
     public func getTaskDiff(projectID: String, taskID: String) async throws -> TaskDiffResponse {

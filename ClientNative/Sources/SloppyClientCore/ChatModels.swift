@@ -1347,12 +1347,14 @@ extension ChatStreamUpdate: Decodable {
 public struct ChatSessionMessageReceipt: Decodable, Sendable {
     public var summary: ChatSessionSummary
     public var appendedEvents: [ChatEventEnvelope]
+    public var acceptedForDelivery: Bool
 
-    private enum CodingKeys: String, CodingKey { case summary, appendedEvents }
+    private enum CodingKeys: String, CodingKey { case summary, appendedEvents, acceptedForDelivery }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         summary = try container.decode(ChatSessionSummary.self, forKey: .summary)
         appendedEvents = try container.decodeIfPresent([ChatEventEnvelope].self, forKey: .appendedEvents) ?? []
+        acceptedForDelivery = try container.decodeIfPresent(Bool.self, forKey: .acceptedForDelivery) ?? false
     }
 }

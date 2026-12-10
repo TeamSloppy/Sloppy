@@ -1,4 +1,5 @@
 import Foundation
+import Protocols
 import Testing
 @testable import sloppy
 
@@ -47,6 +48,93 @@ func gitWorktreeCreateAndRemove() async throws {
 
     try await service.removeWorktree(repoPath: repoURL.path, worktreePath: result.worktreePath)
     #expect(!FileManager.default.fileExists(atPath: result.worktreePath))
+}
+
+@Test
+func worktreeStorageLimitPersistsAndRejectsOverflow() async throws {
+    let config = CoreConfig.test
+    let workspace = config.resolvedWorkspaceRootURL()
+    defer { try? FileManager.default.removeItem(at: workspace) }
+    let service = CoreService(config: config, persistenceBuilder: InMemoryCorePersistenceBuilder())
+    let router = CoreRouter(service: service)
+
+    let initial = await router.handle(method: "GET", path: "/v1/config/worktrees", body: nil)
+    #expect(initial.status == 200)
+    let defaults = try JSONDecoder().decode(WorktreeStorageStatus.self, from: initial.body)
+    #expect(defaults.limitGB == 32)
+    #expect(defaults.usedBytes == 0)
+
+    let invalid = await router.handle(method: "PUT", path: "/v1/config/worktrees", body: Data("{\"limitGB\":0}".utf8))
+    #expect(invalid.status == 400)
+    let updated = await router.handle(method: "PUT", path: "/v1/config/worktrees", body: Data("{\"limitGB\":48}".utf8))
+    #expect(updated.status == 200)
+    let restarted = CoreService(config: config, persistenceBuilder: InMemoryCorePersistenceBuilder())
+    #expect(try await restarted.worktreeStorageStatus().limitGB == 48)
+
+    let almostFull = WorktreeStorageStatus(limitGB: 1, usedBytes: 999_995_904)
+    try CoreService.checkWorktreeCapacity(almostFull, checkoutBytes: 4_096)
+    #expect(throws: WorktreeStorageError.self) {
+        try CoreService.checkWorktreeCapacity(almostFull, checkoutBytes: 4_097)
+    }
+    #expect(throws: WorktreeStorageError.self) {
+        try CoreService.checkWorktreeCapacity(.init(limitGB: 1, usedBytes: 1_000_000_000))
+    }
+    #expect(throws: WorktreeStorageError.self) {
+        try CoreService.checkWorktreeCapacity(.init(limitGB: Int.max, usedBytes: 0))
+    }
+}
+
+@Test
+func worktreeStorageCleanupKeepsDirtyActiveAndUnmergedTasks() async throws {
+    let repo = try makeGitRepo()
+    let config = CoreConfig.test
+    let workspace = config.resolvedWorkspaceRootURL()
+    defer {
+        try? FileManager.default.removeItem(at: workspace)
+        try? FileManager.default.removeItem(at: repo)
+    }
+    let service = CoreService(config: config, persistenceBuilder: InMemoryCorePersistenceBuilder())
+    let projectID = "storage-test"
+    let root = await service.defaultWorktreeRootPath(projectID: projectID)
+    let provider = GitCLISourceControlProvider()
+    var tasks: [ProjectTask] = []
+    var paths: [String: URL] = [:]
+    for (id, status) in [("merged", "done"), ("dirty", "done"), ("active", "in_progress"), ("unmerged", "done"), ("auto", "backlog")] {
+        let checkout = try await service.createManagedWorktree(provider: provider, repoPath: repo.path, taskID: id, baseBranch: "main", rootPath: root)
+        paths[id] = URL(fileURLWithPath: checkout.worktreePath)
+        var task = ProjectTask(id: id, title: id, description: "", priority: "medium", status: status)
+        task.worktreeBranch = checkout.branchName
+        tasks.append(task)
+    }
+    let mergedPath = try #require(paths["merged"])
+    let dirtyPath = try #require(paths["dirty"])
+    let unmergedPath = try #require(paths["unmerged"])
+    let activePath = try #require(paths["active"])
+    let autoPath = try #require(paths["auto"])
+    try "tracked merge".write(to: mergedPath.appendingPathComponent("README.md"), atomically: true, encoding: .utf8)
+    try runGit(["commit", "-am", "Merged change"], in: mergedPath)
+    let mergedBranch = try #require(tasks.first?.worktreeBranch)
+    try runGit(["merge", "--ff-only", mergedBranch], in: repo)
+    try "cache.bin\n".write(to: repo.appendingPathComponent(".git/info/exclude"), atomically: true, encoding: .utf8)
+    try Data(repeating: 1, count: 32_768).write(to: mergedPath.appendingPathComponent("cache.bin"))
+    try "untracked".write(to: dirtyPath.appendingPathComponent("save-me.txt"), atomically: true, encoding: .utf8)
+    try "not merged".write(to: unmergedPath.appendingPathComponent("README.md"), atomically: true, encoding: .utf8)
+    try runGit(["commit", "-am", "Unmerged change"], in: unmergedPath)
+    await service.store.saveProject(.init(id: projectID, name: "Storage", description: "", channels: [], tasks: tasks, repoPath: repo.path))
+
+    let usedBefore = try await service.worktreeStorageStatus().usedBytes
+    let cleanup = try await service.cleanWorktreeStorage()
+    #expect(cleanup.removedCount == 1)
+    #expect(cleanup.storage.usedBytes < usedBefore)
+    #expect(!FileManager.default.fileExists(atPath: mergedPath.path))
+    #expect(FileManager.default.fileExists(atPath: activePath.path))
+    #expect(FileManager.default.fileExists(atPath: unmergedPath.path))
+    #expect(FileManager.default.fileExists(atPath: dirtyPath.appendingPathComponent("save-me.txt").path))
+    #expect(await service.store.project(id: projectID)?.tasks.first?.worktreeBranch == nil)
+    try runGit(["show-ref", "--verify", "refs/heads/\(mergedBranch)"], in: repo)
+    #expect(try await service.cleanWorktreeStorage().removedCount == 0)
+    _ = try await service.updateProjectTask(projectID: projectID, taskID: "auto", request: .init(status: "done"))
+    #expect(!FileManager.default.fileExists(atPath: autoPath.path))
 }
 
 @Test

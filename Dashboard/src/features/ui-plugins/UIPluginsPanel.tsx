@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createUIPluginsClient, type UIPluginInstallation, type UIPluginPreview, type UIPluginPermission } from "../../shared/api/coreApi";
 import type { UIPluginHealth } from "../../shared/api/uiPlugins";
+import { makeReferencePluginDocument, ReferencePluginFrame, referencePluginId, referencePluginVersion } from "./ReferencePluginFrame";
 import "./uiPluginsPanel.css";
 
 const archiveLimit = 2 * 1024 * 1024;
@@ -45,6 +46,8 @@ export function UIPluginsPanel({ onClose }: { onClose: () => void }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [health, setHealth] = useState<UIPluginHealth | null>(null);
 
+  const [webDocument, setWebDocument] = useState<Awaited<ReturnType<typeof makeReferencePluginDocument>> | null>(null);
+
   function run(operation: (signal: AbortSignal) => Promise<void>) {
     if (request.current) return;
     const controller = new AbortController();
@@ -63,6 +66,7 @@ export function UIPluginsPanel({ onClose }: { onClose: () => void }) {
   }
 
   function reload() {
+    setWebDocument(null);
     run(async (signal) => setPlugins(await api.list(signal)));
   }
 
@@ -85,6 +89,7 @@ export function UIPluginsPanel({ onClose }: { onClose: () => void }) {
   }
 
   function inspect(file: File) {
+    setWebDocument(null);
     setPreview(null);
     setGrants([]);
     run(async (signal) => {
@@ -112,6 +117,7 @@ export function UIPluginsPanel({ onClose }: { onClose: () => void }) {
   }
 
   function changeGrant(plugin: UIPluginInstallation, capability: string, checked: boolean) {
+    setWebDocument(null);
     const next = checked ? [...plugin.grants, capability] : plugin.grants.filter((value) => value !== capability
       && !(capability === "core.health.read" && value === "background.schedule"));
     if (selected === plugin.manifest.id && !next.includes("core.health.read")) {
@@ -139,9 +145,20 @@ export function UIPluginsPanel({ onClose }: { onClose: () => void }) {
   }
 
   function showHealth(id: string, refresh = false) {
+    setWebDocument(null);
     setSelected(id);
     setHealth(null);
     run(async (signal) => setHealth(await (refresh ? api.refresh(id, signal) : api.health(id, signal))));
+  }
+
+  function openWebPanel() {
+    setSelected(null);
+    setHealth(null);
+    run(async (signal) => {
+      const html = await makeReferencePluginDocument(await api.panel(referencePluginId, signal));
+      signal.throwIfAborted();
+      setWebDocument(html);
+    });
   }
 
   function dismiss() {
@@ -159,7 +176,7 @@ export function UIPluginsPanel({ onClose }: { onClose: () => void }) {
         <button type="button" className="ui-plugins-button" onClick={dismiss}>Close</button>
       </header>
       <div className="ui-plugins-content">
-        <p>Manage ZIP packages on the connected Core. Core health is displayed by Dashboard. Running code from imported ZIPs is disabled until sandbox verification.</p>
+        <p>Manage ZIP packages on the connected Core. The reviewed Server Status web panel can run here. Other packages can use the built-in Core snapshot when authorized.</p>
         <div className="ui-plugins-import">
           <label htmlFor="ui-plugins-file">Import plugin ZIP</label>
           <input id="ui-plugins-file" type="file" accept=".zip,application/zip" disabled={busy || plugins === null} onChange={(event) => {
@@ -202,9 +219,18 @@ export function UIPluginsPanel({ onClose }: { onClose: () => void }) {
               unavailable={!api.supports(permission.capability)} onChange={(checked) => changeGrant(plugin, permission.capability, checked)} />)}
             {plugin.grants.includes("background.schedule") && plugin.grants.includes("core.health.read") && <p>Background refresh enabled on Core.</p>}
             <div className="ui-plugins-actions">
+              {plugin.manifest.id === referencePluginId && plugin.manifest.version === referencePluginVersion && plugin.grants.includes("core.health.read") && !preview && (
+                <button type="button" className="ui-plugins-button" disabled={busy} onClick={() => webDocument ? setWebDocument(null) : openWebPanel()}>{webDocument ? "Close web panel" : "Open web panel"}</button>
+              )}
               {plugin.grants.includes("core.health.read") && <button type="button" className="ui-plugins-button" disabled={busy} onClick={() => showHealth(plugin.manifest.id)}>Read Core snapshot</button>}
               <button type="button" className="ui-plugins-button" disabled={busy} onClick={() => exportArchive(plugin.manifest)}>Export ZIP</button>
             </div>
+            {webDocument && plugin.manifest.id === referencePluginId && plugin.grants.includes("core.health.read") && (
+              <ReferencePluginFrame pluginDocument={webDocument} api={api} onNavigation={() => {
+                setWebDocument(null);
+                setError("The web panel closed after an unexpected navigation.");
+              }} />
+            )}
             {selected === plugin.manifest.id && plugin.grants.includes("core.health.read") && <section aria-label="Core snapshot">
               {health && <p role="status">{health.snapshot ? `${health.stale ? "Stale snapshot" : "Core is online"} · ${health.snapshot.version} · ${new Date(health.snapshot.updatedAt).toLocaleString()}` : "No Core snapshot yet."}</p>}
               <button type="button" className="ui-plugins-button" disabled={busy} onClick={() => showHealth(plugin.manifest.id, true)}>Refresh now</button>

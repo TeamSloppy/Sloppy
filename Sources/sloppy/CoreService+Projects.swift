@@ -517,11 +517,12 @@ extension CoreService {
             ]
         )
         do {
-            let result = try await provider.createWorktree(
+            let result = try await createManagedWorktree(
+                provider: provider,
                 repoPath: rootPath,
-                taskId: normalizedTaskID,
+                taskID: normalizedTaskID,
                 baseBranch: "HEAD",
-                worktreeRootPath: worktreeRootPath
+                rootPath: worktreeRootPath
             )
             logger.info(
                 "source_control.worktree.create.succeeded",
@@ -579,7 +580,13 @@ extension CoreService {
             session.id
         }
         let taskID = "tui-\(String(taskIDSeed.prefix(8)))"
-        let worktree = try await createTUIBackgroundWorktree(projectID: projectID, taskID: taskID)
+        let worktree: SourceControlWorktreeResult
+        do {
+            worktree = try await createTUIBackgroundWorktree(projectID: projectID, taskID: taskID)
+        } catch WorktreeStorageError.limitReached(let limit) {
+            try? await deleteAgentSession(agentID: agentID, sessionID: session.id)
+            throw WorktreeStorageError.limitReached(limit)
+        }
         _ = try await addAgentSessionDirectory(
             agentID: agentID,
             sessionID: session.id,
@@ -1313,6 +1320,11 @@ extension CoreService {
 
         let changedBy = request.changedBy ?? "user"
         let previousStatus = project.tasks[taskIndex].status
+        if let removingWorktreePath,
+           managedWorktreesURL.appendingPathComponent(project.id).appendingPathComponent(project.tasks[taskIndex].id)
+            .resolvingSymlinksInPath().path == removingWorktreePath {
+            throw ProjectError.conflict
+        }
         defer {
             if activeKanbanQueueRun(projectID: normalizedProject) != nil { kickKanbanQueue() }
         }
@@ -1523,13 +1535,16 @@ extension CoreService {
             }
         }
 
-        if previousStatus != ProjectTaskStatus.done.rawValue,
-           task.status == ProjectTaskStatus.done.rawValue,
-           let promotedProject = await promoteTasksUnblockedByCompletedDependency(
-                projectID: normalizedProject,
-                completedTaskID: task.id
-           ) {
-            project = promotedProject
+        if previousStatus != ProjectTaskStatus.done.rawValue, task.statusValue == .done {
+            await cleanMergedTaskWorktree(projectID: normalizedProject, taskID: task.id)
+            let promotedProject = await promoteTasksUnblockedByCompletedDependency(
+                projectID: normalizedProject, completedTaskID: task.id
+            )
+            if let promotedProject {
+                project = promotedProject
+            } else if let refreshed = await store.project(id: normalizedProject) {
+                project = refreshed
+            }
         }
         if let initiativeID = task.initiativeID {
             await reconcileInitiativeCompletion(projectID: normalizedProject, initiativeID: initiativeID)
@@ -2153,8 +2168,7 @@ extension CoreService {
     }
 
     func defaultWorktreeRootPath(projectID: String) -> String {
-        workspaceRootURL
-            .appendingPathComponent("worktrees", isDirectory: true)
+        managedWorktreesURL
             .appendingPathComponent(projectID, isDirectory: true)
             .standardizedFileURL
             .path

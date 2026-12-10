@@ -26,6 +26,11 @@ export interface UIPluginPreview {
   supportedCapabilities: string[];
 }
 
+export interface UIPluginAssets {
+  entry: string;
+  assets: { path: string; base64: string }[];
+}
+
 export interface UIPluginHealth {
   snapshot?: { status: string; version: string; updatedAt: string } | null;
   stale: boolean;
@@ -67,6 +72,7 @@ export function createUIPluginsClient() {
     activate: (previewId: string, grants: string[], signal: AbortSignal) => send<UIPluginInstallation>(`${prefix}/activate`, signal, "POST", { previewId, grants }),
     update: (id: string, grants: string[], signal: AbortSignal) => send<UIPluginInstallation>(`${prefix}/${encodeURIComponent(id)}`, signal, "PATCH", { grants }),
     archive: async (id: string, signal: AbortSignal) => (await send<{ archiveBase64: string }>(`${prefix}/${encodeURIComponent(id)}/package`, signal)).archiveBase64,
+    panel: (id: string, signal: AbortSignal) => send<UIPluginAssets>(`${prefix}/${encodeURIComponent(id)}/panel`, signal),
     health: (id: string, signal: AbortSignal) => send<UIPluginHealth>(`${prefix}/${encodeURIComponent(id)}/health`, signal),
     refresh: (id: string, signal: AbortSignal) => send<UIPluginHealth>(`${prefix}/${encodeURIComponent(id)}/refresh`, signal, "POST", {}),
     supports: (capability: string) => supported.has(capability)

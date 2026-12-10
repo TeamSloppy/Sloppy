@@ -66,10 +66,11 @@ private struct WorkspaceCommands: Commands {
     @FocusedValue(\.toggleWorkspaceTerminal) private var toggleWorkspaceTerminal
     @FocusedValue(\.projectModeCommands) private var projectModeCommands
     @FocusedValue(\.workBrowseWorkspace) private var workBrowseWorkspace
+    @FocusedValue(\.openStandaloneWork) private var openStandaloneWork
 
     var body: some Commands {
         CommandMenu("Workspace") {
-            WorkBrowseToggleButton(workspace: workBrowseWorkspace)
+            WorkBrowseToggleButton(workspace: workBrowseWorkspace, standaloneWork: openStandaloneWork)
             BrowserReloadWithoutCacheButton(workspace: workBrowseWorkspace)
             Divider()
             BrowserPageCommandButtons(workspace: workBrowseWorkspace)

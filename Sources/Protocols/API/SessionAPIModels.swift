@@ -1057,7 +1057,7 @@ public enum AgentChatMode: String, Codable, Sendable, Equatable, CaseIterable {
     public static let defaultMode: AgentChatMode = .auto
 }
 
-public struct AgentSessionPostMessageRequest: Codable, Sendable {
+public struct AgentSessionPostMessageRequest: Codable, Sendable, Equatable {
     public var userId: String
     public var content: String
     public var attachments: [AgentAttachmentUpload]
@@ -1070,6 +1070,8 @@ public struct AgentSessionPostMessageRequest: Codable, Sendable {
     public var clientMessageId: String?
     public var sessionReferences: [AgentSessionReference]?
     public var supportsA2UI: Bool?
+    /// Return the stored user message before running the agent. Later events arrive on the session stream.
+    public var acknowledgeAfterPersistence: Bool?
 
     public init(
         userId: String,
@@ -1081,7 +1083,8 @@ public struct AgentSessionPostMessageRequest: Codable, Sendable {
         mode: AgentChatMode? = nil,
         clientMessageId: String? = nil,
         sessionReferences: [AgentSessionReference]? = nil,
-        supportsA2UI: Bool? = nil
+        supportsA2UI: Bool? = nil,
+        acknowledgeAfterPersistence: Bool? = nil
     ) {
         self.userId = userId
         self.content = content
@@ -1093,6 +1096,7 @@ public struct AgentSessionPostMessageRequest: Codable, Sendable {
         self.clientMessageId = clientMessageId
         self.sessionReferences = sessionReferences
         self.supportsA2UI = supportsA2UI
+        self.acknowledgeAfterPersistence = acknowledgeAfterPersistence
     }
 }
 
@@ -1154,10 +1158,17 @@ public struct AgentSessionMessageResponse: Codable, Sendable {
     public var summary: AgentSessionSummary
     public var appendedEvents: [AgentSessionEvent]
     public var routeDecision: ChannelRouteDecision?
+    public var acceptedForDelivery: Bool?
 
-    public init(summary: AgentSessionSummary, appendedEvents: [AgentSessionEvent], routeDecision: ChannelRouteDecision?) {
+    public init(
+        summary: AgentSessionSummary,
+        appendedEvents: [AgentSessionEvent],
+        routeDecision: ChannelRouteDecision?,
+        acceptedForDelivery: Bool? = nil
+    ) {
         self.summary = summary
         self.appendedEvents = appendedEvents
         self.routeDecision = routeDecision
+        self.acceptedForDelivery = acceptedForDelivery
     }
 }

@@ -25,6 +25,12 @@ struct ExecutionRecoveryTests {
             toolResult: .init(tool: "files.write", ok: true, callEventId: call.id, executionOutcome: .completed))
         #expect(SessionTurnRecovery.automatic(in: events + [result], turnID: id, checkpointID: checkpoint.id) != nil)
 
+        let reconnect = AgentSessionEvent(agentId: "agent", sessionId: "session", type: .runStatus,
+            runStatus: .init(stage: .responding, label: "Reconnecting",
+                turnCheckpoint: .init(turnId: id, mode: .ask, resumesCheckpointId: checkpoint.id)))
+        #expect(SessionTurnRecovery.automatic(in: events + [result, reconnect], turnID: id, checkpointID: reconnect.id) != nil)
+        #expect(SessionTurnRecovery.automatic(in: events + [reconnect], turnID: id, checkpointID: reconnect.id) == nil)
+
         let timedOut = AgentSessionEvent(agentId: "agent", sessionId: "session", type: .toolResult,
             toolResult: .init(tool: "files.write", ok: false, callEventId: call.id,
                 executionOutcome: .init(state: .failed, category: .tool, code: "tool_timeout", retryable: true)))

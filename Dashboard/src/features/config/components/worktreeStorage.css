@@ -1,0 +1,13 @@
+.worktree-storage-form {
+  align-items: end;
+}
+
+.worktree-storage-detail {
+  color: var(--muted);
+}
+
+.worktree-storage-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

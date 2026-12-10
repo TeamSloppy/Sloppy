@@ -672,6 +672,7 @@ public actor SessionService {
     ) async throws -> ChatSessionMessageReceipt {
         struct Payload: Encodable {
             var supportsA2UI = true
+            var acknowledgeAfterPersistence = true
             var userId: String
             var content: String
             var attachments: [ChatAttachmentUpload]

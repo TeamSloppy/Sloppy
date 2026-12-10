@@ -19,7 +19,7 @@ struct ChatTranscriptNativeItem: Identifiable, Equatable {
             activeMessageIDs: Set<ChatMessage.ID>,
             providerRecoveryMessageIDs: Set<ChatMessage.ID>
         )
-        case changeSummary(ProjectWorkingTreeSourceControlResponse)
+        case turnChanges(ChatTurnDiff, isLastTurn: Bool, bottomSpacing: CGFloat)
         case thinking(label: String, details: String?)
         case inputExchange(
             ChatInputExchange,
@@ -35,7 +35,7 @@ struct ChatTranscriptNativeItem: Identifiable, Equatable {
 
     var isConversationEntry: Bool {
         switch content {
-        case .entry, .inputExchange: true
+        case .entry, .inputExchange, .turnChanges: true
         default: false
         }
     }

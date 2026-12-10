@@ -33,7 +33,7 @@ struct ChatNativeTranscriptLayoutTests {
                 viewModel: model, transcript: model.transcript, isLoadingTranscript: false,
                 scrollToEndRequest: 0, contentWidth: 540, messagesTopInset: 12, composerScrollInset: 0,
                 showsThinkingIndicator: false, isRunActive: false, runStatusLabel: "", runStatusDetails: nil,
-                workingTreeSourceControl: nil, inputRequest: active ? request : nil, isSubmittingInputResponse: false,
+                inputRequest: active ? request : nil, isSubmittingInputResponse: false,
                 inputRequestErrorMessage: nil, providerSettingsRecoveryMessageIDs: [],
                 onSubmitInputResponse: { submitted = $0 }, onCancelInputRequest: {},
                 onForkFromMessage: { _ in }, onOpenProviderSettings: {}
@@ -309,7 +309,7 @@ struct ChatNativeTranscriptLayoutTests {
             viewModel: model, transcript: model.transcript, isLoadingTranscript: false,
             scrollToEndRequest: 0, contentWidth: 560, messagesTopInset: 0, composerScrollInset: 0,
             showsThinkingIndicator: false, isRunActive: false, runStatusLabel: "", runStatusDetails: nil,
-            workingTreeSourceControl: nil, inputRequest: nil, isSubmittingInputResponse: false,
+            inputRequest: nil, isSubmittingInputResponse: false,
             inputRequestErrorMessage: nil, providerSettingsRecoveryMessageIDs: [],
             onSubmitInputResponse: { _ in }, onCancelInputRequest: {},
             onForkFromMessage: { _ in }, onOpenProviderSettings: {}

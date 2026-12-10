@@ -189,7 +189,6 @@ extension RuntimeSystem {
             } catch is StreamIdleTimeoutError {
                 if await finishToolLoopBlock(channelId: channelId, tracker: tracker, config: nativeLoopConfig, onResponseChunk: onResponseChunk, outcomeHandler: nativeLoopOutcomeHandler) { return }
                 if await haltRetryAfterExecutedTools(channelId: channelId, tracker: tracker, config: nativeLoopConfig, onResponseChunk: onResponseChunk, outcomeHandler: nativeLoopOutcomeHandler) { return }
-                if Self.isResumingTurn && nativeLoopConfig.managesPostToolRecovery { throw StreamIdleTimeoutError() }
                 let chunks = await tracker.chunks
                 let content = await tracker.latestContent
                 logger.warning(
@@ -791,7 +790,7 @@ extension RuntimeSystem {
             if await finishToolLoopBlock(channelId: channelId, tracker: tracker, config: nativeLoopConfig, onResponseChunk: onResponseChunk, outcomeHandler: nativeLoopOutcomeHandler) { return }
             if isInterruptedModelSessionError(error),
                await haltRetryAfterExecutedTools(channelId: channelId, tracker: tracker, config: nativeLoopConfig, onResponseChunk: onResponseChunk, outcomeHandler: nativeLoopOutcomeHandler) { return }
-            if !(Self.isResumingTurn && nativeLoopConfig.managesPostToolRecovery), await retryInterruptedModelSessionIfNeeded(
+            if await retryInterruptedModelSessionIfNeeded(
                 channelId: channelId,
                 userMessage: userMessage,
                 model: model,

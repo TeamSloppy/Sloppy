@@ -63,3 +63,12 @@
 }
 .ui-plugins-launcher:hover { background: var(--surface-3); color: var(--text); }
 .ui-plugins-launcher:focus-visible { outline: 2px solid var(--settings-focus); outline-offset: -2px; }
+
+.ui-plugin-reference-frame {
+  display: block;
+  width: 100%;
+  min-height: 19rem;
+  margin-block-start: 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: var(--control-radius);
+}

@@ -182,6 +182,35 @@ struct SystemAPIRouter: APIRouter {
             CoreRouter.encodable(status: HTTPStatus.ok, payload: await service.getDefaultChatApprovalPolicy())
         }
 
+        router.get("/v1/config/worktrees", metadata: RouteMetadata(summary: "Get worktree storage", description: "Returns disk usage and the limit for managed worktrees", tags: ["System"])) { _ in
+            do {
+                return CoreRouter.encodable(status: HTTPStatus.ok, payload: try await service.worktreeStorageStatus())
+            } catch {
+                return CoreRouter.json(status: HTTPStatus.internalServerError, payload: ["error": "worktree_storage_read_failed", "message": error.localizedDescription])
+            }
+        }
+
+        router.put("/v1/config/worktrees", metadata: RouteMetadata(summary: "Set worktree storage limit", description: "Sets the worktree quota in whole gigabytes", tags: ["System"])) { request in
+            guard let body = request.body, let settings = CoreRouter.decode(body, as: WorktreeStorageLimit.self) else {
+                return CoreRouter.json(status: HTTPStatus.badRequest, payload: ["error": ErrorCode.invalidBody])
+            }
+            do {
+                return CoreRouter.encodable(status: HTTPStatus.ok, payload: try await service.setWorktreeStorageLimit(settings))
+            } catch WorktreeStorageError.invalidLimit {
+                return CoreRouter.json(status: HTTPStatus.badRequest, payload: ["error": "invalid_worktree_storage_limit"])
+            } catch {
+                return CoreRouter.json(status: HTTPStatus.internalServerError, payload: ["error": "worktree_storage_write_failed", "message": error.localizedDescription])
+            }
+        }
+
+        router.post("/v1/config/worktrees/cleanup", metadata: RouteMetadata(summary: "Clean up worktrees", description: "Removes clean worktrees of completed, merged tasks", tags: ["System"])) { _ in
+            do {
+                return CoreRouter.encodable(status: HTTPStatus.ok, payload: try await service.cleanWorktreeStorage())
+            } catch {
+                return CoreRouter.json(status: HTTPStatus.internalServerError, payload: ["error": "worktree_storage_cleanup_failed", "message": error.localizedDescription])
+            }
+        }
+
         router.put("/v1/config/chat-approval-default", metadata: RouteMetadata(summary: "Set default chat approval mode", description: "Updates the server default without changing existing chats or other settings", tags: ["System"])) { request in
             guard let body = request.body, let policy = CoreRouter.decode(body, as: SessionApprovalPolicy.self) else {
                 return CoreRouter.json(status: HTTPStatus.badRequest, payload: ["error": ErrorCode.invalidBody])

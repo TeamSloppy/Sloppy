@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 import Observation
 import SloppyClientCore
 import SloppyClientUI
@@ -72,14 +73,15 @@ extension ChatScreenViewModel {
         sendErrorMessage = nil
         requestComposerFocus()
         if willQueueMessage {
-            enqueueMessage(content: content, attachments: attachments, quotes: quotes, references: references)
+            enqueueMessage(content: content, attachments: attachments, quotes: quotes, references: references, retry: composerRetry)
             Task { @MainActor in
                 await sendNextQueuedMessageIfReady()
             }
             return true
         }
 
-        sendMessageImmediately(content: content, attachments: attachments, quotes: quotes, agent: agent, references: references, steering: canSteerActiveRun)
+        sendMessageImmediately(content: content, attachments: attachments, quotes: quotes, agent: agent,
+                               references: references, steering: canSteerActiveRun, retry: composerRetry)
         requestTranscriptScrollToEnd()
         return true
     }
@@ -108,9 +110,10 @@ extension ChatScreenViewModel {
         content: String,
         attachments: [ChatComposerAttachment],
         quotes: [ChatComposerQuote],
-        references: [ChatComposerReference]
+        references: [ChatComposerReference],
+        retry: ChatComposerRetry?
     ) {
-        messageQueue.enqueue(content: content, attachments: attachments, quotes: quotes, references: references)
+        messageQueue.enqueue(content: content, attachments: attachments, quotes: quotes, references: references, retry: retry)
         queuedMessages = messageQueue.messages
         clearActiveComposerDraft()
     }
@@ -123,7 +126,8 @@ extension ChatScreenViewModel {
         clearsComposer: Bool = true,
         references: [ChatComposerReference] = [],
         restoresComposerOnFailure: Bool = true,
-        steering: Bool = false
+        steering: Bool = false,
+        retry: ChatComposerRetry? = nil
     ) {
         let messageContent = wireMessageContent(content, quotes: quotes, attachments: attachments, references: references)
         clearWorkingTreeSourceControl()
@@ -144,10 +148,14 @@ extension ChatScreenViewModel {
         optimisticSegments += attachments.map {
             ChatMessageSegment(kind: .attachment, attachment: $0.messageAttachment)
         }
-        let clientMessageId = UUID().uuidString
         let sendModel = ChatModelSelection.requestOverride(for: selectedModelId)
         let sendApprovalMode = hasDraftApprovalModeOverride ? selectedApprovalMode : nil
         let sendReasoningEffort = selectedModelSupportsReasoningEffort ? selectedReasoningEffort.payloadValue : nil
+        let retryID = selectedSessionId.flatMap { sessionID in
+            reusableMessageID(retry, content: messageContent, attachments: attachments, agentID: agent.id,
+                              sessionID: sessionID, selectedModel: sendModel, reasoningEffort: sendReasoningEffort)
+        }
+        let clientMessageId = (retryID ?? UUID()).uuidString
         let optimistic = ChatMessage(
             id: "optimistic-user-\(clientMessageId)",
             role: .user,
@@ -267,7 +275,7 @@ extension ChatScreenViewModel {
                 agentId: agent.id,
                 sessionId: sessionId,
                 optimistic: optimistic, selectedModel: sendModel, reasoningEffort: sendReasoningEffort, references: references,
-                restoresComposerOnFailure: restoresComposerOnFailure, steering: steering
+                restoresComposerOnFailure: restoresComposerOnFailure, steering: steering, retrying: retryID != nil
             )
         }
     }
@@ -345,9 +353,12 @@ extension ChatScreenViewModel {
         reasoningEffort: String?,
         references: [ChatComposerReference] = [],
         restoresComposerOnFailure: Bool = true,
-        steering: Bool = false
+        steering: Bool = false,
+        retrying: Bool = false
     ) async {
         let key = deliveryKey(agentId: agentId, sessionId: sessionId)
+        let endpoint = apiClient.endpoint.cacheNamespace
+        let clientMessageID = String(optimistic.id.dropFirst("optimistic-user-".count))
         defer {
             if steering, steeringSubmissions[key] == optimistic.id { steeringSubmissions[key] = nil }
             if isCurrentSession(agentId: agentId, sessionId: sessionId) {
@@ -366,7 +377,7 @@ extension ChatScreenViewModel {
                 agentId: agentId, sessionId: sessionId, content: content,
                 attachments: attachments.map(\.upload), selectedModel: selectedModel,
                 reasoningEffort: reasoningEffort,
-                clientMessageId: String(optimistic.id.dropFirst("optimistic-user-".count))
+                clientMessageId: clientMessageID
             )
             upsertSessionSummary(receipt.summary)
             let persisted = receipt.appendedEvents.compactMap(\.message).first { $0.role == .user }
@@ -376,7 +387,11 @@ extension ChatScreenViewModel {
                 if let persisted {
                     transcript.acknowledgeUserMessage(persisted, optimisticID: optimistic.id)
                 }
-                if !steering || persisted == nil || receipt.appendedEvents.contains(where: { $0.runStatus != nil }) {
+                if receipt.acceptedForDelivery && retrying {
+                    // A stored turn may have finished while the original receipt was lost.
+                    requestSessionHydration(agentId: agentId, sessionId: sessionId)
+                } else if !receipt.acceptedForDelivery,
+                   !steering || persisted == nil || receipt.appendedEvents.contains(where: { $0.runStatus != nil }) {
                     await hydrateSession(agentId: agentId, sessionId: sessionId)
                 }
             } else {
@@ -388,6 +403,8 @@ extension ChatScreenViewModel {
                     if status.stage == .paused {
                         refreshBackgroundDelivery(agentId: agentId, sessionId: sessionId)
                     }
+                } else if receipt.acceptedForDelivery && retrying {
+                    refreshBackgroundDelivery(agentId: agentId, sessionId: sessionId)
                 }
             }
         } catch {
@@ -402,6 +419,12 @@ extension ChatScreenViewModel {
             let draftKey = "session:\(sessionId)"
             var draft = StoredComposerDraft(text: draftContent, attachments: attachments, quotes: quotes, references: references)
             if restoresComposerOnFailure {
+                if (error as? APIError)?.statusCode != 409, let id = UUID(uuidString: clientMessageID),
+                   let fingerprint = retryPayload(endpoint: endpoint, content: content, attachments: attachments,
+                                                  agentID: agentId, sessionID: sessionId,
+                                                  selectedModel: selectedModel, reasoningEffort: reasoningEffort).fingerprint {
+                    draft.retry = ChatComposerRetry(messageID: id, fingerprint: fingerprint)
+                }
                 let laterDraft = isCurrent ? currentComposerDraft : storedComposerDraft(for: draftKey)
                 if let laterDraft { draft = draft.followed(by: laterDraft) }
             }
@@ -412,7 +435,8 @@ extension ChatScreenViewModel {
                     activeRunStatus = nil
                 }
                 if restoresComposerOnFailure {
-                    restoreComposerDraft(content: draft.text, attachments: draft.attachments, quotes: draft.quotes, references: draft.references)
+                    restoreComposerDraft(content: draft.text, attachments: draft.attachments,
+                                         quotes: draft.quotes, references: draft.references, retry: draft.retry)
                 }
                 sendErrorMessage = errorMessage
             } else {
@@ -424,6 +448,25 @@ extension ChatScreenViewModel {
                 }
             }
         }
+    }
+
+    private func retryPayload(
+        endpoint: String, content: String, attachments: [ChatComposerAttachment], agentID: String, sessionID: String,
+        selectedModel: String?, reasoningEffort: String?
+    ) -> ChatComposerRetry.Payload {
+        .init(endpoint: endpoint, agentID: agentID, sessionID: sessionID, content: content, attachments: attachments.map {
+            .init(name: $0.uploadName, mimeType: $0.uploadMIMEType, digest: Data(SHA256.hash(data: $0.uploadData)))
+        }, selectedModel: selectedModel, reasoningEffort: reasoningEffort)
+    }
+
+    private func reusableMessageID(
+        _ retry: ChatComposerRetry?, content: String, attachments: [ChatComposerAttachment], agentID: String,
+        sessionID: String, selectedModel: String?, reasoningEffort: String?
+    ) -> UUID? {
+        guard let retry, retryPayload(endpoint: apiClient.endpoint.cacheNamespace, content: content, attachments: attachments,
+                                      agentID: agentID, sessionID: sessionID, selectedModel: selectedModel,
+                                      reasoningEffort: reasoningEffort).fingerprint == retry.fingerprint else { return nil }
+        return retry.messageID
     }
 
     func deliveryKey(agentId: String, sessionId: String) -> String {
@@ -508,8 +551,10 @@ extension ChatScreenViewModel {
         guard !delivery.isAwaitingResponse, let message = delivery.queue.dequeue() else { return }
         let content = wireMessageContent(message.content, quotes: message.quotes,
                                          attachments: message.attachments, references: message.references)
+        let retryID = reusableMessageID(message.retry, content: content, attachments: message.attachments, agentID: agentId,
+                                        sessionID: sessionId, selectedModel: delivery.selectedModel, reasoningEffort: delivery.reasoningEffort)
         let optimistic = ChatMessage(
-            id: "optimistic-user-\(UUID().uuidString)", role: .user,
+            id: "optimistic-user-\((retryID ?? UUID()).uuidString)", role: .user,
             segments: (content.isEmpty ? [] : [ChatMessageSegment(kind: .text, text: content)])
                 + message.attachments.map { ChatMessageSegment(kind: .attachment, attachment: $0.messageAttachment) }
         )
@@ -521,7 +566,8 @@ extension ChatScreenViewModel {
             await postMessage(
                 content: content, draftContent: message.content, attachments: message.attachments,
                 quotes: message.quotes, agentId: agentId, sessionId: sessionId, optimistic: optimistic,
-                selectedModel: delivery.selectedModel, reasoningEffort: delivery.reasoningEffort, references: message.references
+                selectedModel: delivery.selectedModel, reasoningEffort: delivery.reasoningEffort, references: message.references,
+                retrying: retryID != nil
             )
         }
     }
@@ -547,7 +593,7 @@ extension ChatScreenViewModel {
             content: message.content,
             attachments: message.attachments,
             quotes: message.quotes,
-            agent: agent, clearsComposer: false, references: message.references, steering: steering
+            agent: agent, clearsComposer: false, references: message.references, steering: steering, retry: message.retry
         )
         isDrainingQueuedMessages = false
     }

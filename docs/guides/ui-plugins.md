@@ -17,7 +17,7 @@ Use the `sloppy/ui-plugin-authoring` skill to decide whether to offer a ZIP, bui
 
 ## Current host support
 
-The Plugins panels manage packages and display the Core health snapshot using trusted host UI. They do not execute the imported `web/` tree. Treat the web app as an authoring example until a host verifies isolation for navigation, resource loading, and capability messages.
+In ClientNative on macOS and in Dashboard, import the reference ZIP, grant **Read Core health**, and choose **Open web panel**. On Dashboard, use HTTPS or localhost (required for Web Crypto). Both hosts verify the exact reviewed Server Status 0.1.0 entry, stylesheet, and script by SHA-256 before opening the panel. Package metadata alone does not grant execution. Changed assets and other packages cannot run; the host-rendered Core snapshot remains available where permitted. The panel only requests health read and refresh; background refresh remains a separate opt-in Core job.
 
 | Capability | v1 status | Intended scope |
 | --- | --- | --- |

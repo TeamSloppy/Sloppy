@@ -16,3 +16,7 @@ Core executes predefined, bounded snapshot operations with their own permission 
 ## Consequences
 
 The first release can prove durable background updates with Server Status but cannot act as a general-purpose automation system. Client and Dashboard host isolation need separate integration tests; package validation is not evidence that sandboxing is effective.
+
+### First-party renderer rollout
+
+Only the reviewed Server Status 0.1.0 web asset set can run. Both hosts pin its exact paths and SHA-256 hashes, never a publisher claim or a checksum provided by the archive. Dashboard uses an opaque, CSP-restricted iframe with document-scoped reply ports; ClientNative uses a nonpersistent WKWebView with a fixed shell and a sandboxed child. This is not a network-isolation guarantee for arbitrary JavaScript. Other packages remain data only until a separate execution boundary has been designed and verified.

@@ -250,6 +250,7 @@ extension CoreService {
             publishLiveSessionEvents(agentID: normalizedAgentID, sessionID: normalizedSessionID, summary: cancelledSummary, events: [pausedEvent])
             let result = AgentSessionMessageResponse(summary: cancelledSummary, appendedEvents: [responseEvent, summaryEvent, pausedEvent], routeDecision: nil)
             await reconcileWorkflowAgentSession(agentID: normalizedAgentID, sessionID: normalizedSessionID, response: result)
+            resumeSessionMessageInboxes(agentID: normalizedAgentID, sessionID: normalizedSessionID)
             return result
         }
 

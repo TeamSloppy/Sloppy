@@ -128,6 +128,31 @@ import Protocols
         #expect(usage.count == 2)
         #expect(usage.contains { $0.id == "legacy" && $0.totalTokens == 120 })
     }
+
+    @Test func fileBackedReportsReadOneSnapshotDuringWrites() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let schema = try String(contentsOf: root.appendingPathComponent("Sources/sloppy/Storage/schema.sql"), encoding: .utf8)
+        let store = SQLiteStore(path: directory.appendingPathComponent("usage.sqlite").path, schemaSQL: schema)
+
+        try await store.persistUsageRequest(record("initial"))
+        async let writer: Void = {
+            for index in 0..<40 {
+                try await store.persistUsageRequest(record("request-\(index)", call: "call-\(index)"))
+            }
+        }()
+        for _ in 0..<12 {
+            let report = try await store.usageBreakdown(.init(limit: 100))
+            #expect(report.requestCount == report.calls.count)
+            #expect(report.groups.first?.calls == report.requestCount)
+            #expect(report.providerUsage.total == report.requestCount * 120)
+        }
+        try await writer
+        #expect(try await store.usageBreakdown(.init()).requestCount == 41)
+    }
+
     @Test func memoryStoreHasSameAttribution() async throws {
         let store = InMemoryPersistenceStore()
         for record in [record("a"),record("b",result:true),record("c",result:true)] { try await store.persistUsageRequest(record) }

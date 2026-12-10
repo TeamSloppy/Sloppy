@@ -83,11 +83,13 @@ struct SessionTurnRecovery {
 
     static func automatic(in events: [AgentSessionEvent], turnID: String, checkpointID: String) -> Self? {
         guard let recovery = latest(in: events), recovery.checkpoint.turnId == turnID,
-              recovery.checkpointID == checkpointID, recovery.checkpoint.resumesCheckpointId == nil,
-              let start = events.firstIndex(where: { $0.id == checkpointID }) else { return nil }
-        let attempt = Array(events.suffix(from: start))
-        let calls = attempt.filter { $0.importOrigin == nil && $0.toolCall != nil }
-        let results = SessionToolRecovery.matchingResults(in: attempt)
+              recovery.checkpointID == checkpointID,
+              let start = events.firstIndex(where: { $0.id == recovery.firstCheckpointID }) else { return nil }
+        // A reconnect can fail before making any new calls. Validate the entire turn,
+        // including the results that each continuation inherits.
+        let turn = Array(events.suffix(from: start))
+        let calls = turn.filter { $0.importOrigin == nil && $0.toolCall != nil }
+        let results = SessionToolRecovery.matchingResults(in: turn)
         guard !calls.isEmpty, results.count == calls.count,
               results.allSatisfy({ !SessionToolRecovery.hasUnknownEffects($0.1) }) else { return nil }
         return recovery

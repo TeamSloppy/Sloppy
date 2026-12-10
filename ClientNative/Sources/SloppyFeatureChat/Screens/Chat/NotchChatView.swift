@@ -87,7 +87,6 @@ public struct NotchChatView: View {
             isRunActive: viewModel.isAwaitingAgentResponse || viewModel.isStopping,
             runStatusLabel: viewModel.activeRunStatusLabel,
             runStatusDetails: viewModel.activeRunStatusDetails,
-            workingTreeSourceControl: nil,
             inputRequest: viewModel.activeInputRequest,
             isSubmittingInputResponse: viewModel.isSubmittingInputResponse,
             inputRequestErrorMessage: viewModel.inputRequestErrorMessage,

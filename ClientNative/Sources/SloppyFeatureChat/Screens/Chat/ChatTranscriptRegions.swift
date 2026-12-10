@@ -34,7 +34,6 @@ struct ChatTranscriptRegion: View {
             isRunActive: isRunActive,
             runStatusLabel: runStatusLabel,
             runStatusDetails: runStatusDetails,
-            workingTreeSourceControl: viewModel.workingTreeSourceControl,
             inputRequest: viewModel.activeInputRequest,
             isSubmittingInputResponse: viewModel.isSubmittingInputResponse,
             inputRequestErrorMessage: viewModel.inputRequestErrorMessage,

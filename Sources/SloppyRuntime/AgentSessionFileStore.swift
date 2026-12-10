@@ -100,14 +100,19 @@ public final class AgentSessionFileStore: @unchecked Sendable {
         }
         var seenSessionIDs = Set<String>()
         var summaries: [AgentSessionSummary] = []
+        let scanDecoder = JSONDecoder()
+        scanDecoder.dateDecodingStrategy = .iso8601
         for file in sessionFiles {
             let sessionID = file.lastPathComponent == "session.jsonl"
                 ? AgentSessionPathResolver.sessionID(fromCanonicalSessionFile: file)
                 : file.deletingPathExtension().lastPathComponent
             guard seenSessionIDs.insert(sessionID).inserted else { continue }
-            // One catalog refresh must not monopolize the shared journal lock.
+            // Snapshots are replaced atomically and checked against the journal fingerprint.
+            // Their disk reads can run alongside writes to other chats.
+            let snapshot = try? readSummarySnapshot(fileURL: file, using: scanDecoder)
             let summary: AgentSessionSummary? = try withLock {
                 guard agentsRootURL == root else { throw CancellationError() }
+                if let snapshot { return snapshot.summary }
                 return try? loadSessionSummary(agentID: normalizedAgentID, sessionID: sessionID, fileURL: file)
             }
             if let summary, includeHeartbeat || summary.kind != .heartbeat {
@@ -837,13 +842,13 @@ public final class AgentSessionFileStore: @unchecked Sendable {
         return cached
     }
 
-    private func readSummarySnapshot(fileURL: URL) throws -> AgentSessionSummaryCache? {
+    private func readSummarySnapshot(fileURL: URL, using decoder: JSONDecoder? = nil) throws -> AgentSessionSummaryCache? {
         let cacheURL = Self.metadataURL("summary", forJournal: fileURL)
         guard fileManager.fileExists(atPath: cacheURL.path) else {
             return nil
         }
         let data = try Data(contentsOf: cacheURL)
-        let cache = try decoder.decode(AgentSessionSummaryCache.self, from: data)
+        let cache = try (decoder ?? self.decoder).decode(AgentSessionSummaryCache.self, from: data)
         guard cache.schemaVersion == Self.summaryCacheSchemaVersion,
               let fingerprint = try sourceFingerprint(fileURL: fileURL),
               cache.sourceByteCount == fingerprint.byteCount,

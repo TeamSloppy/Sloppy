@@ -680,6 +680,18 @@ public actor SloppyAPIClient {
         try await http.get("/v1/config/chat-approval-default")
     }
 
+    public func fetchWorktreeStorage() async throws -> WorktreeStorageStatus {
+        try await http.get("/v1/config/worktrees")
+    }
+
+    public func setWorktreeStorageLimit(gigabytes: Int) async throws -> WorktreeStorageStatus {
+        try await http.put("/v1/config/worktrees", body: ["limitGB": gigabytes])
+    }
+
+    public func cleanWorktreeStorage() async throws -> WorktreeStorageCleanup {
+        try await http.post("/v1/config/worktrees/cleanup", body: [String: String]())
+    }
+
     @discardableResult
     public func setDefaultChatApprovalPolicy(mode: ChatApprovalMode) async throws -> ChatApprovalPolicy {
         try await http.put("/v1/config/chat-approval-default", body: ChatApprovalPolicy(mode: mode))

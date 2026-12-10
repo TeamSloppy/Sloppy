@@ -671,11 +671,18 @@ actor AgentSessionOrchestrator {
 
         let attachments: [AgentAttachment]
         do {
-            attachments = try sessionStore.persistAttachments(
-                agentID: agentID,
-                sessionID: sessionID,
-                uploads: effectiveRequest.attachments
-            )
+            if userMessageAlreadyPersisted, recovery == nil, !effectiveRequest.attachments.isEmpty,
+               let id = effectiveRequest.clientMessageId,
+               let message = try sessionStore.loadSession(agentID: agentID, sessionID: sessionID)
+                .events.compactMap(\.message).first(where: { $0.id == id && $0.role == .user }) {
+                attachments = message.segments.compactMap(\.attachment)
+            } else {
+                attachments = try sessionStore.persistAttachments(
+                    agentID: agentID,
+                    sessionID: sessionID,
+                    uploads: effectiveRequest.attachments
+                )
+            }
         } catch {
             throw mapSessionStoreError(error)
         }
@@ -868,12 +875,13 @@ actor AgentSessionOrchestrator {
                 shouldSteer: shouldSteer, resumingTurn: recovery != nil, workerStart: workerStart,
                 managesPostToolRecovery: canAutomaticallyResume
             )
-            if canAutomaticallyResume, runtimeOutcome.turnExitReason == .streamInterruptedAfterTools,
-               !runtimeOutcome.wasInterrupted, !runtimeOutcome.hitTurnLimit, runtimeOutcome.completionRecord == nil,
-               runtimeOutcome.pausedInputRequestID == nil, await shouldSteer?() != true,
-               let checkpointID = initialEvents.last?.id,
-               let prepared = await prepareAutomaticRecovery(agentID: agentID, sessionID: sessionID,
-                    userID: effectiveRequest.userId, turnID: userMessage.id, checkpointID: checkpointID) {
+            for _ in 0..<Self.maxAutomaticReconnectAttempts {
+                guard canAutomaticallyResume, runtimeOutcome.turnExitReason == .streamInterruptedAfterTools,
+                      !runtimeOutcome.wasInterrupted, !runtimeOutcome.hitTurnLimit, runtimeOutcome.completionRecord == nil,
+                      runtimeOutcome.pausedInputRequestID == nil, await shouldSteer?() != true,
+                      let checkpointID = initialEvents.last?.id,
+                      let prepared = await prepareAutomaticRecovery(agentID: agentID, sessionID: sessionID,
+                        userID: effectiveRequest.userId, turnID: userMessage.id, checkpointID: checkpointID) else { break }
                 let previous = runtimeOutcome
                 let route = previous.selectedAutoRouteMode ?? continuationMode
                 let modeContent = Self.contentWithFriendReminder(
@@ -886,25 +894,24 @@ actor AgentSessionOrchestrator {
                         selectedModel: selectedModel, turnCheckpoint: .init(turnId: userMessage.id, mode: requestMode,
                             reasoningEffort: reasoningEffort, resumesCheckpointId: checkpointID))
                 )
-                if let updated = try? appendEventsAndNotify(agentID: agentID, sessionID: sessionID, events: [checkpoint]) {
-                    summary = updated
-                    initialEvents.append(checkpoint)
-                    responseTimelineByChannel[verificationChannelID]?.startNewAttempt()
-                    let scope = prepared.scope(sessionID: sessionID)
-                    attemptedAutomaticRecovery = true
-                    let input = recoveryInput(prepared, instruction: nil, modeContent: modeContent,
-                        turnContext: turnContext, channelID: verificationChannelID)
-                    let resumed = await SessionTurnRecovery.$active.withValue(scope) {
-                        await postNativeMessage(agentID: agentID, sessionID: sessionID, userID: effectiveRequest.userId,
-                            content: input, selectedModel: selectedModel, reasoningEffort: reasoningEffort, mode: route ?? requestMode,
-                            publishResponseChunks: false, shouldSteer: shouldSteer,
-                            resumingTurn: true, managesPostToolRecovery: true, stopIfInterrupted: true)
-                    }
-                    runtimeOutcome = Self.mergingCompletionRecovery(initial: previous, recovery: resumed,
-                        selectedMode: route ?? requestMode)
-                    runtimeOutcome.finishedNaturally = resumed.finishedNaturally
-                    await runtime.invalidateChannelSession(channelId: verificationChannelID)
+                guard let updated = try? appendEventsAndNotify(agentID: agentID, sessionID: sessionID, events: [checkpoint]) else { break }
+                summary = updated
+                initialEvents.append(checkpoint)
+                responseTimelineByChannel[verificationChannelID]?.startNewAttempt()
+                let scope = prepared.scope(sessionID: sessionID)
+                attemptedAutomaticRecovery = true
+                let input = recoveryInput(prepared, instruction: nil, modeContent: modeContent,
+                    turnContext: turnContext, channelID: verificationChannelID)
+                let resumed = await SessionTurnRecovery.$active.withValue(scope) {
+                    await postNativeMessage(agentID: agentID, sessionID: sessionID, userID: effectiveRequest.userId,
+                        content: input, selectedModel: selectedModel, reasoningEffort: reasoningEffort, mode: route ?? requestMode,
+                        publishResponseChunks: false, shouldSteer: shouldSteer,
+                        resumingTurn: true, managesPostToolRecovery: true, stopIfInterrupted: true)
                 }
+                runtimeOutcome = Self.mergingCompletionRecovery(initial: previous, recovery: resumed,
+                    selectedMode: route ?? requestMode)
+                runtimeOutcome.finishedNaturally = resumed.finishedNaturally
+                await runtime.invalidateChannelSession(channelId: verificationChannelID)
             }
             if recovery != nil {
                 await runtime.invalidateChannelSession(channelId: channelID)
@@ -3040,6 +3047,7 @@ actor AgentSessionOrchestrator {
         mode == .build || mode == .debug
     }
 
+    private static let maxAutomaticReconnectAttempts = 2
     static let maxCompletionRecoveryAttempts = 3
 
     private static func shouldAttemptCompletionRecovery(

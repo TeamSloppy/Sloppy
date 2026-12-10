@@ -36,6 +36,7 @@ enum SettingsScreenSection: String, CaseIterable, Hashable, Identifiable {
     case acp
     case proxy
     case gitSync
+    case worktrees
     case rawConfig
     case modelRouting
     case sessions
@@ -82,6 +83,7 @@ enum SettingsScreenSection: String, CaseIterable, Hashable, Identifiable {
         case .acp: "ACP"
         case .proxy: "Proxy"
         case .gitSync: "Git Sync"
+        case .worktrees: "Worktrees"
         case .rawConfig: "Config"
         case .modelRouting: "Model routing"
         case .sessions: "Sessions"
@@ -117,6 +119,7 @@ enum SettingsScreenSection: String, CaseIterable, Hashable, Identifiable {
         case .acp: "ACP targets and agent communication settings."
         case .proxy: "SOCKS/HTTP proxy credentials and routing."
         case .gitSync: "Repository, schedule, and conflict behavior."
+        case .worktrees: "Disk usage, storage limit, and cleanup."
         case .rawConfig: "Inspect your server configuration as JSON."
         case .modelRouting: "Aliases for fast, heavy, and specialized models."
         case .sessions: "Choose defaults for new conversations."
@@ -170,6 +173,8 @@ enum SettingsScreenSection: String, CaseIterable, Hashable, Identifiable {
             ["proxy", "socks5", "http", "https", "host", "port"]
         case .gitSync:
             ["git", "sync", "repository", "branch", "schedule"]
+        case .worktrees:
+            ["git", "worktree", "disk", "storage", "quota", "limit", "cleanup"]
         case .rawConfig:
             ["raw", "json", "config", "advanced"]
         case .modelRouting:
@@ -201,7 +206,7 @@ enum SettingsScreenSection: String, CaseIterable, Hashable, Identifiable {
         switch self {
         case .account, .client, .backend, .remote, .mesh, .migrations, .usage:
             .client
-        case .providers, .semanticDecisions, .proactivity, .searchTools, .channels, .plugins, .nodeHost, .visor, .acp, .proxy, .gitSync, .rawConfig:
+        case .providers, .semanticDecisions, .proactivity, .searchTools, .channels, .plugins, .nodeHost, .visor, .acp, .proxy, .gitSync, .worktrees, .rawConfig:
             .config
         case .modelRouting, .sessions, .approvals, .mcp, .browser, .voiceMode, .tui, .ui, .compactor, .connectClient, .updates:
             .advanced
@@ -532,6 +537,9 @@ public struct SettingsScreen: View {
             configBackedSection { config in
                 GitSyncSection(config: config, onSave: saveConfig)
             }
+        case .worktrees:
+            WorktreeStorageSection(apiClient: api)
+                .id(settings.activeInstanceEndpoint.cacheNamespace)
         case .rawConfig:
             configBackedSection { config in
                 RawConfigSection(config: config)
@@ -712,6 +720,7 @@ private extension SettingsScreenSection {
         case .acp: "cpu"
         case .proxy: "lock.shield"
         case .gitSync: "arrow.triangle.2.circlepath"
+        case .worktrees: "internaldrive"
         case .rawConfig: "doc.text"
         case .modelRouting: "point.topleft.down.curvedto.point.bottomright.up"
         case .sessions: "clock.arrow.circlepath"

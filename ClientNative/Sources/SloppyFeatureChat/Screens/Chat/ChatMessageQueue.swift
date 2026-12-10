@@ -11,19 +11,22 @@ struct ChatQueuedMessage: Identifiable, Equatable, Sendable {
     let attachments: [ChatComposerAttachment]
     let quotes: [ChatComposerQuote]
     let references: [ChatComposerReference]
+    let retry: ChatComposerRetry?
 
     init(
         id: UUID = UUID(),
         content: String,
         attachments: [ChatComposerAttachment],
         quotes: [ChatComposerQuote] = [],
-        references: [ChatComposerReference] = []
+        references: [ChatComposerReference] = [],
+        retry: ChatComposerRetry? = nil
     ) {
         self.id = id
         self.content = content
         self.attachments = attachments
         self.quotes = quotes
         self.references = references
+        self.retry = retry
     }
 
     var displayText: String {
@@ -43,9 +46,10 @@ struct ChatMessageQueue {
         content: String,
         attachments: [ChatComposerAttachment],
         quotes: [ChatComposerQuote] = [],
-        references: [ChatComposerReference] = []
+        references: [ChatComposerReference] = [],
+        retry: ChatComposerRetry? = nil
     ) -> ChatQueuedMessage {
-        let message = ChatQueuedMessage(content: content, attachments: attachments, quotes: quotes, references: references)
+        let message = ChatQueuedMessage(content: content, attachments: attachments, quotes: quotes, references: references, retry: retry)
         messages.append(message)
         return message
     }

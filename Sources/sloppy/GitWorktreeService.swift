@@ -67,9 +67,7 @@ struct GitWorktreeService: Sendable {
             throw GitWorktreeError.notAGitRepository(repoPath)
         }
 
-        let shortId = String(taskId.prefix(8)).lowercased()
-            .replacingOccurrences(of: "[^a-z0-9]", with: "-", options: .regularExpression)
-        let branchBaseName = "sloppy/task-\(shortId)"
+        let branchBaseName = Self.taskBranchBaseName(taskId)
         let worktreesDir = worktreeRootURL(repoPath: repoPath, worktreeRootPath: worktreeRootPath)
         guard repoURL.standardizedFileURL.path != worktreesDir.standardizedFileURL.path else {
             throw GitWorktreeError.invalidPath
@@ -102,6 +100,12 @@ struct GitWorktreeService: Sendable {
         throw GitWorktreeError.worktreeCreationFailed("Could not find an available branch name for \(branchBaseName)")
     }
 
+    static func taskBranchBaseName(_ taskID: String) -> String {
+        let shortID = String(taskID.prefix(8)).lowercased()
+            .replacingOccurrences(of: "[^a-z0-9]", with: "-", options: .regularExpression)
+        return "sloppy/task-\(shortID)"
+    }
+
     func resolveRevision(repoPath: String, reference: String) async throws -> String {
         let (code, output) = try await runGit(args: ["rev-parse", "--verify", "--end-of-options", "\(reference)^{commit}"], cwd: repoPath)
         guard code == 0 else { throw GitWorktreeError.commandFailed(code, output) }
@@ -112,6 +116,29 @@ struct GitWorktreeService: Sendable {
         let (code, output) = try await runGit(args: ["rev-parse", "--path-format=absolute", "--git-common-dir"], cwd: repoPath)
         guard code == 0 else { throw GitWorktreeError.commandFailed(code, output) }
         return URL(fileURLWithPath: output.trimmingCharacters(in: .whitespacesAndNewlines)).resolvingSymlinksInPath().path
+    }
+
+    func isMergedCheckout(repoPath: String, worktreePath: String, targetBranch: String?) async throws -> Bool {
+        let revision = try await resolveRevision(repoPath: worktreePath, reference: "HEAD")
+        let targets: [String]
+        if let targetBranch {
+            targets = ["refs/heads/\(targetBranch)"]
+        } else {
+            let (code, output) = try await runGit(args: ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"], cwd: repoPath)
+            let originPrefix = "refs/remotes/origin/"
+            let remoteDefault = output.trimmingCharacters(in: .whitespacesAndNewlines)
+            if code == 0, remoteDefault.hasPrefix(originPrefix) {
+                targets = [remoteDefault, "refs/heads/\(remoteDefault.dropFirst(originPrefix.count))"]
+            } else {
+                targets = ["refs/heads/main", "refs/remotes/origin/main", "refs/heads/master", "refs/remotes/origin/master"]
+            }
+        }
+        for target in targets {
+            guard let targetRevision = try? await resolveRevision(repoPath: repoPath, reference: target) else { continue }
+            let (code, _) = try await runGit(args: ["merge-base", "--is-ancestor", revision, targetRevision], cwd: repoPath)
+            if code == 0 { return true }
+        }
+        return false
     }
 
     /// Removes a git worktree and its directory.

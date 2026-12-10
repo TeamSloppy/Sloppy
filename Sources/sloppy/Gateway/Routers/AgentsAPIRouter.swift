@@ -683,6 +683,10 @@ struct AgentsAPIRouter: APIRouter {
                     allowOperatorVerification: request.consoleContext == nil && actor?.user.role == .admin
                 )
                 return CoreRouter.encodable(status: HTTPStatus.ok, payload: response)
+            } catch PeerSessionMessageError.conflict {
+                return CoreRouter.json(status: HTTPStatus.conflict, payload: ["error": PeerSessionMessageError.conflict.code])
+            } catch PeerSessionMessageError.invalidArguments {
+                return CoreRouter.json(status: HTTPStatus.badRequest, payload: ["error": ErrorCode.invalidBody])
             } catch let error as CoreService.AgentSessionError {
                 return CoreRouter.agentSessionErrorResponse(error, fallback: ErrorCode.sessionWriteFailed)
             } catch {

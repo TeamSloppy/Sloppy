@@ -83,6 +83,74 @@ func agentSessionStoreCachesListsAndInvalidatesSummarySidecar() throws {
 }
 
 @Test
+func agentSessionStoreDoesNotHoldJournalLockWhileReadingCatalogSnapshot() throws {
+    let rootURL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: rootURL) }
+    let agentID = "catalog-agent"
+    let catalog = AgentCatalogFileStore(agentsRootURL: rootURL)
+    _ = try catalog.createAgent(
+        AgentCreateRequest(id: agentID, displayName: "Catalog Agent", role: "Testing"),
+        availableModels: []
+    )
+    let writer = AgentSessionFileStore(agentsRootURL: rootURL)
+    let session = try writer.createSession(agentID: agentID, request: AgentSessionCreateRequest(title: "Existing chat"))
+    let fileManager = PausedCatalogFileManager(sessionID: session.id)
+    let reader = AgentSessionFileStore(agentsRootURL: rootURL, fileManager: fileManager)
+    let operations = DispatchGroup()
+    let errors = ErrorCollector()
+    defer {
+        fileManager.resumeRead.signal()
+        _ = operations.wait(timeout: .now() + 10)
+    }
+
+    DispatchQueue.global().async(group: operations) {
+        do { _ = try reader.listSessions(agentID: agentID) }
+        catch { errors.append(error) }
+    }
+    try #require(fileManager.readPaused.wait(timeout: .now() + 20) == .success)
+
+    let writeFinished = DispatchSemaphore(value: 0)
+    DispatchQueue.global().async(group: operations) {
+        defer { writeFinished.signal() }
+        do { _ = try writer.incrementUserTurnCount(agentID: agentID, sessionID: session.id) }
+        catch { errors.append(error) }
+    }
+    #expect(writeFinished.wait(timeout: .now() + 5) == .success)
+    fileManager.resumeRead.signal()
+    try #require(operations.wait(timeout: .now() + 5) == .success)
+    #expect(errors.errors.isEmpty)
+    #expect(try reader.listSessions(agentID: agentID).first?.userTurnCount == 1)
+}
+
+private final class PausedCatalogFileManager: FileManager, @unchecked Sendable {
+    let readPaused = DispatchSemaphore(value: 0)
+    let resumeRead = DispatchSemaphore(value: 0)
+    private let journalSuffix: String
+    private let lock = NSLock()
+    private var hasPaused = false
+
+    init(sessionID: String) {
+        journalSuffix = "/\(sessionID)/session.jsonl"
+        super.init()
+    }
+
+    override func attributesOfItem(atPath path: String) throws -> [FileAttributeKey: Any] {
+        if path.hasSuffix(journalSuffix) {
+            let shouldPause = lock.withLock {
+                guard !hasPaused else { return false }
+                hasPaused = true
+                return true
+            }
+            if shouldPause {
+                readPaused.signal()
+                _ = resumeRead.wait(timeout: .now() + 10)
+            }
+        }
+        return try super.attributesOfItem(atPath: path)
+    }
+}
+
+@Test
 func agentSessionStorePaginatesCachedSessionList() throws {
     let rootURL = FileManager.default.temporaryDirectory
         .appendingPathComponent("agent-session-pagination-\(UUID().uuidString)", isDirectory: true)

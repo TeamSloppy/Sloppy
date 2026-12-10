@@ -90,6 +90,10 @@ struct StandaloneBrowserShell: View {
             onCollect: { _ in showsAssistant = true }, onSettings: { root.presentSettings(.general) })
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
+                    Button("Switch to Work", systemImage: "briefcase", action: root.openWorkFromStandaloneBrowser)
+                        .accessibilityIdentifier("browser-switch-to-work")
+                }
+                ToolbarItem(placement: .primaryAction) {
                     Button("Assistant", systemImage: "sidebar.right") { showsAssistant.toggle() }
                         .accessibilityIdentifier("browser-agent-toggle")
                 }
@@ -101,6 +105,9 @@ struct StandaloneBrowserShell: View {
                         .inspectorColumnWidth(min: 320, ideal: 420, max: 600)
                 }
             }
+#if os(macOS)
+            .focusedSceneValue(\.openStandaloneWork, OpenStandaloneWorkAction(perform: root.openWorkFromStandaloneBrowser))
+#endif
             .onDisappear { browser.checkpoint() }
     }
 }

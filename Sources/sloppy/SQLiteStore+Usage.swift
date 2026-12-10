@@ -3,6 +3,7 @@ import Protocols
 #if canImport(CSQLite3)
 import CSQLite3
 private let usageTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+private let usageReportQueue = DispatchQueue(label: "sloppy.usage-reports", qos: .utility)
 #endif
 
 enum UsageStoreError: Error { case database(String), invalidCursor }
@@ -30,7 +31,7 @@ extension SQLiteStore {
             try usageExecute("""
                 INSERT OR IGNORE INTO usage_requests VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, [record.id, record.channelId, record.sessionId, record.agentId, record.provider, record.model,
-                       usageDate(record.createdAt), u.map { String($0.prompt) }, u.map { String($0.completion) },
+                       Self.usageDate(record.createdAt), u.map { String($0.prompt) }, u.map { String($0.completion) },
                        u.map { String($0.cachedInput) }, u.map { String($0.cacheCreationInput) }, u.map { String($0.reasoning) },
                        record.failed ? "1" : "0", record.complete ? "1" : "0"])
             guard let db, sqlite3_changes(db) > 0 else { try usageExecute("COMMIT"); return }
@@ -41,7 +42,7 @@ extension SQLiteStore {
                         ON CONFLICT(channel_id, id) DO UPDATE SET ok=COALESCE(excluded.ok,usage_calls.ok),
                         skill_id=COALESCE(excluded.skill_id,usage_calls.skill_id)
                         """, [call.id, call.channelId, call.requestId, call.sessionId, call.agentId, call.tool,
-                               call.serverId, call.skillId, call.ok.map { $0 ? "1" : "0" }, usageDate(call.createdAt)])
+                               call.serverId, call.skillId, call.ok.map { $0 ? "1" : "0" }, Self.usageDate(call.createdAt)])
                 } else {
                     try usageExecute("UPDATE usage_calls SET ok=COALESCE(?,ok),skill_id=COALESCE(?,skill_id) WHERE channel_id=? AND id=?",
                         [call.ok.map { $0 ? "1" : "0" }, call.skillId, call.channelId, call.id])
@@ -84,7 +85,40 @@ extension SQLiteStore {
 
     public func usageBreakdown(_ q: UsageBreakdownQuery) async throws -> UsageBreakdownResponse {
 #if canImport(CSQLite3)
-        guard db != nil else { return try await usageMemoryLedger.breakdown(q) }
+        guard let db else { return try await usageMemoryLedger.breakdown(q) }
+        guard let filename = sqlite3_db_filename(db, "main"), filename.pointee != 0 else {
+            return try Self.readUsageBreakdown(q, from: db)
+        }
+
+        let path = String(cString: filename)
+        // Reports can scan the whole ledger. Keep those reads off the store actor used by chat and auth.
+        return try await withCheckedThrowingContinuation { continuation in
+            usageReportQueue.async {
+                continuation.resume(with: Result {
+                    var reader: OpaquePointer?
+                    let result = sqlite3_open_v2(path, &reader, SQLITE_OPEN_READONLY, nil)
+                    defer { if let reader { sqlite3_close(reader) } }
+                    guard result == SQLITE_OK, let reader else {
+                        throw UsageStoreError.database(String(cString: sqlite3_errmsg(reader)))
+                    }
+                    sqlite3_busy_timeout(reader, 5_000)
+                    // Totals and details must all describe the same snapshot during concurrent writes.
+                    _ = try Self.usageRows("BEGIN", [], from: reader)
+                    return try Self.readUsageBreakdown(q, from: reader)
+                })
+            }
+        }
+#else
+        return try await usageMemoryLedger.breakdown(q)
+#endif
+    }
+
+#if canImport(CSQLite3)
+    private static func readUsageBreakdown(_ q: UsageBreakdownQuery, from db: OpaquePointer) throws -> UsageBreakdownResponse {
+        func usageRows(_ sql: String, _ values: [String?] = []) throws -> [[String?]] {
+            try Self.usageRows(sql, values, from: db)
+        }
+
         var conditions = ["1=1"], values: [String?] = []
         for (column, value) in [("channel_id",q.channelId),("session_id",q.sessionId),("provider",q.provider),("model",q.model)] {
             if let value { conditions.append("r.\(column)=?"); values.append(value) }
@@ -169,29 +203,30 @@ extension SQLiteStore {
                 calls[index].tokenizerMeasurements=n(row,5); calls[index].estimatedMeasurements=n(row,6); calls[index].unavailableMeasurements=n(row,7)
             }
         }
-        let started = try usageRows("SELECT started_at FROM usage_collection WHERE id=1").first?.first.flatMap { $0 }.flatMap { isoFormatter.date(from:$0) }
+        let started = try usageRows("SELECT started_at FROM usage_collection WHERE id=1").first?.first.flatMap { $0 }.flatMap { ISO8601DateFormatter().date(from: $0) }
         return .init(collectionStartedAt:started,requestCount:n(total,0),reportedRequestCount:n(total,1),completeRequestCount:n(total,2),
             providerUsage:.init(prompt:n(total,3),completion:n(total,4),cachedInputTokens:n(total,5),cacheCreationInputTokens:n(total,6),reasoningTokens:n(total,7)),
             groups:groups.values.sorted { $0.totalTokens == $1.totalTokens ? $0.id < $1.id : $0.totalTokens > $1.totalTokens },
             calls:calls,nextCursor:callRows.count > q.limit ? calls.last.map(UsageCallCursor.encode) : nil)
-#else
-        return try await usageMemoryLedger.breakdown(q)
-#endif
     }
-    private func usageDate(_ date: Date) -> String {
+#endif
+    private static func usageDate(_ date: Date) -> String {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return formatter.string(from: date)
     }
-    private func usageParseDate(_ text: String) -> Date? {
+    private static func usageParseDate(_ text: String) -> Date? {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter.date(from: text) ?? isoFormatter.date(from: text)
+        return formatter.date(from: text) ?? ISO8601DateFormatter().date(from: text)
     }
 #if canImport(CSQLite3)
     private func usageExecute(_ sql: String, _ values: [String?] = []) throws { _ = try usageRows(sql, values) }
     private func usageRows(_ sql: String, _ values: [String?] = []) throws -> [[String?]] {
         guard let db else { throw UsageStoreError.database("Database unavailable") }
+        return try Self.usageRows(sql, values, from: db)
+    }
+    private static func usageRows(_ sql: String, _ values: [String?], from db: OpaquePointer) throws -> [[String?]] {
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(db,sql,-1,&statement,nil)==SQLITE_OK else { throw UsageStoreError.database(String(cString:sqlite3_errmsg(db))) }
         defer { sqlite3_finalize(statement) }

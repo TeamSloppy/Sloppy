@@ -4,14 +4,16 @@ import SloppyClientUI
 
 struct ChatChangeSummaryView: View {
     let sourceControl: ProjectWorkingTreeSourceControlResponse
+    var reviewTitle: String? = nil
+    var fileCount: Int? = nil
 
     @Environment(\.theme) private var theme
     @Environment(\.workingTreeReviewHandler) private var reviewHandler
 
     var body: some View {
-        if sourceControl.hasChanges {
+        if sourceControl.hasChanges || reviewTitle != nil {
             Button {
-                reviewHandler?(sourceControl, nil, nil)
+                reviewHandler?(sourceControl, reviewTitle, nil)
             } label: {
                 HStack(spacing: theme.spacing.m) {
                     Image(systemName: "doc.badge.plus")
@@ -21,6 +23,11 @@ struct ChatChangeSummaryView: View {
                         .background(theme.colors.surfaceGlass, in: RoundedRectangle(cornerRadius: 12))
 
                     VStack(alignment: .leading, spacing: theme.spacing.xs) {
+                        if let reviewTitle {
+                            Text(reviewTitle)
+                                .font(.caption)
+                                .foregroundStyle(theme.colors.textSecondary)
+                        }
                         Text(title)
                             .font(.system(size: theme.typography.body, weight: .semibold))
                             .foregroundStyle(theme.colors.textPrimary)
@@ -56,13 +63,13 @@ struct ChatChangeSummaryView: View {
                     .stroke(theme.colors.borderBold.opacity(0.8 as CGFloat), lineWidth: theme.borders.thin)
                     .allowsHitTesting(false)
             }
-            .accessibilityLabel("\(title), review changes")
+            .accessibilityLabel([reviewTitle, title, "Review changes"].compactMap { $0 }.joined(separator: ", "))
             .accessibilityIdentifier("chat.change-summary")
         }
     }
 
     private var title: String {
-        let count = sourceControl.fileChanges.count
+        let count = fileCount ?? sourceControl.fileChanges.count
         guard count > 0 else { return "Edited files" }
         return "Edited \(count) \(count == 1 ? "file" : "files")"
     }

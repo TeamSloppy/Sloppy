@@ -3,7 +3,7 @@ import React from "react";
 const SETTINGS_GROUPS = [
   { title: "AI & tools", ids: ["providers", "model-routing", "semantic-decisions", "search-tools", "image-generation", "mcp", "plugins"] },
   { title: "Connections", ids: ["channels", "browser", "voice-mode", "acp", "proxy", "git-sync", "connect-client", "nodehost"] },
-  { title: "Runtime", ids: ["sessions", "approvals", "visor", "compactor"] },
+  { title: "Runtime", ids: ["sessions", "worktrees", "approvals", "visor", "compactor"] },
   { title: "Application", ids: ["users", "ui", "tui", "updates", "config"] }
 ];
 

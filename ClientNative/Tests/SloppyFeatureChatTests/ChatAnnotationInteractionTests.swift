@@ -437,7 +437,7 @@ private struct AnnotationTextFixture: View {
             ChatTranscriptPane(viewModel: model, transcript: model.transcript, isLoadingTranscript: false,
                 scrollToEndRequest: 0, contentWidth: 840, messagesTopInset: 30, composerScrollInset: 20,
                 showsThinkingIndicator: false, isRunActive: false, runStatusLabel: "", runStatusDetails: nil,
-                workingTreeSourceControl: nil, inputRequest: nil, isSubmittingInputResponse: false,
+                inputRequest: nil, isSubmittingInputResponse: false,
                 inputRequestErrorMessage: nil, providerSettingsRecoveryMessageIDs: [],
                 onSubmitInputResponse: { _ in }, onCancelInputRequest: {}, onForkFromMessage: { _ in },
                 onOpenProviderSettings: {})

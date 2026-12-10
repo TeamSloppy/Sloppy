@@ -153,7 +153,7 @@ extension ChatScreenViewModel {
         await sendNextQueuedMessageIfReady()
     }
 
-    private func requestSessionHydration(agentId: String, sessionId: String) {
+    func requestSessionHydration(agentId: String, sessionId: String) {
         guard isCurrentSession(agentId: agentId, sessionId: sessionId) else { return }
         hydrationRequested = true
         guard hydrationTask == nil else { return }

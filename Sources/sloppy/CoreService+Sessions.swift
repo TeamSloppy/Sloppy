@@ -693,7 +693,9 @@ extension CoreService {
     ) async throws -> AgentSessionMessageResponse {
         var effectiveRequest = AgentSessionOrchestrator.requestByApplyingOneShotModeCommand(request)
         if peerConversation { effectiveRequest.mode = .ask }
-        await waitForStartup()
+        let acknowledgesPersistence = !inboxDelivery && effectiveRequest.acknowledgeAfterPersistence == true
+            && !effectiveRequest.spawnSubSession
+        if !acknowledgesPersistence { await waitForStartup() }
         guard let normalizedAgentID = normalizedAgentID(agentID) else {
             throw AgentSessionError.invalidAgentID
         }
@@ -743,11 +745,15 @@ extension CoreService {
         }
         if peerConversation && peerOrigin == nil { throw AgentSessionError.invalidPayload }
         if !inboxDelivery {
-            if activeSessionMessageRuns.contains(normalizedSessionID)
-                || (!longChatWorkerDelivery && sessionMessageStorage?.entries.contains(where: { $0.sessionId == normalizedSessionID && $0.state == .queued }) == true) {
+            let hasActiveRun = activeSessionMessageRuns.contains(normalizedSessionID)
+            let hasQueuedMessage = !longChatWorkerDelivery && sessionMessageStorage?.entries.contains {
+                $0.sessionId == normalizedSessionID && $0.state == .queued
+            } == true
+            if hasActiveRun || hasQueuedMessage || acknowledgesPersistence {
                 return try enqueueSessionInboxMessage(agentID: normalizedAgentID, sessionID: normalizedSessionID,
                                                      request: effectiveRequest, origin: peerOrigin,
-                                                     steersActiveTurn: !systemDelivery && !longChatWorkerDelivery && peerOrigin == nil)
+                                                     steersActiveTurn: !systemDelivery && !longChatWorkerDelivery && peerOrigin == nil
+                                                        && (hasActiveRun || (!acknowledgesPersistence && hasQueuedMessage)))
             }
             activeSessionMessageRuns.insert(normalizedSessionID)
         }
@@ -1082,12 +1088,9 @@ extension CoreService {
                     cancelSessionWatches(sessionID: interruptedSessionID)
                     sessionMessageRunners[interruptedSessionID]?.cancel()
                     if let storage = try? sessionMessageInbox() {
-                        try storage.transaction { entries in
-                            for index in entries.indices where entries[index].sessionId == interruptedSessionID
-                                && entries[index].state == .queued {
-                                entries[index].state = .failed
-                                entries[index].error = "Session interrupted by the user before delivery."
-                            }
+                        for entry in storage.entries where entry.sessionId == interruptedSessionID && entry.state == .queued {
+                            try storage.update(id: entry.id, state: .failed,
+                                               error: "Session interrupted by the user before delivery.")
                         }
                     }
                     await toolExecution.cleanupSessionProcesses(interruptedSessionID)

@@ -20,38 +20,78 @@ final class SessionMessageInboxFileStore {
         var receiptState: String { recordedOnly == true ? "recorded" : state.rawValue }
     }
 
-    private let url: URL
+    private let entriesURL: URL
     private let scopesURL: URL
     private(set) var scopes: [String: [String]]
     private(set) var entries: [Entry]
 
     init(root: URL) throws {
-        url = root.appendingPathComponent("session-messages/inbox.json")
-        scopesURL = root.appendingPathComponent("session-messages/worker-scopes.json")
+        let directory = root.appendingPathComponent("session-messages", isDirectory: true)
+        entriesURL = directory.appendingPathComponent("inbox-entries", isDirectory: true)
+        scopesURL = directory.appendingPathComponent("worker-scopes.json")
         scopes = FileManager.default.fileExists(atPath: scopesURL.path)
             ? try JSONDecoder().decode([String: [String]].self, from: Data(contentsOf: scopesURL)) : [:]
-        entries = FileManager.default.fileExists(atPath: url.path)
-            ? try JSONDecoder().decode([Entry].self, from: Data(contentsOf: url)) : []
+        entries = try Self.loadEntries(directory: entriesURL, legacyURL: directory.appendingPathComponent("inbox.json"))
     }
 
-    func transaction(_ update: (inout [Entry]) throws -> Void) throws {
-        var next = entries
-        try update(&next)
-        let data = try JSONEncoder().encode(next)
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try data.write(to: url, options: .atomic)
-        entries = next
+    private static func loadEntries(directory: URL, legacyURL: URL) throws -> [Entry] {
+        let manager = FileManager.default
+        let decoder = JSONDecoder()
+        if manager.fileExists(atPath: directory.path) {
+            let files = try manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
+                .filter { $0.pathExtension == "json" }
+            let indexedFiles = try files.map { file in
+                guard let index = Int(file.deletingPathExtension().lastPathComponent) else {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                return (index, file)
+            }.sorted { $0.0 < $1.0 }
+            return try indexedFiles.enumerated().map { position, item in
+                guard position == item.0 else { throw CocoaError(.fileReadCorruptFile) }
+                return try decoder.decode(Entry.self, from: Data(contentsOf: item.1))
+            }
+        }
+        guard manager.fileExists(atPath: legacyURL.path) else { return [] }
+
+        let legacy = try decoder.decode([Entry].self, from: Data(contentsOf: legacyURL))
+        // Publish the directory only after every legacy entry has been written, keeping FIFO order.
+        let staging = directory.deletingLastPathComponent()
+            .appendingPathComponent(".inbox-migration-\(UUID().uuidString)", isDirectory: true)
+        try manager.createDirectory(at: staging, withIntermediateDirectories: false)
+        defer { try? manager.removeItem(at: staging) }
+        for (index, entry) in legacy.enumerated() {
+            try write(entry, at: index, directory: staging)
+        }
+        try manager.moveItem(at: staging, to: directory)
+        return legacy
+    }
+
+    private static func write(_ entry: Entry, at index: Int, directory: URL) throws {
+        let file = directory.appendingPathComponent("\(index).json")
+        try JSONEncoder().encode(entry).write(to: file, options: .atomic)
+    }
+
+    private func changeEntry(id: String, _ change: (inout Entry) -> Void) throws {
+        guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
+        var entry = entries[index]
+        change(&entry)
+        try Self.write(entry, at: index, directory: entriesURL)
+        entries[index] = entry
     }
 
     func enqueue(_ entry: Entry) throws -> Entry {
         if let existing = entries.first(where: { $0.id == entry.id }) {
+            var request = existing.request
+            request.acknowledgeAfterPersistence = entry.request.acknowledgeAfterPersistence
             guard existing.agentId == entry.agentId, existing.sessionId == entry.sessionId,
-                  existing.request.content == entry.request.content, existing.uiSubmission == entry.uiSubmission,
+                  request == entry.request, existing.uiSubmission == entry.uiSubmission,
                   existing.origin?.agentId == entry.origin?.agentId,
                   existing.origin?.sessionId == entry.origin?.sessionId else { throw PeerSessionMessageError.conflict }
             return existing
         }
-        try transaction { $0.append(entry) }
+        try FileManager.default.createDirectory(at: entriesURL, withIntermediateDirectories: true)
+        try Self.write(entry, at: entries.count, directory: entriesURL)
+        entries.append(entry)
         return entry
     }
 
@@ -64,19 +104,17 @@ final class SessionMessageInboxFileStore {
     }
 
     func update(id: String, state: State, error: String? = nil) throws {
-        try transaction { entries in
-            guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
-            entries[index].state = state
-            entries[index].error = error
+        try changeEntry(id: id) { entry in
+            entry.state = state
+            entry.error = error
         }
     }
 
     func recordWithoutRun(id: String) throws {
-        try transaction { entries in
-            guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
-            entries[index].state = .delivered
-            entries[index].recordedOnly = true
-            entries[index].error = nil
+        try changeEntry(id: id) { entry in
+            entry.state = .delivered
+            entry.recordedOnly = true
+            entry.error = nil
         }
     }
 }

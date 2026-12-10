@@ -4,18 +4,28 @@ import WebKit
 
 extension FocusedValues {
     @Entry var workBrowseWorkspace: BrowserWorkspaceState?
+    @Entry var openStandaloneWork: OpenStandaloneWorkAction?
+}
+
+struct OpenStandaloneWorkAction {
+    let perform: @MainActor () -> Void
 }
 
 struct WorkBrowseToggleButton: View {
     let workspace: BrowserWorkspaceState?
+    var standaloneWork: OpenStandaloneWorkAction?
 
     var body: some View {
-        Button(workspace?.isBrowsing == true ? "Switch to Work" : "Switch to Browse") {
-            workspace?.isBrowsing.toggle()
-            workspace?.checkpoint()
+        Button(standaloneWork != nil || workspace?.isBrowsing == true ? "Switch to Work" : "Switch to Browse") {
+            if let standaloneWork {
+                standaloneWork.perform()
+            } else {
+                workspace?.isBrowsing.toggle()
+                workspace?.checkpoint()
+            }
         }
         .keyboardShortcut("b", modifiers: [.command, .shift])
-        .disabled(workspace == nil)
+        .disabled(workspace == nil && standaloneWork == nil)
     }
 }
 struct BrowserReloadWithoutCacheButton: View {

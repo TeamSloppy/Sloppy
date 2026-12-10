@@ -396,6 +396,25 @@ final class RootShellViewModel {
         appState = .connectionSetup
     }
 
+    func openWorkFromStandaloneBrowser() {
+        guard showsStandaloneBrowser else { return }
+        launchPreferences.completeWelcome(mode: .instance)
+        browserWorkspace.isBrowsing = false
+        browserWorkspace.checkpoint()
+        showsStandaloneBrowser = false
+
+        if case .chat = appState { return }
+        guard hasConfiguredInstance else {
+            appState = .splash
+            return
+        }
+        if case .direct(let url) = settings.activeInstanceEndpoint, ServerAddress.isLoopbackHost(url.host) {
+            connect(to: url)
+        } else {
+            Task { await retryInstanceConnection() }
+        }
+    }
+
     func retryInstanceConnection() async {
         guard hasConfiguredInstance else { showConnectionSetup(); return }
         lastConnectionError = nil
