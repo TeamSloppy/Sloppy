@@ -26,8 +26,11 @@ struct DesktopComputerInput {
               let up = CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left) else {
             throw ComputerControlError.operationFailed("Could not create mouse events.")
         }
-        post(down)
-        post(up)
+        for event in [down, up] {
+            event.flags = []
+            event.setIntegerValueField(.mouseEventClickState, value: 1)
+            post(event)
+        }
     }
 
     func type(_ text: String, canContinue: () -> Bool) async throws {
@@ -40,6 +43,8 @@ struct DesktopComputerInput {
                   let up = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: false) else {
                 throw ComputerControlError.operationFailed("Could not create text events.")
             }
+            down.flags = []
+            up.flags = []
             units.withUnsafeBufferPointer { buffer in
                 down.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: buffer.baseAddress)
                 up.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: buffer.baseAddress)

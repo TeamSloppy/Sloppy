@@ -25,9 +25,11 @@ struct LivePanelLayoutTests {
     }
 
     private func snapshot(_ view: NSView, name: String) throws {
-        guard let directory = ProcessInfo.processInfo.environment["SLOPPY_LAYOUT_PREVIEW"] else { return }
+        // An offscreen panel has no display pass of its own. Realize the
+        // backing views before simulating input even when not saving a PNG.
         let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
         view.cacheDisplay(in: view.bounds, to: bitmap)
+        guard let directory = ProcessInfo.processInfo.environment["SLOPPY_LAYOUT_PREVIEW"] else { return }
         let png = try #require(bitmap.representation(using: .png, properties: [:]))
         try png.write(to: URL(fileURLWithPath: directory).appendingPathComponent(name + ".png"))
     }

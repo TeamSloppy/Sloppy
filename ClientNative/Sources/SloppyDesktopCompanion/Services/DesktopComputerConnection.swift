@@ -253,9 +253,12 @@ final class DesktopComputerConnection {
                 overlay.markAction(fadeWhenIdle: true)
             case "computer.type":
                 pointer?.markAction(fadeWhenIdle: true, textEntry: true)
-                try await input.type(command.input.text ?? "") {
-                    self.generation == generation && command.expiresAt > Date()
+                let text = command.input.text ?? ""
+                try await DesktopTextEntry.insert(text) {
+                    self.generation == generation && self.binding == binding && command.expiresAt > Date()
                 }
+                return .init(binding: binding, commandId: command.id,
+                             data: .init(textVerified: true, characters: text.count))
             case "computer.key":
                 try input.key(command.input)
             default:

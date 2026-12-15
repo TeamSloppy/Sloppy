@@ -361,3 +361,28 @@ to a single application. Include system apps in the Apple app cryptex
 in local app identification. Preserve the existing restrictions on paths,
 URLs, ambiguous applications and symlinks to untrusted directories.
 Opening an app must not require either browser bridge.
+
+### Live text input and Retina coordinates
+
+The December 15 session reported success posting 14 characters in 7 ms
+although the Obsidian editor remained empty. The prior screenshot measured
+3456 by 2234 for a display of 1728 by 1117 points. A screenshot pixel
+location of (1450, 600) corresponded to (725, 300) in Quartz. Safari also
+showed an unchanged field after computer.type. Successful event delivery
+alone is insufficient evidence of text insertion.
+
+For full-display computer screenshots use one output pixel per Quartz
+point and preserve the display origin. Keep the existing coordinates for
+clicks, movement and cropped captures. Only type into a focused external
+editor. Prefer a supported Accessibility selection replacement and verify
+the inserted text locally. Never retry an uncertain insertion, log field
+contents, replace the clipboard or write into a secure field. A focus
+change or unverifiable result must not produce a successful type receipt.
+
+Local verification used the signed Companion and the session tool endpoint
+with disposable native NSTextView and WebKit contenteditable windows.
+The native editor and the HTML document each independently confirmed a
+single copy of the Cyrillic phrase. WebKit could acknowledge an Accessibility
+selection write while leaving the DOM empty. For a web editor the Companion
+now posts Unicode input directly to the focused process and checks the
+inserted range. No existing note or browser tab was used for this test.

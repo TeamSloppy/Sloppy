@@ -82,7 +82,9 @@ final class DesktopPointerPanels {
         model.onLayoutChanged = { [weak self] in Task { @MainActor in self?.updateBubbleFrame() } }
         model.onYieldInputFocus = { [weak self] in
             guard let self else { return }
+            self.live?.makeFirstResponder(nil)
             self.live?.resignKey()
+            self.bubble?.makeFirstResponder(nil)
             self.bubble?.resignKey()
             guard self.live == nil else { return }
             if NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier,

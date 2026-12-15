@@ -179,17 +179,26 @@ final class DesktopContextCapture {
 
     func captureDisplay(at point: CGPoint) async throws -> DesktopImageCapture {
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) else { throw DesktopCaptureError.missingDisplay }
-        return try await capture(quartzFrame: DesktopPointerGeometry.quartzRect(screen.frame, primaryScreenTop: primaryTop), screen: screen)
+        return try await capture(quartzFrame: DesktopPointerGeometry.quartzRect(screen.frame, primaryScreenTop: primaryTop),
+                                 screen: screen, forClicking: true)
     }
 
-    private func capture(quartzFrame: CGRect, screen: NSScreen) async throws -> DesktopImageCapture {
+    // computer.click posts absolute Quartz points. Keep the display screenshot
+    // on that grid even on Retina, without changing high-resolution crops.
+    static func outputSize(frame: CGRect, backingScale: CGFloat, forClicking: Bool) -> CGSize {
+        let scale = forClicking ? 1 : backingScale
+        return CGSize(width: max(1, Int(frame.width * scale)), height: max(1, Int(frame.height * scale)))
+    }
+
+    private func capture(quartzFrame: CGRect, screen: NSScreen, forClicking: Bool = false) async throws -> DesktopImageCapture {
         let content = try await shareableContent()
         guard let display = content.displays.first(where: { $0.displayID == displayID(screen) }) else { throw DesktopCaptureError.missingDisplay }
         let filter = SCContentFilter(display: display, excludingWindows: content.windows.filter { excludedWindowIDs.contains($0.windowID) })
         let config = SCStreamConfiguration()
         config.sourceRect = quartzFrame.offsetBy(dx: -display.frame.minX, dy: -display.frame.minY)
-        config.width = max(1, Int(quartzFrame.width * screen.backingScaleFactor))
-        config.height = max(1, Int(quartzFrame.height * screen.backingScaleFactor))
+        let size = Self.outputSize(frame: quartzFrame, backingScale: screen.backingScaleFactor, forClicking: forClicking)
+        config.width = Int(size.width)
+        config.height = Int(size.height)
         config.showsCursor = false
         let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
         return try makeCapture(image, frame: quartzFrame, displayId: String(display.displayID))

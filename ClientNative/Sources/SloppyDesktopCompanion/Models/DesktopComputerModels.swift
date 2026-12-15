@@ -42,6 +42,8 @@ struct DesktopComputerCompletion: Encodable, Sendable {
         var screenHeight: Double?
         var scaleX: Double?
         var scaleY: Double?
+        var textVerified: Bool?
+        var characters: Int?
         var ok: Bool = true
     }
     var binding: DesktopComputerBinding

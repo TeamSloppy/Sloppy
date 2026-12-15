@@ -35,6 +35,16 @@ The companion initiates authenticated requests to Core, polls for commands, and 
 
 The bridge accepts `computer.click`, `computer.type`, `computer.key`, `computer.screenshot` and `computer.open_app`. The latter accepts an exact installed app name or bundle identifier in Applications or Utilities on the bound Mac. It cannot run commands, open documents or fall back to the Core host. An agent's normal tool policy and approval flow still apply. Screenshots returned to tools describe display coordinates and scale; clients must not interpret cropped image pixels as absolute screen coordinates.
 
+Full display captures use one pixel per macOS screen point. Add the
+display origin when translating a display-local target to a global click.
+Window and region captures carry their own scale and origin.
+
+`computer.type` requires focus in an editable field in the foreground
+application. The Companion verifies the inserted range locally and returns
+`textVerified` and the character count. If the editor hides its selection
+or the result cannot be confirmed, inspect the destination before trying
+again. The command does not overwrite the clipboard.
+
 Delegated/forked sessions inherit the original-device restriction. In this first version, computer actions run in the connected parent chat; a delegated session without its own companion connection fails instead of controlling Core's computer.
 
 ## Distribution
