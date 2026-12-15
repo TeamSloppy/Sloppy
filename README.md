@@ -19,6 +19,33 @@ Sloppy Community is free for companies of every size. Teams that need SSO,
 fine-grained policy, audit export, or a commercial alternative to the AGPL can
 [contact sales](https://sloppy.team/) about Sloppy Enterprise.
 
+## Sloppy Live for Mac
+
+The show just moved to 8 PM. Say **“Change the poster to 8 PM.”** Then, **“The ticket too.”** Live keeps the conversation going as you move between windows.
+
+<p align="center">
+  <img src="Assets/gallery/sloppy-live.gif" width="840" alt="Animated example of Sloppy Live changing the time from 7 PM to 8 PM on an Orbit poster and ticket" />
+</p>
+
+[Download for macOS 26+](https://github.com/TeamSloppy/Sloppy/releases/download/v2.7.0/Sloppy-macos-universal-2.7.0.dmg) · [Set up Live](ClientNative/docs/desktop-companion.md#sloppy-live)
+
+Sign in once and keep your local Core running. Open **Sloppy Live** from Applications, choose a model and click **Start listening**. With Desktop Companion running, press <kbd>Control</kbd> + <kbd>Shift</kbd> + <kbd>L</kbd> to open or close Live.
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Choose a model just for Live</strong>
+      <p>Your other chats keep their settings.</p>
+      <img src="Assets/gallery/sloppy-live-model.png" alt="Live model picker with GPT-6.1 Terra selected and reasoning set to Low" />
+    </td>
+    <td width="50%" valign="top">
+      <strong>Run voice recognition on your Mac</strong>
+      <p>Install Whisper for speech and Qwen3 for quick app launches.</p>
+      <img src="Assets/gallery/sloppy-live-setup.png" alt="Optional 2.41 GB download for local speech recognition and app launches" />
+    </td>
+  </tr>
+</table>
+
 ## 🖼️ Gallery
 
 See Sloppy as operators experience it: a shared control plane for chatting with agents, tracking projects and tasks, and steering work from desktop or mobile.
