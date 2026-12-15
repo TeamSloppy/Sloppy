@@ -1,6 +1,6 @@
 # UI plugin packages (v1)
 
-The reference [Server Status package](../../Examples/UIPlugins/ServerStatus/README.md) contains a root `manifest.json`, optional `README.md`, and self-contained `web/` assets. Build it on a machine with Python 3.9 or later:
+The reference [Server Status package](https://github.com/TeamSloppy/Sloppy/blob/main/Examples/UIPlugins/ServerStatus/README.md) contains a root `manifest.json`, optional `README.md`, and self-contained `web/` assets. Build it on a machine with Python 3.9 or later:
 
 ```sh
 python3 scripts/ui-plugins/package.py Examples/UIPlugins/ServerStatus /tmp/server-status.sloppy-plugin.zip

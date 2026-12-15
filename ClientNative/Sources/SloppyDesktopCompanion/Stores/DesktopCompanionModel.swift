@@ -58,6 +58,8 @@ final class DesktopCompanionModel {
     var onLiveTarget: ((CGPoint) -> Void)?
     let liveVoice = LiveVoiceSession()
     let liveSetup: LiveSetup
+    let liveModels: LiveModelPreferences
+    @ObservationIgnored private var liveCatalogTask: Task<Void, Never>?
     private(set) var offersLiveSetup = false
     private let liveRouter = LiveAppRouter()
     private var liveLaunchAnswer: String?
@@ -75,6 +77,9 @@ final class DesktopCompanionModel {
     private var lastLiveFrame: LiveFrame?
     private var liveWindowGeneration = UUID()
     private var resumeAfterInput = false
+    var liveSendMode: LiveSendMode {
+        didSet { defaults.set(liveSendMode.rawValue, forKey: "companion.live-send-mode") }
+    }
     var liveSpeechPreference: LiveSpeechPreference {
         didSet {
             defaults.set(liveSpeechPreference.rawValue, forKey: "companion.live-speech-engine")
@@ -102,14 +107,17 @@ final class DesktopCompanionModel {
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let deviceID: String
     @ObservationIgnored private var sessionID: String?
-    @ObservationIgnored private var connectedAgentID = ""
+    private(set) var connectedAgentID = ""
     @ObservationIgnored private var configurationID = UUID()
     @ObservationIgnored private var captureID = UUID()
     @ObservationIgnored private var workID = UUID()
 
     init(defaults: UserDefaults = .standard, liveSetup: LiveSetup? = nil) {
         self.liveSetup = liveSetup ?? LiveSetup()
+        self.liveModels = LiveModelPreferences(defaults: defaults)
         self.defaults = defaults
+        liveSendMode = defaults.string(forKey: "companion.live-send-mode")
+            .flatMap(LiveSendMode.init(rawValue:)) ?? .conversational
         liveSpeechPreference = defaults.string(forKey: "companion.live-speech-engine")
             .flatMap(LiveSpeechPreference.init(rawValue:))
             ?? (defaults.bool(forKey: "companion.live-core-transcription") ? .core : .automatic)
@@ -153,6 +161,36 @@ final class DesktopCompanionModel {
         defaults.set(true, forKey: "companion.live-setup-skipped")
     }
 
+    var needsLiveModel: Bool {
+        liveVisible && isConnected && !liveModels.ready && !ProcessInfo.processInfo.arguments.contains("--preview")
+    }
+
+    func refreshLiveModels() {
+        guard isConnected, let client, !liveModels.loading, !liveVoice.enabled else { return }
+        let generation = configurationID
+        liveModels.beginLoading()
+        liveCatalogTask = Task { [weak self] in
+            do {
+                let catalog = try await client.fetchAvailableModels()
+                guard let self, self.configurationID == generation, !Task.isCancelled else { return }
+                self.liveModels.apply(catalog)
+                if self.listenWhenConnected {
+                    self.listenWhenConnected = false
+                    if self.liveVisible && self.liveModels.ready { self.startLiveMicrophone() }
+                }
+            } catch {
+                guard let self, self.configurationID == generation, !Task.isCancelled else { return }
+                self.listenWhenConnected = false
+                self.liveModels.failed(error)
+            }
+        }
+    }
+
+    func confirmLiveModel(startListening: Bool) {
+        guard !liveVoice.enabled, liveModels.save() else { return }
+        if startListening && !offersLiveSetup { startLiveMicrophone() }
+    }
+
     var liveAnswer: String? {
         guard liveVisible else { return nil }
         if let liveLaunchAnswer { return liveLaunchAnswer }
@@ -173,13 +211,15 @@ final class DesktopCompanionModel {
 
     func startLiveMicrophone() {
         guard !liveSetup.running, !offersLiveSetup || liveSetup.ready else { return }
-        offersLiveSetup = false
         guard liveVisible, !liveVoice.enabled, !isStopping, pendingApproval == nil, pendingInput == nil,
               !ProcessInfo.processInfo.arguments.contains("--preview") else { return }
         guard isConnected, let client, let sessionID else {
             listenWhenConnected = true
             return
         }
+        if liveModels.loading { listenWhenConnected = true; return }
+        guard liveModels.ready else { return }
+        offersLiveSetup = false
         let target = configurationID
         let agent = connectedAgentID
         let microphone = LiveMicrophone()
@@ -221,7 +261,8 @@ final class DesktopCompanionModel {
                 try await self.submitLiveSpeech(text)
             },
             allowLocalPreview: engine.canPreviewLocally,
-            prepareRecognition: { whisper?.prepare() }
+            prepareRecognition: { whisper?.prepare() },
+            sendMode: liveSendMode
         ))
     }
 
@@ -278,9 +319,9 @@ final class DesktopCompanionModel {
             }
         }
         let baseline = Set(messages.map(\.id))
-        _ = try await client.postSessionMessageWithReceipt(agentId: agent, sessionId: sessionID,
-                                                            content: text, attachments: attachments,
-                                                            clientMessageId: UUID().uuidString)
+        guard let route = liveModels.route(forLive: true) else { throw LiveSpeechError.unavailable }
+        try await route.submit(using: client, agentID: agent, sessionID: sessionID, content: text,
+                               attachments: attachments, clientMessageID: UUID().uuidString)
         guard generation == workID else {
             try? await client.interruptAgentSession(agentId: agent, sessionId: sessionID,
                                                     requestedBy: "desktop-live", reason: "Live stopped")
@@ -308,6 +349,7 @@ final class DesktopCompanionModel {
         liveBaseline = Set(messages.map(\.id))
         liveVisible = true
         computer?.livePanelVisible = true
+        refreshLiveModels()
     }
 
     func endLive(stop: Bool) {
@@ -399,7 +441,7 @@ final class DesktopCompanionModel {
         case .record: !isSending && !isStopping && !isWorking
         case .finishRecording: true
         case .transcribing: false
-        case .send: isConnected && !isSending && !isStopping && !isWorking
+        case .send: isConnected && !isSending && !isStopping && !isWorking && !needsLiveModel
         }
     }
 
@@ -428,6 +470,8 @@ final class DesktopCompanionModel {
         guard !isConnecting, !canStop, !isStopping else { return }
         liveVoice.mute()
         liveRouter.stop()
+        liveCatalogTask?.cancel()
+        liveModels.reset()
         liveWindow = nil
         resumeAfterInput = false
         isConnecting = true
@@ -500,12 +544,10 @@ final class DesktopCompanionModel {
             // Only an explicitly installed model is loaded. Preparing its
             // static prompt does not require opening the microphone.
             if computer.supportsAppLaunch { liveRouter.start() }
+            liveModels.reset(scope: key)
             isConnected = true
             status = "Ready"
-            if listenWhenConnected {
-                listenWhenConnected = false
-                startLiveMicrophone()
-            }
+            refreshLiveModels()
             refreshTask = Task { [weak self] in
                 while !Task.isCancelled {
                     await self?.refresh()
@@ -607,6 +649,7 @@ final class DesktopCompanionModel {
         let prompt = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty else { return }
         guard let client, let sessionID, isConnected else { error = CompanionError.disconnected.localizedDescription; return }
+        guard let route = liveModels.route(forLive: liveVisible) else { return }
         isSending = true
         let live = liveVisible
         if live && !liveVoice.enabled { liveVoice.mute() }
@@ -627,8 +670,8 @@ final class DesktopCompanionModel {
                                          contentBase64: data.base64EncodedString()))
             }
             let baseline = Set(messages.map(\.id))
-            _ = try await client.postSessionMessage(agentId: connectedAgentID, sessionId: sessionID,
-                                                    content: prompt, attachments: attachments)
+            try await route.submit(using: client, agentID: connectedAgentID, sessionID: sessionID,
+                                   content: prompt, attachments: attachments)
             guard self.workID == workID else {
                 try await client.interruptAgentSession(agentId: connectedAgentID, sessionId: sessionID,
                                                        requestedBy: "desktop-companion", reason: "Submission cancelled by Stop")
@@ -784,6 +827,7 @@ final class DesktopCompanionModel {
     }
 
     func shutdown() {
+        liveCatalogTask?.cancel()
         liveSetup.cancel()
         liveVoice.mute()
         liveRouter.stop()

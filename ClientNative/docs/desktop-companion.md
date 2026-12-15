@@ -58,12 +58,27 @@ once before using Live. Keep Core running on the selected local address.
 
 Open **Sloppy Live** from Applications or use **File → Open Sloppy Live** in
 the Mac client. Once Companion is running, **Control-Shift-L** opens Live.
-On first use, select **Set up Live** to download the local models. You can
-also use **Settings… → Sloppy Live** in the Companion menu bar. Choose
-**Skip** to keep using your existing speech engine. After installation,
-click **Start listening** and allow microphone access when prompted.
-Setup never starts the microphone by itself. Subsequent invocations from
-the shortcut start listening immediately. Repeat the global
+On first use, pick a **Live model** from the connected Core. If your
+ChatGPT connection offers GPT-6.1 Terra, Live suggests it with **Low**
+reasoning when supported. Otherwise choose a model from a connected
+provider or select **Use agent settings** to keep automatic routing.
+Only models that advertise reasoning show the effort picker.
+The selection applies to voice and typed requests in the Live panel.
+Ordinary chats and Magic Pointer retain their own settings.
+
+Click **Continue** if local models are missing. Select **Set up Live**
+to download them or **Skip** to keep your existing speech engine.
+Click **Start listening** or the microphone and allow microphone access
+when prompted. Setup never starts recording by itself. Subsequent
+invocations from the shortcut start listening once the choice is validated.
+
+Click the mascot in Live or use **Settings… → Sloppy Live** in the
+Companion menu bar to change the model. Mute before changing it, then
+click **Save for Live**. Choices are separate per local instance, account
+and agent. Refresh the list after connecting a new provider. If a saved
+model is missing when Live reopens, choose another before sending.
+
+Repeat the global
 shortcut in Companion to close Live. You can also use its menu or the orb's
 context menu, the cursor button in the Mac sidebar or **File → Open Sloppy Live**.
 Both apps must include Live support. Opening an ordinary external
@@ -74,8 +89,11 @@ Live uses the agent and local session selected in Companion. Allow Microphone
 for **Sloppy Desktop Companion** on first use. macOS remembers that decision.
 If you previously denied it, use **Microphone settings** in the panel and
 select **Try again** after changing access. While the white mic is active, every
-detected phrase, including ambient speech, can become a command. Pause about
-half a second to submit. You can keep talking while the agent works. A second
+detected phrase, including ambient speech, can become a command. Live waits for
+1.4 seconds of silence before sending. The ring in the microphone button
+resets when you resume speaking. To change the delay, mute Live and open
+**Settings… → Sloppy Live → Pause before sending**. Choose **Quick** for
+0.55 seconds or **Long pauses** for 2.5 seconds. You can keep talking while the agent works. A second
 phrase goes to the same session and can steer the run. The panel shows the
 recognized text, a level meter and selectable replies. There is no spoken
 reply. You can still type and press Return.
@@ -89,13 +107,18 @@ reply. You can still type and press Return.
   whisper.cpp with an installed Sloppy model when available. It works with
   Siri and Dictation turned off. Otherwise it uses on-device Apple Speech.
   Hover over the active microphone to check the engine.
+  The local Whisper path includes [Silero VAD 6.2](https://huggingface.co/ggml-org/whisper-vad/blob/9ffd54a1e1ee413ddf265af9913beaf518d1639b/ggml-silero-v6.2.0.bin).
+  It removes non-speech audio before decoding and skips turns with no speech.
+  The detector runs on this Mac and needs no separate download. It cannot
+  distinguish your voice from a nearby conversation or a video.
 - **Apple Speech** needs Speech Recognition access and may require
   [Dictation in Keyboard settings](https://support.apple.com/guide/mac-help/mh40584/mac).
   The error panel links to the relevant system setting. **Sloppy Core** is
   opt-in and sends voiced audio to Core's configured provider, which may be
   a cloud service. Mute before switching engines.
-- The window button can pin one visible window. Only changed snapshots are
-  attached to spoken turns. Click the sharing indicator to unpin. Closing Live
+- The window button can pin one visible window. Search by app or window
+  title, or scroll through the list. Hover over a row to see the full title.
+  Only changed snapshots are attached to spoken turns. Click the sharing indicator to unpin. Closing Live
   clears sharing. The separate computer tools keep their own permissions and can
   still request a screen capture. Sharing a window does not restrict tool access.
 
@@ -126,8 +149,10 @@ endpoint. Core still applies its tool policy and approval settings.
 The launch result is shown in Live. The agent doesn't receive a separate
 chat message for this shortcut.
 
-The shortcut currently covers Apple apps directly in `/System/Applications`
-identified by an exact app name in English or the transcription locale.
+The shortcut covers Apple apps in `/System/Applications` and the Apple app
+cryptex, including Safari. Use the exact app name in English or the
+transcription locale. Launching Safari does not require the Safari extension.
+Reading or controlling its tabs through the Safari bridge does.
 A shared window, running task, ambiguous name, uncertain classification,
 unavailable model or older Core uses the normal agent path, which can use
 cloud quota. A failed launch is never retried as a second agent request.

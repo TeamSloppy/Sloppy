@@ -1,11 +1,19 @@
 import Foundation
 import AVFoundation
+import CryptoKit
 import SloppyClientCore
 import Testing
 @testable import SloppyDesktopCompanion
 
 @MainActor
 struct LiveSpeechSetupTests {
+    @Test func includesPinnedSileroModel() throws {
+        let url = try #require(LiveLocalWhisper.voiceDetector)
+        let data = try Data(contentsOf: url)
+        let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        #expect(digest == "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987")
+    }
+
     @Test func disabledDictationIsIdentifiedByItsDomainAndCode() {
         let disabled = NSError(domain: "kLSRErrorDomain", code: 201)
         #expect(LiveSpeechIssue.identify(disabled) == .dictation)
@@ -55,6 +63,56 @@ struct LiveSpeechSetupTests {
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["SLOPPY_LIVE_RU_FIXTURE"] != nil))
+    func sustainedHumFollowedBySpeechUsesOneMicrophoneSession() async throws {
+        let path = try #require(ProcessInfo.processInfo.environment["SLOPPY_LIVE_RU_FIXTURE"])
+        let audio = try AVAudioFile(forReading: URL(fileURLWithPath: path))
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: audio.processingFormat, frameCapacity: AVAudioFrameCount(audio.length)))
+        try audio.read(into: buffer)
+        let channel = try #require(buffer.floatChannelData?[0])
+        let rate = buffer.format.sampleRate
+        let speech = Array(UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength)))
+        let hum = (0..<Int(rate * 2)).map { Float(0.016 * sin(2 * Double.pi * 160 * Double($0) / rate)) }
+        let engine = try #require(LiveLocalWhisper.installed())
+        let whisper = LiveLocalWhisper.Session(engine: engine, locale: "ru-RU")
+        let (stream, frames) = LiveMicrophone.Stream.makeStream()
+        let live = LiveVoiceSession()
+        defer { live.mute() }
+        var recognized: [String] = []
+        var submitted: [String] = []
+        live.start(.init(
+            open: { .init(rate: rate, stream: stream) },
+            close: { frames.finish(); whisper.stop() },
+            transcribe: { samples, rate in
+                let result = try await whisper.transcribe(samples, rate: rate)
+                try Task.checkCancellation()
+                recognized.append(result)
+                return result
+            },
+            submit: { submitted.append($0) },
+            allowLocalPreview: true,
+            prepareRecognition: { whisper.prepare() }
+        ))
+        for (index, input) in [hum, speech].enumerated() {
+            let samples = input + [Float](repeating: 0, count: Int(rate * 1.6))
+            let chunk = Int(rate / 50)
+            for offset in stride(from: 0, to: samples.count, by: chunk) {
+                frames.yield(Array(samples[offset..<min(offset + chunk, samples.count)]))
+            }
+            let deadline = ContinuousClock.now.advanced(by: .seconds(15))
+            while (recognized.count <= index || live.transcribing) && live.enabled && ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            try #require(live.error == nil && live.enabled)
+            if index == 0 {
+                try #require(recognized == [""])
+                #expect(live.transcript == nil && submitted.isEmpty)
+            }
+        }
+        #expect(submitted.count == 1)
+        #expect(submitted.first?.lowercased().components(separatedBy: "список открытых окон").count == 2)
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["SLOPPY_LIVE_RU_FIXTURE"] != nil))
     func transcribesRussianFixtureWithInstalledWhisper() async throws {
         let path = try #require(ProcessInfo.processInfo.environment["SLOPPY_LIVE_RU_FIXTURE"])
         let audio = try AVAudioFile(forReading: URL(fileURLWithPath: path))
@@ -64,6 +122,6 @@ struct LiveSpeechSetupTests {
         let samples = Array(UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength)))
         let whisper = try #require(LiveLocalWhisper.installed())
         let result = try await whisper.transcribe(samples, rate: buffer.format.sampleRate, locale: "ru-RU")
-        #expect(result.lowercased().contains("список открытых окон"))
+        #expect(result.lowercased().components(separatedBy: "список открытых окон").count == 2)
     }
 }

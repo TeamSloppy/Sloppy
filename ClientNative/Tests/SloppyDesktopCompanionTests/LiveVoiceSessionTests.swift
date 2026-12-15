@@ -15,7 +15,7 @@ struct LiveVoiceSessionTests {
 
         func phrase() {
             for _ in 0..<4 { frames.yield([Float](repeating: 0.3, count: 100)) }
-            for _ in 0..<8 { frames.yield([Float](repeating: 0, count: 100)) }
+            for _ in 0..<16 { frames.yield([Float](repeating: 0, count: 100)) }
         }
 
         func dependencies() -> LiveVoiceSession.Dependencies {
@@ -53,6 +53,26 @@ struct LiveVoiceSessionTests {
         #expect(!gate.speaking)
     }
 
+    @Test(arguments: [false, true])
+    func rejectedNoiseNeverSubmitsAndNextPhraseStillWorks(preview: Bool) async throws {
+        let input = Input()
+        var dependencies = input.dependencies()
+        dependencies.allowLocalPreview = preview
+        dependencies.transcribe = { _, _ in
+            input.transcriptions += 1
+            return input.transcriptions == 1 ? " \n" : "Да."
+        }
+        let live = LiveVoiceSession()
+        defer { live.mute() }
+        live.start(dependencies)
+        input.phrase()
+        try await wait { input.transcriptions == 1 && live.phase == .listening && !live.transcribing }
+        #expect(input.prompts.isEmpty && live.transcript == nil && live.error == nil)
+        input.phrase()
+        try await wait { input.prompts == ["Да."] }
+        #expect(live.enabled && live.transcript == "Да." && input.opens == 1)
+    }
+
     @Test func twoPhrasesOneActivationOrderedWhileFirstRecognitionIsPending() async throws {
         let input = Input()
         input.holdFirst = true
@@ -64,7 +84,7 @@ struct LiveVoiceSessionTests {
         try await wait { input.release != nil }
         for _ in 0..<4 { input.frames.yield([Float](repeating: 0.3, count: 100)) }
         try await wait { live.phase == .speaking && live.transcribing }
-        for _ in 0..<8 { input.frames.yield([Float](repeating: 0, count: 100)) }
+        for _ in 0..<16 { input.frames.yield([Float](repeating: 0, count: 100)) }
         input.release?.resume()
         try await wait { input.prompts.count == 2 }
         #expect(input.prompts == ["turn-1", "turn-2"])
@@ -106,9 +126,11 @@ struct LiveVoiceSessionTests {
         for _ in 0..<4 { input.frames.yield(word) }
         try await wait { preparations == 1 }
         #expect(input.transcriptions == 0)
-        for _ in 0..<3 { input.frames.yield(silence) }
-        try await wait { input.transcriptions == 1 }
+        for _ in 0..<11 { input.frames.yield(silence) }
+        try await wait { input.transcriptions == 1 && live.pauseProgress > 0.75 }
         #expect(input.prompts.isEmpty && live.transcript == nil)
+        input.frames.yield(word)
+        try await wait { live.pauseProgress == 0 }
         input.phrase()
         try await wait { !input.prompts.isEmpty }
         #expect(input.prompts == ["turn-2"])
@@ -168,7 +190,7 @@ struct LiveVoiceSessionTests {
     }
 
     @Test func firstCommandAfterIdleIsNotSplitAndPauseIsBounded() throws {
-        var gate = LiveSpeechGate(rate: 48000)
+        var gate = LiveSpeechGate(rate: 48000, mode: .fast)
         let silent = [Float](repeating: 0, count: 960)
         let voiced = [Float](repeating: 0.21, count: 960)
         for _ in 0..<1490 { _ = gate.ingest(silent) }
@@ -181,7 +203,7 @@ struct LiveVoiceSessionTests {
     }
 
     @Test func aShortPauseAndReturningSyllableRemainOneRequest() throws {
-        var gate = LiveSpeechGate(rate: 1000)
+        var gate = LiveSpeechGate(rate: 1000, mode: .fast)
         let word = [Float](repeating: 0.24, count: 20)
         let silence = [Float](repeating: 0, count: 20)
         for _ in 0..<12 { #expect(gate.ingest(word) == nil) }
@@ -190,6 +212,50 @@ struct LiveVoiceSessionTests {
         for _ in 0..<27 { #expect(gate.ingest(silence) == nil) }
         let result = gate.ingest(silence)
         #expect(result?.filter { $0 != 0 }.count == 22 * 20)
+    }
+
+    @Test(arguments: LiveSendMode.allCases)
+    func automaticPauseResetsOnContinuation(mode: LiveSendMode) {
+        var gate = LiveSpeechGate(rate: 1000, mode: mode)
+        let word = [Float](repeating: 0.24, count: 20)
+        let silence = [Float](repeating: 0, count: 20)
+        let frames = Int((mode.pause / 0.02).rounded(.up)) - 1
+        for _ in 0..<16 { #expect(gate.ingest(word) == nil) }
+        for _ in 0..<frames { #expect(gate.ingest(silence) == nil) }
+        #expect(gate.pauseProgress > 0.9)
+        #expect(gate.ingest(word) == nil)
+        #expect(gate.pauseProgress == 0)
+        for _ in 0..<frames { #expect(gate.ingest(silence) == nil) }
+        let utterance = gate.ingest(silence) ?? gate.ingest(silence)
+        #expect(utterance?.filter { $0 != 0 }.count == 17 * 20)
+        #expect(!gate.speaking && gate.pauseProgress == 0)
+    }
+
+    @Test(arguments: [false, true])
+    func continuousSpeechCrossesRecordingLimitWithoutAnEarlyMessage(continues: Bool) async throws {
+        let input = Input()
+        let live = LiveVoiceSession()
+        defer { live.mute() }
+        live.start(input.dependencies())
+        let word = [Float](repeating: 0.3, count: 250)
+        let silence = [Float](repeating: 0, count: 250)
+        for _ in 0..<121 { input.frames.yield(word) }
+        try await wait { input.transcriptions == 1 && !live.transcribing }
+        #expect(input.prompts.isEmpty && live.transcript == nil && live.phase == .speaking)
+        if continues { input.frames.yield(word) }
+        for _ in 0..<6 { input.frames.yield(silence) }
+        try await wait { !input.prompts.isEmpty }
+        #expect(input.prompts == [continues ? "turn-1 turn-2" : "turn-1"])
+    }
+
+    @Test func pausePreferenceSurvivesRelaunch() throws {
+        let suite = "LivePause.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = DesktopCompanionModel(defaults: defaults)
+        #expect(model.liveSendMode.pause == 1.4)
+        model.liveSendMode = .longPause
+        #expect(DesktopCompanionModel(defaults: defaults).liveSendMode.pause == 2.5)
     }
 
     @Test func unchangedWindowSkipsPayloadButChangesAndMovesInvalidateIt() throws {

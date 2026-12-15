@@ -165,7 +165,7 @@ final class DesktopCompanionDelegate: NSObject, NSApplicationDelegate {
                 ]))
             }
         ))
-        for i in 0..<24 {
+        for i in 0..<42 {
             frames.yield([Float](repeating: i < 10 ? 0.2 : 0, count: 50))
         }
     }

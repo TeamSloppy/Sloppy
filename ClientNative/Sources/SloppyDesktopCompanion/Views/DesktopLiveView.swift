@@ -18,11 +18,16 @@ struct DesktopLiveView: View {
     var body: some View {
         VStack(spacing: 8) {
             HStack(spacing: 8) {
-                AgentBotAvatar(agentID: selectedAgent?.id ?? "sloppy-live", size: 32,
-                               paletteID: selectedAgent == nil ? "amber" : selectedAgent?.pet?.visual?.paletteId,
-                               emotion: needsInput ? .needsInput : model.canStop ? .working : .idle,
-                               isAnimated: model.canStop)
-                    .help("Sloppy Live · " + agent)
+                Button { model.onLiveSettingsRequested?() } label: {
+                    AgentBotAvatar(agentID: selectedAgent?.id ?? "sloppy-live", size: 32,
+                                   paletteID: selectedAgent == nil ? "amber" : selectedAgent?.pet?.visual?.paletteId,
+                                   emotion: needsInput ? .needsInput : model.canStop ? .working : .idle,
+                                   isAnimated: model.canStop)
+                }
+                .buttonStyle(.plain)
+                .help("Live settings · " + agent + " · " + model.liveModels.title)
+                .accessibilityLabel("Live settings")
+                .accessibilityIdentifier("live.settings")
                 if model.canStop || model.isStopping {
                     Text(needsInput ? "Waiting for you" : model.status)
                         .lineLimit(1).font(.system(size: 14, weight: .medium))
@@ -47,7 +52,7 @@ struct DesktopLiveView: View {
                 } else if !needsInput && !model.isStopping {
                     LiveWindowPicker(model: model)
                     microphone
-                        .disabled(model.liveSetup.running)
+                        .disabled(model.liveSetup.running || model.needsLiveModel)
                 }
                 if model.canStop || model.isStopping {
                     control("Stop agent", "stop.fill", "live.stop") { Task { await model.stop() } }
@@ -58,34 +63,46 @@ struct DesktopLiveView: View {
             }
             .padding(.leading, 8).padding(.trailing, 6)
             .frame(width: model.canStop && !needsInput ? 366 : 436, height: 48)
-            .background(Color(white: 0.095), in: Capsule())
+            .background {
+                Capsule().fill(Color(white: 0.095))
+                if (model.isSending || model.isWorking) && !needsInput && !model.isStopping {
+                    LiveWorkingGlow(color: AgentBotIdentity.palette(
+                        for: selectedAgent?.id ?? "sloppy-live",
+                        paletteID: selectedAgent == nil ? "amber" : selectedAgent?.pet?.visual?.paletteId
+                    ).bodyColor)
+                }
+            }
             .overlay(Capsule().strokeBorder(.white.opacity(0.18), lineWidth: 1))
+            .clipShape(Capsule())
             .foregroundStyle(.white)
 
             if let window = model.liveWindow {
                 Button { model.liveWindow = nil } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "macwindow")
-                        Text("Sharing " + window.name).lineLimit(1)
+                        Text("Sharing " + window.sharingLabel).lineLimit(1).truncationMode(.middle)
                         Image(systemName: "xmark")
                     }
                     .font(.system(size: 12, weight: .medium))
                     .padding(.horizontal, 12).padding(.vertical, 6)
                     .background(Color(white: 0.13), in: Capsule())
+                    .frame(maxWidth: 412)
                 }
-                .buttonStyle(.plain).help("Stop sharing " + window.title)
+                .buttonStyle(.plain).help("Stop sharing " + window.sharingLabel)
+                .accessibilityLabel("Stop sharing " + window.sharingLabel)
             }
             if let text = model.liveVoice.transcript, !needsInput {
-                Label(text, systemImage: "waveform")
-                    .font(.system(size: 13, weight: .medium)).lineLimit(2)
-                    .padding(.horizontal, 14).padding(.vertical, 8)
-                    .frame(maxWidth: 412)
-                    .background(Color(white: 0.13), in: RoundedRectangle(cornerRadius: 16))
-                    .foregroundStyle(.white)
-                    .accessibilityIdentifier("live.transcript")
+                LiveTranscriptView(text: text)
             }
             if needsInput {
                 DesktopResponseView(model: model, requestsOnly: true)
+            } else if model.needsLiveModel {
+                LiveModelPicker(model: model, onboarding: true)
+                    .padding(18)
+                    .frame(width: 436, alignment: .leading)
+                    .background(Color(white: 0.11), in: RoundedRectangle(cornerRadius: 22))
+                    .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(.white.opacity(0.15)))
+                    .foregroundStyle(.white)
             } else if model.offersLiveSetup || model.liveSetup.running {
                 LiveSetupView(model: model, compact: true)
                     .padding(18)
@@ -101,6 +118,7 @@ struct DesktopLiveView: View {
         }
         .padding(8)
         .fixedSize()
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { resize($0) }
         .environment(\.colorScheme, .dark)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: model.canStop)
         .onChange(of: model.liveFocusID) { _, _ in focused = !model.canStop }
@@ -112,7 +130,8 @@ struct DesktopLiveView: View {
 
     private var microphone: some View {
         let voice = model.liveVoice
-        let title = voice.enabled ? "Mute Live · " + model.liveSpeechEngine.title : "Listen and send automatically"
+        let title = voice.enabled ? "Mute Live · " + model.liveSpeechEngine.title
+            : "Listen and send automatically"
         return Button(action: model.toggleLiveMicrophone) {
             HStack(spacing: 5) {
                 Image(systemName: voice.enabled ? "mic.fill" : "mic.slash")
@@ -120,6 +139,15 @@ struct DesktopLiveView: View {
                 if voice.enabled {
                     if voice.phase == .starting || voice.transcribing {
                         ProgressView().controlSize(.mini).tint(.black)
+                    } else if voice.pauseProgress > 0 {
+                        ZStack {
+                            Circle().stroke(.black.opacity(0.16), lineWidth: 2)
+                            Circle().trim(from: 0, to: voice.pauseProgress)
+                                .stroke(.black, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                                .rotationEffect(.degrees(-90))
+                        }
+                        .frame(width: 16, height: 16)
+                        .frame(width: 18, height: 22)
                     } else {
                         HStack(spacing: 2) {
                             ForEach(0..<5, id: \.self) { i in
@@ -141,7 +169,7 @@ struct DesktopLiveView: View {
         .buttonStyle(.plain)
         .help(title)
         .accessibilityLabel(title)
-        .accessibilityValue(voice.enabled ? "Listening" : "Muted")
+        .accessibilityValue(voice.pauseProgress > 0 ? "Waiting for more speech" : (voice.enabled ? "Listening" : "Muted"))
         .accessibilityIdentifier("live.microphone")
     }
 
@@ -195,5 +223,60 @@ struct DesktopLiveView: View {
                 .frame(width: 30, height: 30).contentShape(Circle())
         }
         .buttonStyle(.plain).help(title).accessibilityLabel(title).accessibilityIdentifier(id)
+    }
+}
+
+private struct LiveWorkingGlow: View {
+    let color: Color
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 20, paused: reduceMotion)) { context in
+            let pulse = reduceMotion ? 0 : sin(context.date.timeIntervalSinceReferenceDate * 2.4)
+            Capsule().fill(RadialGradient(
+                colors: [color.opacity(0.35 + pulse * 0.08), color.opacity(0.14), color.opacity(0.0)],
+                center: UnitPoint(x: 0.13 + pulse * 0.035, y: 0.5),
+                startRadius: 3, endRadius: 133 + pulse * 12
+            ))
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+struct LiveTranscriptView: View {
+    let text: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "waveform").padding(.top, 1).accessibilityHidden(true)
+            ViewThatFits(in: .vertical) {
+                contents
+                ScrollView {
+                    contents
+                }
+                .id(text)
+                .scrollIndicators(.visible)
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(height: 144)
+            }
+            .frame(maxHeight: 144)
+        }
+        .font(.system(size: 13, weight: .medium))
+        .padding(.horizontal, 14).padding(.vertical, 8)
+        // The parent uses its ideal size. Give wrapping a definite width
+        // before reporting the measured height to the floating panel.
+        .frame(width: 412, alignment: .leading)
+        .background(Color(white: 0.13), in: RoundedRectangle(cornerRadius: 16))
+        .foregroundStyle(.white)
+        .accessibilityIdentifier("live.transcript")
+    }
+
+    private var contents: some View {
+        Text(verbatim: text)
+            .lineLimit(nil)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .textSelection(.enabled)
     }
 }

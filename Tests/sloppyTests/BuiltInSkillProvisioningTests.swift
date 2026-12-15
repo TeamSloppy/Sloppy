@@ -135,16 +135,14 @@ func builtInSkillsBackfillIsIdempotentForExistingAgents() throws {
         BuiltInSkillCatalog.deepResearchID,
         BuiltInSkillCatalog.sitePublishingID
     ])))
-    #expect(installed.filter {
-        $0.owner == "sloppy"
-            && $0.id != BuiltInSkillCatalog.workflowID
-            && $0.id != BuiltInSkillCatalog.deepResearchID
-            && $0.id != BuiltInSkillCatalog.sitePublishingID
-            && $0.id != BuiltInSkillCatalog.a2uiID
-    }.allSatisfy { $0.userInvocable == false })
-    #expect(installed.first { $0.id == BuiltInSkillCatalog.workflowID }?.userInvocable == true)
-    #expect(installed.first { $0.id == BuiltInSkillCatalog.deepResearchID }?.userInvocable == true)
-    #expect(installed.first { $0.id == BuiltInSkillCatalog.sitePublishingID }?.userInvocable == true)
+    let invocable = installed.filter { $0.owner == "sloppy" && $0.userInvocable }
+    #expect(Set(invocable.map(\.id)) == [
+        BuiltInSkillCatalog.workflowID,
+        BuiltInSkillCatalog.deepResearchID,
+        BuiltInSkillCatalog.sitePublishingID,
+        BuiltInSkillCatalog.a2uiID,
+        "sloppy/ui-plugin-authoring"
+    ])
     #expect(FileManager.default.fileExists(atPath: agentsRootURL
         .appendingPathComponent("existing-agent", isDirectory: true)
         .appendingPathComponent("skills", isDirectory: true)

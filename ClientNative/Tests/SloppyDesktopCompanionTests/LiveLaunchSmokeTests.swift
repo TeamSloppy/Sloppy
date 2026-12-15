@@ -76,7 +76,7 @@ struct LiveLaunchSmokeTests {
         try audio.read(into: buffer)
         let channel = try #require(buffer.floatChannelData?[0])
         let rate = buffer.format.sampleRate
-        let samples = Array(UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength))) + [Float](repeating: 0, count: Int(rate))
+        let samples = Array(UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength))) + [Float](repeating: 0, count: Int(rate * 1.6))
         let engine = try #require(LiveLocalWhisper.installed())
         let whisper = LiveLocalWhisper.Session(engine: engine, locale: "ru-RU")
         let (stream, frames) = LiveMicrophone.Stream.makeStream()

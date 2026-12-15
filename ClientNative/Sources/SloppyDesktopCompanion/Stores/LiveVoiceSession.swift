@@ -9,6 +9,7 @@ final class LiveVoiceSession {
     private(set) var transcribing = false
     private(set) var level: Double = 0
     private(set) var transcript: String?
+    private(set) var pauseProgress: Double = 0
     private(set) var error: String?
     private(set) var issue: LiveSpeechIssue?
     var enabled: Bool { phase != .muted }
@@ -20,11 +21,13 @@ final class LiveVoiceSession {
         var submit: (String) async throws -> Void
         var allowLocalPreview = false
         var prepareRecognition: () -> Void = {}
+        var sendMode: LiveSendMode = .conversational
     }
 
     private struct Turn {
         let samples: [Float]
         let preview: Task<String, Error>?
+        let isFinal: Bool
     }
 
     @ObservationIgnored private var capture: Task<Void, Never>?
@@ -47,18 +50,21 @@ final class LiveVoiceSession {
                 let input = try await dependencies.open()
                 guard self?.generation == token, !Task.isCancelled else { dependencies.close(); return }
                 self?.phase = .listening
-                var gate = LiveSpeechGate(rate: input.rate)
+                var gate = LiveSpeechGate(rate: input.rate, mode: dependencies.sendMode)
                 // Never accumulate an unbounded backlog of stale desktop instructions.
                 let (turns, output) = AsyncStream<Turn>.makeStream(bufferingPolicy: .bufferingOldest(2))
                 var preview: Task<String, Error>?
                 defer { preview?.cancel(); output.finish() }
                 self?.delivery = Task { [weak self] in
                     do {
+                        var parts: [String] = []
                         for await turn in turns {
                             guard self?.generation == token, !Task.isCancelled else { turn.preview?.cancel(); return }
                             self?.transcribing = true
                             let result: String
-                            if let task = turn.preview {
+                            if turn.samples.isEmpty {
+                                result = ""
+                            } else if let task = turn.preview {
                                 result = try await withTaskCancellationHandler {
                                     try await task.value
                                 } onCancel: { task.cancel() }
@@ -68,9 +74,12 @@ final class LiveVoiceSession {
                             let text = result.trimmingCharacters(in: .whitespacesAndNewlines)
                             guard self?.generation == token, !Task.isCancelled else { return }
                             self?.transcribing = false
-                            guard !text.isEmpty else { continue }
-                            self?.transcript = text
-                            try await dependencies.submit(text)
+                            if !text.isEmpty { parts.append(text) }
+                            guard turn.isFinal, !parts.isEmpty else { continue }
+                            let message = parts.joined(separator: " ")
+                            parts.removeAll()
+                            self?.transcript = message
+                            try await dependencies.submit(message)
                         }
                     } catch { self?.fail(error, token: token) }
                 }
@@ -78,7 +87,9 @@ final class LiveVoiceSession {
                     guard self?.generation == token, !Task.isCancelled else { return }
                     let wasSpeaking = gate.speaking
                     if let utterance = gate.ingest(chunk) {
-                        guard case .enqueued = output.yield(Turn(samples: utterance, preview: preview)) else {
+                        if gate.speaking { preview?.cancel() }
+                        let turn = Turn(samples: utterance, preview: gate.speaking ? nil : preview, isFinal: !gate.speaking)
+                        guard case .enqueued = output.yield(turn) else {
                             throw LiveSpeechError.overloaded
                         }
                         preview = nil
@@ -94,6 +105,10 @@ final class LiveVoiceSession {
                     }
                     if let self {
                         if abs(level - gate.meter) > 0.01 { level = gate.meter }
+                        let progress = gate.pauseProgress
+                        if (progress == 0 && pauseProgress != 0) || abs(progress - pauseProgress) >= 0.025 {
+                            pauseProgress = progress
+                        }
                         let next: Phase = gate.speaking ? .speaking : .listening
                         if phase != next { phase = next }
                     }
@@ -107,6 +122,7 @@ final class LiveVoiceSession {
         generation = UUID()
         capture?.cancel()
         delivery?.cancel()
+        pauseProgress = 0
         closeInput?()
         closeInput = nil
         capture = nil

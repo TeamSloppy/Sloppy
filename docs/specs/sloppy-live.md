@@ -138,7 +138,7 @@ launched with the preview flag. Use a distance-dependent cursor arrival time
 and a straight A-to-B path with a stable tip.
 
 
-The speech boundary uses 550 ms of quiet after sustained speech. When the
+The default speech boundary uses 1.4 seconds of quiet after speech. When the
 user pins a window, cap the longest side at 1280 pixels, compare geometry
 and a digest of its PNG, and only advance the cache after an accepted post.
 One microphone stream feeds bounded recognition and submission queues. No
@@ -276,3 +276,88 @@ client. The network test fetched one KiB at a nonzero offset from each
 pinned source. Fixture tests cover a clean profile, failed verification,
 resume, cancellation and repeated setup. A full multi-gigabyte download
 on a new Mac and an Intel launch remain separate checks.
+
+### Live model selection and initial setup
+
+In the December 15 Yadev run, two adjacent voice segments triggered separate
+automatic routes. The first timed out to Sol, the second selected Terra.
+There was no explicit reasoning effort. A later computer.open_app request
+used the exact name Codex, while the installed application's display name
+was ChatGPT and its bundle identifier was com.openai.codex.
+
+Use the current Core's routable model catalog for Live. Offer the connected
+Terra OAuth model with low effort when available. Otherwise require a choice,
+including the option to follow the agent. Verify a saved choice against the
+catalog on reopening. Do not silently substitute another model when a saved
+one is missing. Scope the preference per instance, account and agent. Apply
+it to Live requests only, including typed commands in the panel. Keep speech
+recognition and quick local launches independent. Show setup before starting
+the microphone, even on Macs with both local helpers. Resolve an installed
+app by an exact scheme only when its bundle identifier also declares the
+same suffix. Never open a URL or match partial names.
+
+### Silence triggering unintended commands
+
+Reproduced on December 15 with the installed multilingual Q5 Whisper
+model and synthetic Russian-mode audio. A two-second 160 Hz hum at 0.016
+peak amplitude and broadband noise both cleared the volume threshold.
+The decoder emitted unsolicited subtitle credits. The same issue can
+affect the speculative decode before the end of a phrase.
+
+Run the bundled Silero VAD in whisper.cpp before decoding either path.
+Silence, fan noise, hiss, a tap, a chime and a hum must not produce a
+message, tool call or transcript. Keep listening for the next command.
+Retain short responses and speech with a conversational pause. Match
+on audio activity only, with no text blacklist. Include the model and
+license in the application so existing installations work offline.
+
+### Pauses inside a spoken request
+
+A 550 ms gap previously committed the first half of a sentence even if
+speech resumed a moment later. With the new default, a one-second pause
+must not trigger submission, even when the local preview is already done.
+The next syllable resets the timer. All modes send automatically after
+0.55, 1.4 or 2.5 seconds of silence. Discard unsent speech on mute. Reaching the
+30-second audio bound in continuous speech alone must not trigger an action.
+Keep the separate Magic Pointer end-of-turn settings unchanged.
+
+Tested the 1.4-second default with a one-second pause inserted into the
+Russian fixture. The 512-frame short context produced a repeated sentence
+in the standalone decoder. The 768-frame context produced one sentence
+for the same file. Check both the count of submissions and the occurrence
+count of the fixture's target words. The preview starts after 180 ms of
+silence and is cancelled on continued speech. Local actions and agent
+messages both wait for the full selected pause.
+
+### Live window picker sizing
+
+A popover initially sized around the loading spinner left only part of
+the first row visible once ScreenCaptureKit returned. With many windows,
+the last row must be reachable by scrolling. Reserve the same list viewport
+while loading, showing results, searching and handling errors. Identify
+windows by app and title, preserve window identity when filtering, provide
+a useful label when the title is absent and show the selected window in
+Live. Listing windows must not capture unselected window images.
+
+### Live activity and transcript
+
+During submission or work, show a subdued glow in the mascot's color
+inside the existing capsule. Keep it still with Reduce Motion and remove
+it when the agent stops or needs input. Spoken text must wrap beyond two
+lines. Cap the transcript viewport at 144 points and allow scrolling to
+the end of longer requests. Notify the floating panel when content changes
+its fitted size so the panel stays attached to the same screen edge.
+
+### Opening Safari from Live
+
+In a desktop session, both Safari and com.apple.Safari produced
+desktop_app_open_failed. On this Mac /Applications/Safari.app is a
+symlink to the Apple app cryptex. After canonicalization the parent is
+outside the launcher's ordinary application roots. The local intent
+classifier also missed Safari because it only enumerated /System/Applications.
+
+Check that the installed Safari resolves by exact name and bundle ID
+to a single application. Include system apps in the Apple app cryptex
+in local app identification. Preserve the existing restrictions on paths,
+URLs, ambiguous applications and symlinks to untrusted directories.
+Opening an app must not require either browser bridge.

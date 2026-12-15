@@ -8,6 +8,38 @@ struct LiveWindow: Identifiable, Equatable {
     let pid: pid_t
     let name: String
     let title: String
+    private(set) var number: Int?
+
+    private var caption: String {
+        let value = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty || value == name ? "Untitled window" : value
+    }
+
+    var displayTitle: String {
+        guard let number else { return caption }
+        return "\(caption) (\(number))"
+    }
+
+    var sharingLabel: String { name + " · " + displayTitle }
+
+    // Number only indistinguishable windows, before filtering the list.
+    static func labeled(_ windows: [Self]) -> [Self] {
+        let groups = Dictionary(grouping: windows, by: { [$0.name, $0.caption] })
+        var counts: [[String]: Int] = [:]
+        return windows.map { window in
+            let key = [window.name, window.caption]
+            guard let group = groups[key], group.count > 1 else { return window }
+            var result = window
+            counts[key, default: 0] += 1
+            result.number = counts[key]
+            return result
+        }
+    }
+
+    func matches(_ query: String) -> Bool {
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty || name.localizedStandardContains(text) || displayTitle.localizedStandardContains(text)
+    }
 }
 
 /// Cache only a digest. A moved window needs a new origin even if every

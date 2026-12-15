@@ -2,7 +2,7 @@ import Foundation
 import SloppyClientCore
 
 enum LiveSpeechIssue: LocalizedError, Equatable {
-    case microphone, speechPermission, dictation, language, whisper
+    case microphone, speechPermission, dictation, language, whisper, voiceDetector
 
     static func identify(_ error: Error) -> Self? {
         if let issue = error as? Self { return issue }
@@ -20,6 +20,7 @@ enum LiveSpeechIssue: LocalizedError, Equatable {
         case .dictation: "Apple Dictation is off. Turn on Dictation in Keyboard settings or choose another speech engine in Companion."
         case .language: "On-device Apple Speech is unavailable for this language. Choose another language or transcription provider in Companion."
         case .whisper: "Local Whisper could not transcribe this phrase. Check the installed model or choose another speech engine in Companion."
+        case .voiceDetector: "The local speech detector is missing. Reinstall Sloppy Desktop Companion or choose another speech engine."
         }
     }
 
@@ -36,7 +37,7 @@ enum LiveSpeechIssue: LocalizedError, Equatable {
         case .dictation:
             page = "com.apple.Keyboard-Settings.extension"
             label = "Keyboard settings"
-        case .language, .whisper:
+        case .language, .whisper, .voiceDetector:
             return nil
         }
         guard let url = URL(string: "x-apple.systempreferences:" + page) else { return nil }

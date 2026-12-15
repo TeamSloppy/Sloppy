@@ -8,16 +8,17 @@ struct LiveAppCandidate: Equatable, Sendable {
 
     static func resolve(_ text: String, locale: String) -> Self? {
         guard text.utf8.count <= 512, !text.contains("<|"), !text.contains("|>") else { return nil }
-        let directory = URL(fileURLWithPath: "/System/Applications", isDirectory: true)
         let language = Locale.Language(identifier: locale)
-        guard let apps = try? FileManager.default.contentsOfDirectory(at: directory,
-            includingPropertiesForKeys: nil, options: .skipsHiddenFiles) else { return nil }
+        let apps = DesktopApplicationLauncher.systemApplicationDirectories.flatMap { directory in
+            let root = URL(fileURLWithPath: directory, isDirectory: true).resolvingSymlinksInPath()
+            return DesktopApplicationLauncher.entries(in: root).filter { $0.pathExtension == "app" }
+        }
         func isPartOfName(_ character: Character?) -> Bool {
             guard let character else { return false }
             return character.isLetter || character.isNumber || character == "_"
         }
         var matches: [Self] = []
-        for url in apps where url.pathExtension == "app" {
+        for url in apps {
             guard let bundle = Bundle(url: url), let id = bundle.bundleIdentifier,
                   id.hasPrefix("com.apple.") else { continue }
             let name = url.deletingPathExtension().lastPathComponent

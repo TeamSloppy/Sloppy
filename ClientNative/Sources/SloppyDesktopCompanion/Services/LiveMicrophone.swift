@@ -82,23 +82,52 @@ enum LiveSpeechError: LocalizedError {
     }
 }
 
+enum LiveSendMode: String, CaseIterable {
+    case fast, conversational, longPause
+
+    var pause: TimeInterval {
+        switch self {
+        case .fast: 0.55
+        case .conversational: 1.4
+        case .longPause: 2.5
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .fast: "Quick · 0.55 s"
+        case .conversational: "Conversational · 1.4 s"
+        case .longPause: "Long pauses · 2.5 s"
+        }
+    }
+}
+
 /// Keep only a short pre-roll during silence. The activity meter is shared
 /// with Magic Pointer, so neither activation nor a short sound sends a prompt.
 struct LiveSpeechGate {
     let rate: Double
-    private static let pause = 0.55
-    private var activity = MagicPointerVoiceActivity(silenceDuration: Self.pause, maximumDuration: .infinity)
+    private let mode: LiveSendMode
+    private var activity: MagicPointerVoiceActivity
     private var elapsed: Double = 0
     private var samples: [Float] = []
     private(set) var meter: Double = 0
+    private var lastCut: TimeInterval?
     var speaking: Bool { activity.firstSpeechAt != nil }
+    var pauseProgress: Double {
+        guard let last = activity.lastVoiceAt, elapsed - last >= 0.18 else { return 0 }
+        return min(1, (elapsed - last) / mode.pause)
+    }
     // Only the on-device recognizer may work ahead of the actual turn boundary.
     var pendingSpeech: [Float]? {
-        guard let last = activity.lastVoiceAt, elapsed - last >= 0.18 else { return nil }
+        guard pauseProgress > 0, activity.lastVoiceAt != lastCut else { return nil }
         return samples
     }
 
-    init(rate: Double) { self.rate = rate }
+    init(rate: Double, mode: LiveSendMode = .conversational) {
+        self.rate = rate
+        self.mode = mode
+        activity = MagicPointerVoiceActivity(silenceDuration: mode.pause, maximumDuration: .infinity)
+    }
 
     mutating func ingest(_ input: [Float]) -> [Float]? {
         guard !input.isEmpty else { return nil }
@@ -114,12 +143,19 @@ struct LiveSpeechGate {
             let keep = Int(rate * 0.45)
             if samples.count > keep { samples.removeFirst(samples.count - keep) }
         }
-        // Count the duration limit from speech onset. An idle microphone
-        // must never cut the next command in half at the 30-second mark.
-        let atLimit = activity.firstSpeechAt.map { elapsed - $0 >= 30 } ?? false
-        guard boundary != .recording || atLimit else { return nil }
-        let result = speaking ? samples : nil
-        activity = MagicPointerVoiceActivity(silenceDuration: Self.pause, maximumDuration: .infinity)
+        // A 30-second audio slice can end mid-sentence. Keep tracking
+        // speech across slices and only finish after the full quiet period.
+        if boundary == .recording {
+            guard let start = lastCut ?? activity.firstSpeechAt, elapsed - start >= 30,
+                  activity.lastVoiceAt == elapsed else { return nil }
+            lastCut = elapsed
+            defer { samples = [] }
+            return samples
+        }
+        // An empty final slice closes a turn that ended exactly at a cut.
+        let result = activity.lastVoiceAt == lastCut ? [] : samples
+        lastCut = nil
+        activity = MagicPointerVoiceActivity(silenceDuration: mode.pause, maximumDuration: .infinity)
         elapsed = 0
         samples = []
         return result

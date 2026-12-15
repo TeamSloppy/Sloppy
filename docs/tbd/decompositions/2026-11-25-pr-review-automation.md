@@ -11,9 +11,9 @@
 
 ## Что уже есть
 
-- Core умеет [переоткрывать и привязывать чат к PR](../../../Sources/sloppy/CoreService+CodeReviewSessions.swift) и [запускать workflow из проектной автоматизации](../../../Sources/sloppy/CoreService+Automations.swift). [Ручная отправка замечаний агенту](../../../ClientNative/Sources/SloppyClientCore/CodeReviewWorkspace.swift) даёт готовый путь передачи контекста и подтверждения приёма сообщения.
-- GitHub-провайдер [читает свои PR, запросы на ревью и три вида комментариев](../../../Sources/sloppy/CodeReview/GitHubCodeReviewProvider.swift). [Существующий webhook GitHub Task Sync](../../../Sources/sloppy/CoreService+TaskSync.swift) отвечает за синхронизацию задач. Обработка событий PR описана в [прежнем плане Automations](../../superpowers/plans/2026-06-28-automations.md#task-4-add-cron-webhook-and-github-trigger-ingestion).
-- Контракт [`SourceControlProvider`](../../../Sources/PluginSDK/SourceControlProvider.swift) сейчас покрывает репозитории, рабочие деревья и диффы. В Node-плагинах вызовы идут через [`NodeSourceControlProvider`](../../../Sources/sloppy/SourceControl/NodeSourceControlProvider.swift).
+- Core умеет [переоткрывать и привязывать чат к PR](https://github.com/TeamSloppy/Sloppy/blob/main/Sources/sloppy/CoreService+CodeReviewSessions.swift) и [запускать workflow из проектной автоматизации](https://github.com/TeamSloppy/Sloppy/blob/main/Sources/sloppy/CoreService+Automations.swift). [Ручная отправка замечаний агенту](https://github.com/TeamSloppy/Sloppy/blob/main/ClientNative/Sources/SloppyClientCore/CodeReviewWorkspace.swift) даёт готовый путь передачи контекста и подтверждения приёма сообщения.
+- GitHub-провайдер [читает свои PR, запросы на ревью и три вида комментариев](https://github.com/TeamSloppy/Sloppy/blob/main/Sources/sloppy/CodeReview/GitHubCodeReviewProvider.swift). [Существующий webhook GitHub Task Sync](https://github.com/TeamSloppy/Sloppy/blob/main/Sources/sloppy/CoreService+TaskSync.swift) отвечает за синхронизацию задач. Обработка событий PR описана в [прежнем плане Automations](../../superpowers/plans/2026-06-28-automations.md#task-4-add-cron-webhook-and-github-trigger-ingestion).
+- Контракт [`SourceControlProvider`](https://github.com/TeamSloppy/Sloppy/blob/main/Sources/PluginSDK/SourceControlProvider.swift) сейчас покрывает репозитории, рабочие деревья и диффы. В Node-плагинах вызовы идут через [`NodeSourceControlProvider`](https://github.com/TeamSloppy/Sloppy/blob/main/Sources/sloppy/SourceControl/NodeSourceControlProvider.swift).
 - Установленный `arcadia-code-review` уже читает свои PR, дифф и комментарии. Его каталог в рабочей копии `SloppyPlugins` пока не отслеживается Git. При переносе нужной логики в `arcadia-source-control` нужно сверить её с установленной версией и сохранить соседние изменения.
 
 ## Граница Core и плагина
@@ -47,7 +47,7 @@ Core вызывает операции по capability. Для старых пл
 
 ### 1. Контракт Source Control
 
-- Добавить общие Swift-модели, capabilities и операции [`SourceControlProvider`](../../../Sources/PluginSDK/SourceControlProvider.swift). Прокинуть их через Node JSON-RPC (`source_control.*` для v2) и проверить Swift-обёртку. Использовать дефолтный `unsupportedOperation` для провайдеров без поддержки. Описать контракт в [руководстве по плагинам](../../guides/plugins.md#source-control-plugins).
+- Добавить общие Swift-модели, capabilities и операции [`SourceControlProvider`](https://github.com/TeamSloppy/Sloppy/blob/main/Sources/PluginSDK/SourceControlProvider.swift). Прокинуть их через Node JSON-RPC (`source_control.*` для v2) и проверить Swift-обёртку. Использовать дефолтный `unsupportedOperation` для провайдеров без поддержки. Описать контракт в [руководстве по плагинам](../../guides/plugins.md#source-control-plugins).
 - Проверить на тестовом плагине сериализацию, прохождение ошибок, сохранение непрозрачного курсора, распознавание неполной страницы и загрузку старых провайдеров. Формат события и курсора не зависит от Arc, Arcanum или GitHub.
 
 ### 2. Передача события в чат

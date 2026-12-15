@@ -8,6 +8,17 @@ struct DesktopCompanionSettingsView: View {
     var body: some View {
         Form {
             Section("Sloppy Live") {
+                LiveModelPicker(model: model)
+                Picker("Pause before sending", selection: $model.liveSendMode) {
+                    ForEach(LiveSendMode.allCases, id: \.self) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }
+                .disabled(model.liveVoice.enabled)
+                .accessibilityIdentifier("live.send-mode")
+                Text("The pause starts over when you speak again. Mute Live to change this setting.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 LiveSetupView(model: model)
                 if model.liveSetup.ready && model.liveSpeechPreference != .automatic {
                     Button("Use local Whisper") { model.liveSpeechPreference = .automatic }

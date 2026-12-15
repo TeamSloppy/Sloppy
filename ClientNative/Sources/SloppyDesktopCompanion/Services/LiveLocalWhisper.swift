@@ -6,6 +6,15 @@ struct LiveLocalWhisper: Equatable, Sendable {
     let executable: URL
     let model: URL
 
+    static var voiceDetector: URL? {
+        #if SWIFT_PACKAGE
+        let bundle = Bundle.module
+        #else
+        let bundle = Bundle.main
+        #endif
+        return bundle.url(forResource: "ggml-silero-v6.2.0", withExtension: "bin", subdirectory: "Resources")
+    }
+
     static func installed(
         home: URL = FileManager.default.homeDirectoryForCurrentUser,
         binaries: [String] = [LiveRuntime.executable("whisper-cli")?.path].compactMap { $0 }
@@ -71,13 +80,23 @@ struct LiveLocalWhisper: Equatable, Sendable {
         private let output = Pipe()
 
         init(engine: LiveLocalWhisper, locale: String, shortContext: Bool) throws {
+            guard let detector = LiveLocalWhisper.voiceDetector else { throw LiveSpeechIssue.voiceDetector }
             let language = Locale(identifier: locale).language.languageCode?.identifier ?? "auto"
             process.executableURL = engine.executable
-            process.arguments = ["-m", engine.model.path, "-l", language, "-np", "-nt", "-sns", "-f", "-", "-otxt", "-of", "-"]
-            // Keep headroom beyond the end of short requests. A smaller window
-            // can produce repeated segments. Long audio keeps the full context.
+            // The mic level only schedules work. Silero decides whether the
+            // audio contains speech before Whisper can produce any text.
+            // Keep short replies and consonants, without duplicating samples
+            // when concatenating speech across a pause.
+            process.arguments = [
+                "-m", engine.model.path, "-l", language, "-np", "-nt", "-sns", "-f", "-", "-otxt", "-of", "-",
+                "--vad", "--vad-model", detector.path, "--vad-threshold", "0.55",
+                "--vad-min-speech-duration-ms", "140", "--vad-min-silence-duration-ms", "450",
+                "--vad-speech-pad-ms", "160", "--vad-samples-overlap", "0"
+            ]
+            // With a one-second mid-sentence pause, 512 frames could cause
+            // repeated segments after VAD. Longer requests use full context.
             if shortContext {
-                process.arguments?.append(contentsOf: ["-ac", "512"])
+                process.arguments?.append(contentsOf: ["-ac", "768"])
             }
             process.standardInput = input
             process.standardOutput = output

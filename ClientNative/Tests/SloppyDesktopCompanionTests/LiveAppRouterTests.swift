@@ -3,6 +3,13 @@ import Testing
 @testable import SloppyDesktopCompanion
 
 struct LiveAppRouterTests {
+    @Test func safariIsAvailableToLocalVoiceRequests() {
+        let candidate = LiveAppCandidate.resolve("Открой Safari.", locale: "ru-RU")
+        #expect(candidate?.bundleID == "com.apple.Safari")
+        #expect(candidate?.utterance == "Открой APP.")
+        #expect(LiveAppCandidate.resolve("Open Safari and Calendar", locale: "en-US") == nil)
+    }
+
     @Test func localizedAppNameOnlyIdentifiesTheCandidate() {
         let candidate = LiveAppCandidate.resolve("Открой «Калькулятор».", locale: "ru-RU")
         #expect(candidate?.bundleID == "com.apple.calculator")
