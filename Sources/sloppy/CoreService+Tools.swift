@@ -91,7 +91,17 @@ extension CoreService {
             return .init(tool: request.tool, ok: false, error: .init(code: "tool_forbidden", message: "Worker assignment ledger is unavailable; execution is disabled.", retryable: false))
         }
         let sessionMCPRegistry = acpSessionMCPRegistries[normalizedSessionID] ?? mcpRegistry
-        if let recoveryResult = toolReplayResult(for: request, session: sessionDetail) {
+        let effectToolID = request.tool.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isPlannerTool = PlannerTool.ids.contains(effectToolID)
+        if isPlannerTool {
+            let policy = try? await toolsAuthorization.policy(agentID: normalizedAgentID)
+            guard policy?.tools[effectToolID] == true,
+                  authenticatedPlannerAccess(agentID: normalizedAgentID, sessionID: normalizedSessionID) != nil else {
+                return toolFailure(tool: effectToolID, code: "planner_forbidden",
+                    message: "Planner access is not granted for this personal conversation turn.", retryable: false)
+            }
+        }
+        if effectToolID != "planner.read", let recoveryResult = toolReplayResult(for: request, session: sessionDetail) {
             return recoveryResult
         }
         let needsReadEffects = peerConversationSessions.contains(normalizedSessionID) || sessionDetail.summary.kind == .longChat || (isLongChatWorker.map { $0.1.readOnly ?? $0.1.resourceKeys.isEmpty } ?? false)
@@ -99,13 +109,12 @@ extension CoreService {
         if needsReadEffects {
             readOnlyMCPTools = Set(await sessionMCPRegistry.dynamicTools().filter(\.readOnlyHint).map(\.id))
         } else { readOnlyMCPTools = [] }
-        if sessionDetail.summary.kind == .longChat,
+        if sessionDetail.summary.kind == .longChat, !isPlannerTool,
            !LongChatCoordinatorPolicy.allows(request, agentID: normalizedAgentID, readOnlyMCPTools: readOnlyMCPTools) {
             return .init(tool: request.tool, ok: false, error: .init(
                 code: "tool_forbidden", message: "Long chat coordinators cannot execute this tool. Delegate the task with long_chat.delegate.", retryable: false))
         }
 
-        let effectToolID = request.tool.trimmingCharacters(in: .whitespacesAndNewlines)
         let readOnlyWorkerExec = effectToolID == "runtime.exec" &&
             (isLongChatWorker.map { $0.1.readOnly ?? $0.1.resourceKeys.isEmpty } ?? false)
         let workerReadTools = LongChatCoordinatorPolicy.readTools.union(readOnlyMCPTools).union(SessionCommunicationPolicy.tools).union(["agent_delegate.finish", "agents.delegate_finish", "planning.request_input", "planning.progress_update"])
@@ -1333,6 +1342,9 @@ extension CoreService {
         toolExecution.codexImageOAuth = openAIOAuthService
         toolExecution.skillsService = self
         toolExecution.memoryImportService = self
+        toolExecution.plannerAccess = { [weak self] agentID, sessionID in
+            await self?.authenticatedPlannerAccess(agentID: agentID, sessionID: sessionID)
+        }
         toolExecution.siteService = self
         toolExecution.sessionService = self
         toolExecution.uiService = self

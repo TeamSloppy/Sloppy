@@ -24,3 +24,7 @@ keeping the existing 600 release line available to standalone consumers.
 The image-capable session methods accept a transcript continuation input for
 Sloppy run recovery. It adds instructions to the existing transcript without
 appending a new user prompt.
+
+The session stream forwards consumer cancellation to its upstream task so a
+timed-out attempt cannot continue calling tools during recovery. Cancelled
+streams do not append partial snapshots to the transcript.

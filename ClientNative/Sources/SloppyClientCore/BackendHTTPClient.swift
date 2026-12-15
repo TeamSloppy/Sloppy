@@ -132,8 +132,8 @@ public actor BackendHTTPClient {
         return try decode(T.self, from: data)
     }
 
-    public func getData(_ path: String, timeout: TimeInterval? = nil) async throws -> Data {
-        try await data(method: "GET", path: path, timeout: timeout)
+    public func getData(_ path: String, timeout: TimeInterval? = nil, allowsAuthRecovery: Bool = true) async throws -> Data {
+        try await data(method: "GET", path: path, bodyData: nil, timeout: timeout, allowsAuthRecovery: allowsAuthRecovery)
     }
 
     func getData(_ path: String, timeout: TimeInterval, diagnosticRequestID: UUID?) async throws -> Data {
@@ -235,7 +235,8 @@ public actor BackendHTTPClient {
         bodyData: Data?,
         timeout: TimeInterval? = nil,
         contentType: String = "application/json",
-        diagnosticRequestID: UUID? = nil
+        diagnosticRequestID: UUID? = nil,
+        allowsAuthRecovery: Bool = true
     ) async throws -> Data {
         // #region agent debug
 #if DEBUG
@@ -292,7 +293,7 @@ public actor BackendHTTPClient {
             diagnosticRequestID: diagnosticRequestID
         )
 
-        guard statusCode(for: initial.response) == 401,
+        guard allowsAuthRecovery, statusCode(for: initial.response) == 401,
               shouldAttemptSessionRecovery(for: path) else {
             try validate(response: initial.response, data: initial.data)
             return initial.data

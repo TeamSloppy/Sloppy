@@ -22,6 +22,7 @@ enum MainAppSection: String, CaseIterable, Hashable {
     case pullRequests
     case scheduled
     case attention
+    case today
     case artifacts
     case sites
     case projects
@@ -1082,12 +1083,7 @@ final class MainViewModel {
     }
 
     func refreshContent() async {
-        if await ConsoleAccountClient.shared.isSignedIn(),
-           let snapshot = try? await ConsoleAccountClient.shared.snapshot() {
-            let unverified = await ConsoleRemoteClientRegistry.shared.installDirectory(snapshot)
-            settings.installConsoleInstances(snapshot.instances, unverifiedHostIDs: unverified,
-                                             relayURL: ManagedRemoteClient.productionURL)
-        }
+        _ = try? await settings.refreshConsoleDirectory()
         await loadProjects(force: true)
         await loadCurrentAccount()
         if chatViewModel.selectedAgent == nil {
@@ -1415,6 +1411,11 @@ final class MainViewModel {
     func selectAttention() {
         selectedSidebarItem = .attention
         selectAppSection(.attention)
+    }
+
+    func selectToday() {
+        selectedSidebarItem = nil
+        selectAppSection(.today)
     }
 
     func selectScheduled() {

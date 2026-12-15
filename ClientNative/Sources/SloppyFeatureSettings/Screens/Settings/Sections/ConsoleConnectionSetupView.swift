@@ -9,6 +9,7 @@ import SwiftUI
 public struct ConsoleConnectionSetupView: View {
     private let settings: ClientSettings
     private let autoConnect: Bool
+    private let isWorkspaceSheet: Bool
     private let onConnected: (URL) -> Void
     private let onSelfHosted: () -> Void
     @State private var snapshot: ConsoleAccountClient.Snapshot?
@@ -22,9 +23,11 @@ public struct ConsoleConnectionSetupView: View {
     @Environment(\.theme) private var theme
     @Environment(\.scenePhase) private var scenePhase
 
-    public init(settings: ClientSettings, autoConnect: Bool = true, connectionCode: ConsoleConnectionCode? = nil, onConnected: @escaping (URL) -> Void, onSelfHosted: @escaping () -> Void) {
+    public init(settings: ClientSettings, autoConnect: Bool = true, connectionCode: ConsoleConnectionCode? = nil,
+                isWorkspaceSheet: Bool = false, onConnected: @escaping (URL) -> Void, onSelfHosted: @escaping () -> Void) {
         self.settings = settings
         self.autoConnect = autoConnect
+        self.isWorkspaceSheet = isWorkspaceSheet
         self._pendingCode = State(initialValue: connectionCode)
         self.onConnected = onConnected
         self.onSelfHosted = onSelfHosted
@@ -139,7 +142,7 @@ public struct ConsoleConnectionSetupView: View {
         }
         .foregroundStyle(theme.colors.textPrimary)
         .background(theme.colors.background)
-        .task { await reload(autoConnect: autoConnect) }
+        .task { await reload() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active && signedIn && !busy { Task { await reload(autoConnect: false) } }
         }
@@ -241,13 +244,15 @@ public struct ConsoleConnectionSetupView: View {
     private var footer: some View {
         VStack(spacing: 4) {
             Rectangle().fill(theme.colors.border).frame(height: 1).padding(.bottom, 12)
-            Text("Have your own server?").font(.footnote).foregroundStyle(theme.colors.textSecondary)
-            Button("Self Hosted", systemImage: "server.rack", action: onSelfHosted)
+            if !isWorkspaceSheet {
+                Text("Have your own server?").font(.footnote).foregroundStyle(theme.colors.textSecondary)
+            }
+            Button(isWorkspaceSheet ? "Done" : "Self Hosted", systemImage: isWorkspaceSheet ? "checkmark" : "server.rack", action: onSelfHosted)
                 .font(.body.weight(.semibold)).foregroundStyle(theme.colors.textPrimary)
                 .frame(maxWidth: .infinity, minHeight: 48)
                 .buttonStyle(.plain)
                 .disabled(busy)
-                .accessibilityIdentifier("connection.cloud.selfHosted")
+                .accessibilityIdentifier(isWorkspaceSheet ? "connection.cloud.done" : "connection.cloud.selfHosted")
         }
         .padding(.horizontal, 24).padding(.bottom, 12)
         .frame(maxWidth: 480).frame(maxWidth: .infinity)
@@ -313,18 +318,14 @@ public struct ConsoleConnectionSetupView: View {
         }
     }
 
-    private func reload(autoConnect: Bool = true) async {
+    private func reload(autoConnect attemptAutoConnect: Bool = true) async {
         busy = true
         message = nil
         defer { busy = false }
         signedIn = await ConsoleAccountClient.shared.isSignedIn()
         guard signedIn else { snapshot = nil; return }
         do {
-            snapshot = try await ConsoleAccountClient.shared.snapshot()
-            if let snapshot {
-                let unverified = await ConsoleRemoteClientRegistry.shared.installDirectory(snapshot)
-                settings.installConsoleInstances(snapshot.instances, unverifiedHostIDs: unverified, relayURL: ManagedRemoteClient.productionURL)
-            }
+            snapshot = try await settings.refreshConsoleDirectory()
             if deviceRevoked {
                 message = ConsoleAccountError.deviceRevoked.localizedDescription
                 return
@@ -356,7 +357,7 @@ public struct ConsoleConnectionSetupView: View {
             message = ConsoleAccountError.deviceApprovalRequired.localizedDescription
             return
         }
-        guard !Task.isCancelled, autoConnect else { return }
+        guard !Task.isCancelled, autoConnect, attemptAutoConnect else { return }
         let preferredHostID = servers.first {
             settings.instanceSelection.instanceID == "managed:\($0.spaceID):\($0.hostDeviceID)"
         }?.hostDeviceID
@@ -429,6 +430,7 @@ public struct ConsoleConnectionSetupView: View {
         defer { busy = false }
         do {
             try await ConsoleAccountClient.shared.signOut()
+            settings.clearConsoleDirectory()
             snapshot = nil
             signedIn = false
             message = nil
@@ -458,12 +460,8 @@ public struct ConsoleConnectionSetupView: View {
         let orgID = grant.organizationID
         try await ConsoleRemoteClientRegistry.shared.connect(instance: instance, hostCertificate: host.certificateDER, expectedFingerprint: fingerprint, organizationID: orgID)
         guard !Task.isCancelled else { return }
-        let unverified = await ConsoleRemoteClientRegistry.shared.installDirectory(snapshot)
-        settings.installConsoleInstances(snapshot.instances, unverifiedHostIDs: unverified, relayURL: ManagedRemoteClient.productionURL)
-        if let selected = settings.discoveredInstances.first(where: {
-            if case .managed(_, let id) = $0.endpoint { return id == instance.hostDeviceID }
-            return false
-        }) { settings.instanceSelection = .instance(selected.id) }
+        try await settings.installConsoleDirectory(snapshot)
+        settings.selectConsoleInstance(hostID: instance.hostDeviceID)
         onConnected(ManagedRemoteClient.productionURL)
     }
 }

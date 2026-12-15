@@ -86,14 +86,9 @@ public struct ProjectTaskDetailView: View {
                             .foregroundColor(c.textSecondary)
                     }
                     if let description = task.description, !description.isEmpty {
-                        Text(markdown: description)
-                            .textSelection(.enabled)
+                        MarkdownView(description, style: c.markdownStyle)
                             .font(.system(size: ty.body))
                             .foregroundColor(c.textSecondary)
-                        ForEach(externalLinks(in: description), id: \.self) { link in
-                            Button("OPEN LINK") { openExternalURL(link) }
-                                .foregroundColor(c.accent)
-                        }
                     }
                     if let url = task.externalMetadata?.externalIssueURL {
                         Button("OPEN IN STARTTRACK") { openExternalURL(url) }
@@ -115,14 +110,9 @@ public struct ProjectTaskDetailView: View {
                             Text(comment.sourceAuthor ?? comment.authorActorId)
                                 .font(.system(size: ty.micro))
                                 .foregroundColor(comment.externalMetadata?.origin == "startrek" ? c.accent : c.textMuted)
-                            Text(markdown: comment.content)
-                                .textSelection(.enabled)
+                            MarkdownView(comment.content, style: c.markdownStyle)
                                 .font(.system(size: ty.body))
                                 .foregroundColor(c.textPrimary)
-                            ForEach(externalLinks(in: comment.content), id: \.self) { link in
-                                Button("OPEN LINK") { openExternalURL(link) }
-                                    .foregroundColor(c.accent)
-                            }
                         }
                         .padding(sp.m)
                         .background(c.surface)
@@ -199,14 +189,5 @@ public struct ProjectTaskDetailView: View {
         #else
         _ = Application.shared?.openURL(url)
         #endif
-    }
-
-    private func externalLinks(in text: String) -> [String] {
-        guard let expression = try? NSRegularExpression(pattern: #"https?://[^\s\)\]]+"#) else { return [] }
-        let range = NSRange(text.startIndex..<text.endIndex, in: text)
-        return expression.matches(in: text, range: range).compactMap { match in
-            guard let swiftRange = Range(match.range, in: text) else { return nil }
-            return String(text[swiftRange])
-        }
     }
 }

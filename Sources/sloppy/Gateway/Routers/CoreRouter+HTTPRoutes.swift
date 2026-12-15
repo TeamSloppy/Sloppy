@@ -37,6 +37,7 @@ extension CoreRouter {
             ArtifactsAPIRouter(service: service),
             SitesAPIRouter(service: service),
             UIPluginsAPIRouter(service: service),
+            PlannerAPIRouter(service: service),
             WorkspacesAPIRouter(service: service),
             SourceControlAPIRouter(service: service),
             CodeReviewAPIRouter(service: service),

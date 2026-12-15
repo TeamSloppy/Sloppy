@@ -17,8 +17,9 @@ struct SloppyClientApp: App {
         WindowGroup {
             RootShellView()
                 .environment(\.openURL, OpenURLAction { url in _ = Application.shared?.openURL(url) })
-            //                .debugOverlay()
-            //                .hotReloading()
+                #if DEBUG && os(macOS) && SLOPPY_HOT_RELOAD
+                .hotReloading()
+                #endif
         }
         .window(
             with: UIWindow.Configuration(
@@ -42,71 +43,63 @@ struct SloppyClientApp: App {
             ))
     }
 
-//    #if DEBUG
-//        private var hotReloadPlugin: AdaUIHotReloadPlugin {
-//            AdaUIHotReloadPlugin(
-//                sourcePaths: [
-//                    "Sources/SloppyClient",
-//                    "Sources/SloppyClientCore",
-//                    "Sources/SloppyClientUI",
-//                    "Sources/SloppyFeatureOverview",
-//                    "Sources/SloppyFeatureProjects",
-//                    "Sources/SloppyFeatureAgents",
-//                    "Sources/SloppyFeatureChat",
-//                    "Sources/SloppyFeatureSettings",
-//                ],
-//                watchPaths: ["Sources"],
-//                reloadStrategy: .automatic
-//            )
-//        }
-//    #endif
+    #if DEBUG && os(macOS) && SLOPPY_HOT_RELOAD
+    private var hotReloadPlugin: AdaUIHotReloadPlugin {
+        AdaUIHotReloadPlugin(
+            sourcePaths: [
+                "Sources/SloppyClient",
+                "Sources/SloppyClientCore",
+                "Sources/SloppyClientUI",
+                "Sources/SloppyFeatureOverview",
+                "Sources/SloppyFeatureProjects",
+                "Sources/SloppyFeatureAgents",
+                "Sources/SloppyFeatureChat",
+                "Sources/SloppyFeatureSettings",
+            ],
+            watchPaths: ["Sources"],
+            reloadStrategy: .automatic
+        )
+    }
+    #endif
+
+    #if canImport(AdaMCPPlugin)
+    private var mcpPlugin: MCPPlugin {
+        MCPPlugin(configuration: .init(
+            enableHTTP: true,
+            enableStdio: false,
+            host: "127.0.0.1",
+            port: 2510,
+            endpoint: "/mcp",
+            serverName: "sloppy-client",
+            serverVersion: "0.1.0",
+            instructions: "Inspect the live Sloppy client AdaEngine runtime.",
+            traceRecorder: nil
+        ))
+    }
+    #endif
 
     var body: some AppScene {
         #if canImport(AdaMCPPlugin)
-            #if DEBUG
-                baseScene.addPlugins(
-                    MCPPlugin(
-                        configuration: .init(
-                            enableHTTP: true,
-                            enableStdio: false,
-                            host: "127.0.0.1",
-                            port: 2510,
-                            endpoint: "/mcp",
-                            serverName: "sloppy-client",
-                            serverVersion: "0.1.0",
-                            instructions: "Inspect the live Sloppy client AdaEngine runtime.",
-                            traceRecorder: nil
-                        )),
-//                    hotReloadPlugin
-                )
-            #else
-                baseScene.addPlugins(
-                    MCPPlugin(
-                        configuration: .init(
-                            enableHTTP: true,
-                            enableStdio: false,
-                            host: "127.0.0.1",
-                            port: 2510,
-                            endpoint: "/mcp",
-                            serverName: "sloppy-client",
-                            serverVersion: "0.1.0",
-                            instructions: "Inspect the live Sloppy client AdaEngine runtime.",
-                            traceRecorder: nil
-                        )),
-                    AdaUIDebug3DPlugin(presentation: .separateWindow, isEnabled: false)
-                )
-            #endif
+        #if DEBUG && os(macOS) && SLOPPY_HOT_RELOAD
+        baseScene.addPlugins(
+            mcpPlugin,
+            AdaUIDebug3DPlugin(presentation: .separateWindow, isEnabled: false),
+            hotReloadPlugin
+        )
+        #elseif DEBUG
+        baseScene.addPlugins(mcpPlugin)
         #else
-            #if DEBUG
-                baseScene.addPlugins(
-                    AdaUIDebug3DPlugin(presentation: .primaryWindowOverlay),
-//                    hotReloadPlugin
-                )
-            #else
-                baseScene.addPlugins(
-                    AdaUIDebug3DPlugin(presentation: .primaryWindowOverlay)
-                )
-            #endif
+        baseScene.addPlugins(mcpPlugin, AdaUIDebug3DPlugin(presentation: .separateWindow, isEnabled: false))
+        #endif
+        #else
+        #if DEBUG && os(macOS) && SLOPPY_HOT_RELOAD
+        baseScene.addPlugins(
+            AdaUIDebug3DPlugin(presentation: .primaryWindowOverlay),
+            hotReloadPlugin
+        )
+        #else
+        baseScene.addPlugins(AdaUIDebug3DPlugin(presentation: .primaryWindowOverlay))
+        #endif
         #endif
     }
 }

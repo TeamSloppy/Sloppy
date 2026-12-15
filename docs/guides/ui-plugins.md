@@ -27,3 +27,17 @@ In ClientNative on macOS and in Dashboard, import the reference ZIP, grant **Rea
 | `computer.capture`, `computer.input` | Not supported | Separate, foreground grants for a selected target |
 | `memory.read`, `reviews.read` | Not supported | Selected agent, project, or repository only |
 | Workspace files, shell, direct Core API | Not supported | No inherited agent privileges |
+
+## Personal planner broker (trusted host only)
+
+A trusted host can use the typed routes below under `/v1/ui-plugins/:id/planner`. Each call resolves the authenticated installation owner, requires the package to declare the exact capability, and checks its current grant. No `ownerId` or project override is accepted. A grant authorizes only this Core's one personal list. The sandboxed web panel cannot call these routes and the existing health bridge does not dispatch them. Packages still require independent host review before executing HTML or JavaScript.
+
+| Capability | Method and suffix | Typed payload |
+| --- | --- | --- |
+| `planner.items.read` | `GET /items` | — |
+| `planner.items.create` | `POST /items` | `{"title":"Draft agenda"}`; always unscheduled |
+| `planner.items.complete` | `POST /items/:itemId/completion` | `{"revision":1,"completed":true}` |
+| `planner.items.reschedule` | `POST /items/:itemId/slot` | `{"revision":1,"slot":{"start":"2026-12-15T13:00:00Z","end":"2026-12-15T13:30:00Z","timeZone":"Europe/Berlin"}}`; `null` removes a slot |
+| `planner.reminders.read` | `GET /reminders` | —; read durable reminders, not send a notification |
+
+For a read-only host integration, declare only `planner.items.read` with a clear reason. Once the owner grants it, call `GET /items` and display only the returned records. Without the grant or after revocation, the same request returns `403`; another owner's installation returns `404`. The repository test `UIPluginRegistryTests.plannerCapabilitiesRequireSpecificCurrentOwnerGrant` demonstrates the grant boundary with an in-memory archive and temporary store. Completing or rescheduling a task can cancel its obsolete reminder; no arbitrary reminder scheduling, external push, network, shell or file access is exposed.

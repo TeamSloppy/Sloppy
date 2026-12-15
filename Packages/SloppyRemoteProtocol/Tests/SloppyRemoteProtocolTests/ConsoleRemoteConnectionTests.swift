@@ -247,6 +247,47 @@ struct ConsoleRemoteConnectionTests {
         await fixture.close()
     }
 
+    @Test func healthBypassesBlockedHTTPAndOldRepliesCannotCrossPeerReset() async throws {
+        let fixture = try Fixture()
+        let started = PacketMailbox()
+        let released = PacketMailbox()
+        let gate = AsyncStream<Void>.makeStream()
+        defer { gate.continuation.finish() }
+        await fixture.host.setHandler { _, _, packet in
+            let request = try ConsoleWire.decode(RemoteCoreRequest.self, from: packet.payload)
+            if request.path == "/slow" {
+                await started.append(Data())
+                for await _ in gate.stream { break }
+                await released.append(Data())
+            }
+            return ConsoleRemotePacket(kind: "core.http.response", payload: Data(request.path.utf8))
+        }
+        await fixture.client.setHandler { _, _, packet in
+            await fixture.replies.append(packet.payload)
+            return nil
+        }
+        func request(_ path: String) async throws {
+            let payload = try ConsoleWire.encode(RemoteCoreRequest(method: "GET", path: path))
+            try await fixture.client.send(.init(kind: "core.http", payload: payload), to: fixture.hostID)
+        }
+        try await fixture.host.connect()
+        try await request("/slow")
+        try await started.waitForCount(1)
+        try await request("/health")
+        try await fixture.replies.waitForCount(1)
+        #expect(await fixture.replies.values == [Data("/health".utf8)])
+        await fixture.client.resetPeer(fixture.hostID)
+        try await request("/after-reset")
+        try await fixture.replies.waitForCount(2)
+        gate.continuation.finish()
+        try await released.waitForCount(1)
+        try await request("/final")
+        try await fixture.replies.waitForCount(3)
+        #expect(await fixture.replies.values == ["/health", "/after-reset", "/final"].map { Data($0.utf8) })
+        #expect(await fixture.relay.connectionAttempts[fixture.clientID] == 1)
+        await fixture.close()
+    }
+
     @Test func relayLossNotifiesTheOwnerAndTheNextRequestReconnects() async throws {
         let fixture = try Fixture()
         let disconnects = PacketMailbox()

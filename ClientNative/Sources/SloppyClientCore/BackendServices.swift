@@ -1,5 +1,6 @@
 import Foundation
 import SloppyMessageContent
+import SloppyRemoteProtocol
 
 public struct HealthCheckResult: Sendable {
     public let isHealthy: Bool
@@ -93,9 +94,15 @@ public actor HealthService {
             }
         } catch {
             let nsError = error as NSError
-            let reconnect = (error as? URLError).map {
-                [.timedOut, .networkConnectionLost, .cannotConnectToHost].contains($0.code)
-            } ?? false
+            let reconnect: Bool
+            switch error {
+            case RemoteTLSError.closed, RemoteTLSError.handshakeIncomplete:
+                reconnect = true
+            case let urlError as URLError:
+                reconnect = [.timedOut, .networkConnectionLost, .cannotConnectToHost].contains(urlError.code)
+            default:
+                reconnect = false
+            }
             return result(
                 isHealthy: false,
                 failureMessage: "\(nsError.domain) \(nsError.code): \(nsError.localizedDescription)",

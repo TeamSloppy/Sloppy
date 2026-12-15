@@ -161,6 +161,7 @@ struct MainView: View {
         get { viewModel.workspaceDockState.isPresented }
         nonmutating set { viewModel.workspaceDockState.isPresented = newValue }
     }
+    @State var showsCompactWorkspaceInspector = false
     @State var toolbarSearchText = ""
     @State var toolbarTextSearch = SessionTextSearchState()
     @State var isTextSearchPresented = false

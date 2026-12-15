@@ -80,6 +80,24 @@ struct LocalOwnerAuthenticationTests {
         }
     }
 
+    @Test func rejectedConsoleIdentityProbePreservesTheLocalSession() async throws {
+        let url = try #require(URL(string: "http://localhost:25101"))
+        let store = AuthSessionStore(persistence: .memory)
+        let session = AuthSession(accessToken: "local-chat", refreshToken: "local-refresh")
+        await store.save(session, for: url)
+        LocalAuthURLProtocol.handler = { request in
+            #expect(request.url?.path == "/v1/console/identity")
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer local-chat")
+            return (401, Data())
+        }
+        defer { LocalAuthURLProtocol.handler = nil }
+        let http = BackendHTTPClient(baseURL: url, session: makeSession(), authSessionStore: store)
+        await #expect(throws: APIError.self) {
+            try await http.getData("/v1/console/identity?challenge=\(UUID().uuidString)", allowsAuthRecovery: false)
+        }
+        #expect(await store.session(for: url) == session)
+    }
+
     @Test("World-readable files, symlinks and a different local port are rejected")
     func rejectsMismatchedOrUnsafeFile() async throws {
         try await withCredential { file, _ in

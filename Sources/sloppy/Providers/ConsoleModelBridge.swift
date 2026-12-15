@@ -114,6 +114,9 @@ actor ConsoleModelBridge {
         guard let context else { return }
         if !targets.isEmpty {
             let revision = generation
+            // Apply inbound revocations even when the separate outgoing
+            // model directory is temporarily unreachable.
+            await context.remote.updatePins(inboundPins.merging(targets) { _, outgoing in outgoing })
             let directory = try await context.cloud.directory()
             guard generation == revision else { throw BridgeError.unavailable }
             targets = targets.filter { peerID, certificate in

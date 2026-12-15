@@ -35,7 +35,8 @@ final class RootShellViewModel {
             let previewSettings = ClientSettings(defaults: defaults)
             previewSettings.serverHost = host
             previewSettings.serverPort = url.port ?? 25102
-            previewSettings.colorScheme = .dark
+            previewSettings.colorScheme = ProcessInfo.processInfo.environment["SLOPPY_CLIENT_PREVIEW_THEME"]
+                .flatMap(ClientColorScheme.init(rawValue:)) ?? .dark
             settings = previewSettings
             connectionMonitor = ConnectionMonitor(baseURL: url)
             appState = .chat(url)

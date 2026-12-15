@@ -5,6 +5,26 @@ import Testing
 
 @Suite("Console remote request deadlines")
 struct ConsoleRemoteRequestTests {
+    @Test func healthRecoveryFailsOnlyRequestsToTheAffectedHost() async throws {
+        let started = AsyncStream<UUID>.makeStream()
+        let release = AsyncStream<Void>.makeStream()
+        defer { release.continuation.finish() }
+        let first = UUID(), second = UUID()
+        let client = ConsoleRemoteClientRegistry(requestTransport: { host, request in
+            started.continuation.yield(host)
+            if host == first { try await Task.sleep(for: .seconds(5)) }
+            else { for await _ in release.stream { break } }
+            return RemoteCoreResponse(requestID: request.requestID, status: 200, body: Data())
+        })
+        let affected = Task { try await client.request(hostID: first, method: "GET", path: "/slow", body: nil) }
+        let unaffected = Task { try await client.request(hostID: second, method: "GET", path: "/healthy", body: nil) }
+        for await _ in started.stream.prefix(2) {}
+        #expect(await client.recoverAfterHealthFailure(hostID: first))
+        release.continuation.finish()
+        await #expect(throws: RemoteTLSError.self) { try await affected.value }
+        #expect(try await unaffected.value.status == 200)
+    }
+
     @Test func deadlineIncludesConnectionPreparation() async throws {
         let client = ConsoleRemoteClientRegistry(requestTransport: { _, request in
             try await Task.sleep(for: .seconds(5))

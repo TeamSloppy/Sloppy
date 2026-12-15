@@ -17,6 +17,7 @@ struct DesktopComputerCommand: Codable, Sendable {
 
 struct DesktopComputerCommands: Codable, Sendable {
     var commands: [DesktopComputerCommand]
+    var longPolling: Bool?
 }
 
 struct DesktopComputerCompletion: Codable, Sendable {
@@ -54,9 +55,14 @@ actor DesktopComputerBridgeService {
         var continuation: CheckedContinuation<JSONValue, Error>
         var timer: Task<Void, Never>
     }
+    private struct Waiter {
+        let id: UUID
+        let wake: AsyncStream<Void>.Continuation
+    }
     private var assignments: [String: String]
     private var connections: [String: Connection] = [:]
     private var pending: [String: Pending] = [:]
+    private var waiters: [String: Waiter] = [:]
     private var queues: [String: [String]] = [:]
     private let assignmentsURL: URL?
     private let lease: TimeInterval
@@ -110,14 +116,48 @@ actor DesktopComputerBridgeService {
             try JSONEncoder().encode(next).write(to: assignmentsURL, options: .atomic)
         }
         assignments = next
+        // A re-registration replaces any HTTP request left behind by a dropped connection.
+        waiters.removeValue(forKey: key)?.wake.finish()
         connections[key] = Connection(binding: binding, lastSeen: Date())
     }
 
     func poll(_ binding: DesktopComputerBinding) throws -> DesktopComputerCommands {
         try validate(binding)
-        connections[key(agentID: binding.agentId, sessionID: binding.sessionId)]?.lastSeen = Date()
-        let ids = queues.removeValue(forKey: binding.connectionId) ?? []
+        let key = key(agentID: binding.agentId, sessionID: binding.sessionId)
+        connections[key]?.lastSeen = Date()
+        let ids = queues.removeValue(forKey: key) ?? []
         return DesktopComputerCommands(commands: ids.compactMap { pending[$0]?.command })
+    }
+
+    // A wakeup is only a hint. Dequeue under actor isolation after checking the
+    // binding again, so a stopped or cancelled poll cannot consume a new action.
+    func waitForCommands(_ binding: DesktopComputerBinding) async throws -> DesktopComputerCommands {
+        try Task.checkCancellation()
+        let key = key(agentID: binding.agentId, sessionID: binding.sessionId)
+        guard waiters[key] == nil else {
+            try validate(binding)
+            throw DesktopComputerBridgeError.conflict
+        }
+        var result = try poll(binding)
+        if result.commands.isEmpty {
+            let (stream, wake) = AsyncStream<Void>.makeStream()
+            let id = UUID()
+            waiters[key] = Waiter(id: id, wake: wake)
+            let timeout = Task {
+                try await Task.sleep(for: .seconds(min(3, lease / 2)))
+                wake.finish()
+            }
+            defer {
+                timeout.cancel()
+                if waiters[key]?.id == id { waiters.removeValue(forKey: key) }
+            }
+            for await _ in stream { break }
+            try Task.checkCancellation()
+            guard waiters[key]?.id == id else { throw DesktopComputerBridgeError.unavailable }
+            result = try poll(binding)
+        }
+        result.longPolling = true
+        return result
     }
 
     func complete(_ result: DesktopComputerCompletion) throws {
@@ -157,7 +197,8 @@ actor DesktopComputerBridgeService {
                     finish(id, error: DesktopComputerBridgeError.timedOut)
                 }
                 pending[id] = Pending(binding: connection.binding, command: command, continuation: continuation, timer: timer)
-                queues[connection.binding.connectionId, default: []].append(id)
+                queues[key, default: []].append(id)
+                waiters[key]?.wake.finish()
             }
         } onCancel: {
             Task { await self.finish(id, error: CancellationError()) }
@@ -168,7 +209,8 @@ actor DesktopComputerBridgeService {
         let key = key(agentID: binding.agentId, sessionID: binding.sessionId)
         guard connections[key]?.binding == binding else { return }
         connections.removeValue(forKey: key)
-        queues.removeValue(forKey: binding.connectionId)
+        waiters.removeValue(forKey: key)?.wake.finish()
+        queues.removeValue(forKey: key)
         for id in pending.keys.filter({ pending[$0]?.binding == binding }) {
             finish(id, error: DesktopComputerBridgeError.unavailable)
         }
@@ -189,7 +231,7 @@ actor DesktopComputerBridgeService {
 
     private func finish(_ id: String, error: Error) {
         guard let command = pending.removeValue(forKey: id) else { return }
-        queues[command.binding.connectionId]?.removeAll { $0 == id }
+        queues[key(agentID: command.binding.agentId, sessionID: command.binding.sessionId)]?.removeAll { $0 == id }
         command.timer.cancel()
         command.continuation.resume(throwing: error)
     }

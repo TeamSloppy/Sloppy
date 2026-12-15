@@ -169,6 +169,17 @@ struct DesktopPointerInteractionTests {
         #expect(DesktopPointerGeometry.quartzRect(region, primaryScreenTop: 900) == CGRect(x: -1200, y: 400, width: 200, height: 100))
     }
 
+    @Test @MainActor func agentTipMatchesThePostedClickOnSecondaryDisplay() throws {
+        var locations: [CGPoint] = []
+        let input = DesktopComputerInput(post: { locations.append($0.location) })
+        let target = DesktopComputerCommand.Input(x: -520, y: 205, width: 40, height: 30)
+        let point = try input.clickPoint(target)
+        #expect(point == CGPoint(x: -500, y: 220))
+        #expect(locations.isEmpty)
+        try input.click(target)
+        #expect(locations == [point, point])
+    }
+
     @Test @MainActor func stopRevokesRemainingTypedCharacters() async throws {
         var posted = 0
         let input = DesktopComputerInput(post: { _ in posted += 1 })

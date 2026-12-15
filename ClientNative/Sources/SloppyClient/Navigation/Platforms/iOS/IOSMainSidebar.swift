@@ -114,6 +114,15 @@ struct PlatformMainSidebar: View {
                 }
             }
 
+            Tab("Today", systemImage: "calendar", value: MainAppSection.today) {
+                NavigationStack {
+                    TodayPlannerScreen(apiClient: viewModel.apiClient)
+                        .mobileScreenBackground()
+                        .mobileWorkBrowseNavigationBar()
+                }
+                .toolbar(idiom == .phone ? .hidden : .automatic, for: .tabBar)
+            }
+
             Tab("Workspace", systemImage: "square.grid.2x2", value: MainAppSection.workspace) {
                 if idiom == .phone {
                     NavigationStack {
@@ -297,6 +306,7 @@ private struct IOSCompactPhoneTabBar: View {
 
     private let items = [
         Item(section: .chats, title: "Inbox", icon: "tray", selectedIcon: "tray.fill"),
+        Item(section: .today, title: "Today", icon: "calendar", selectedIcon: "calendar"),
         Item(section: .attention, title: "Attention", icon: "bell", selectedIcon: "bell.fill"),
         Item(section: .pullRequests, title: "Pull Requests", icon: "arrow.triangle.branch", selectedIcon: "arrow.triangle.branch"),
         Item(section: .workspace, title: "Workspace", icon: "square.grid.2x2", selectedIcon: "square.grid.2x2.fill"),

@@ -15,9 +15,12 @@ struct ConnectionMonitorRecoveryTests {
 
         #expect(await monitor.checkHealth() == false)
         #expect(await peer.recoveries == 0)
+        #expect(monitor.nextCheckInterval == 1)
         #expect(await monitor.checkHealth() == false)
         #expect(await peer.recoveries == 1)
+        #expect(monitor.nextCheckInterval == 1)
         #expect(await monitor.checkHealth())
+        #expect(monitor.nextCheckInterval == 10)
         #expect(monitor.lastFailureMessage == nil)
     }
 

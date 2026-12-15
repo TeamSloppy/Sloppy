@@ -148,6 +148,39 @@ public actor SloppyAPIClient {
 
     // MARK: - Session REST API
 
+    public func fetchSessionCatalog() async throws -> (sessions: [ChatSessionSummary], failedAgents: Set<String>) {
+        do {
+            return (try await http.get("/v1/agent-sessions"), [])
+        } catch APIError.httpError(let status, _) where status == 404 || status == 405 || status == 500 {
+            // Older servers lack the aggregate route. A single unreadable agent can also fail the entire scan.
+            try Task.checkCancellation()
+        }
+
+        let agents = try await fetchAgents()
+        return try await withThrowingTaskGroup(of: (String, [ChatSessionSummary]?).self) { group in
+            var remaining = agents.makeIterator()
+            var sessions: [ChatSessionSummary] = []
+            var failed: Set<String> = []
+            for _ in 0..<min(4, agents.count) {
+                if let agent = remaining.next() {
+                    group.addTask { (agent.id, try? await self.fetchAgentSessions(agentId: agent.id)) }
+                }
+            }
+            for try await (id, result) in group {
+                try Task.checkCancellation()
+                if let result {
+                    sessions.append(contentsOf: result)
+                } else {
+                    failed.insert(id)
+                }
+                if let agent = remaining.next() {
+                    group.addTask { (agent.id, try? await self.fetchAgentSessions(agentId: agent.id)) }
+                }
+            }
+            return (sessions, failed)
+        }
+    }
+
     public func fetchAgentSessions(agentId: String, projectId: String? = nil) async throws -> [ChatSessionSummary] {
         try await sessions.fetchAgentSessions(agentId: agentId, projectId: projectId)
     }

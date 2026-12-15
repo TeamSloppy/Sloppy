@@ -29,6 +29,7 @@ final class ToolExecutionService: @unchecked Sendable {
     var codexImageOAuth: OpenAIOAuthService?
     var skillsService: (any SkillsToolService)?
     var memoryImportService: (any MemoryImportToolService)?
+    var plannerAccess: (@Sendable (String, String) async -> (PersonalPlanner, String)?)?
     var siteService: (any SiteToolService)?
     var sessionService: (any SessionToolService)?
     var uiService: (any UIToolService)?
@@ -220,6 +221,7 @@ final class ToolExecutionService: @unchecked Sendable {
             codexImageOAuth: codexImageOAuth,
             skillsService: skillsService,
             memoryImportService: memoryImportService,
+            plannerAccess: plannerAccess,
             siteService: siteService,
             sessionService: sessionService,
             uiService: uiService,

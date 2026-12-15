@@ -92,4 +92,25 @@ struct WorkspaceNavigationTests {
         #expect(content.personal.map(\.id) == ["personal"])
         #expect(content.pinned.map(\.id) == ["pinned"])
     }
+
+    @Test("latest session wins before search, without merging different agents")
+    func mergesTabSessionsByAgentAndID() {
+        let first = ChatSessionSummary(id: "shared", agentId: "a", title: "Old", updatedAt: .distantPast, projectId: "old")
+        var moved = first
+        moved.title = "Renamed"
+        moved.updatedAt = .distantFuture
+        moved.projectId = "new"
+        var other = first
+        other.agentId = "b"
+        let tabs = [[moved, other], [first]]
+        var content = ChatSidebarContent(sessions: [first], tabSessions: tabs, pinnedIDs: [])
+        #expect(content.sessions(in: "old") == [other])
+        #expect(content.sessions(in: "new") == [moved])
+        #expect(content.recent == [moved, other])
+        content.recent[0].projectId = nil
+        #expect(content.sessions(in: "new").isEmpty)
+        #expect(content.personal.map(\.id) == [moved.id])
+        let results = ChatSidebarContent(sessions: [first], tabSessions: tabs, pinnedIDs: [], query: "old")
+        #expect(results.recent == [other])
+    }
 }

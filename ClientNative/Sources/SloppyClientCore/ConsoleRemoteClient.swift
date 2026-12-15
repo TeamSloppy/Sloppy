@@ -42,7 +42,11 @@ public actor ConsoleRemoteClientRegistry {
     private struct StreamEntry { var hostID: UUID; var kind: String; var continuation: AsyncStream<RemoteStreamFrame>.Continuation }
     private var streams: [UUID: StreamEntry] = [:]
     private var connections: [UUID: Connected] = [:]
-    private var requests: [UUID: CheckedContinuation<RemoteCoreResponse, any Error>] = [:]
+    private struct PendingRequest {
+        let hostID: UUID
+        let continuation: CheckedContinuation<RemoteCoreResponse, any Error>
+    }
+    private var requests: [UUID: PendingRequest] = [:]
     private var requestTasks: [UUID: Task<Void, Never>] = [:]
     private var requestTimeouts: [UUID: Task<Void, Never>] = [:]
     private let requestTransport: (@Sendable (UUID, RemoteCoreRequest) async throws -> RemoteCoreResponse)?
@@ -127,9 +131,12 @@ public actor ConsoleRemoteClientRegistry {
                 }
             }
             await connection.setDisconnectHandler { [weak self] in await self?.transportDisconnected(id: id) }
+            await connection.setPeerDisconnectHandler { [weak self] hostID in
+                await self?.transportDisconnected(id: id, hostID: hostID)
+            }
             await connection.setHandler { [weak self] from, _, packet in
                 guard let self else { return nil }
-                if packet.kind == "core.http.response" { await self.complete(try ConsoleWire.decode(RemoteCoreResponse.self, from: packet.payload)) }
+                if packet.kind == "core.http.response" { await self.complete(try ConsoleWire.decode(RemoteCoreResponse.self, from: packet.payload), from: from) }
                 else { try await self.receiveStream(senderID: from, packet: packet) }
                 return nil
             }
@@ -147,13 +154,13 @@ public actor ConsoleRemoteClientRegistry {
         return try await withTaskCancellationHandler {
             try Task.checkCancellation()
             return try await withCheckedThrowingContinuation { continuation in
-                requests[request.requestID] = continuation
+                requests[request.requestID] = PendingRequest(hostID: hostID, continuation: continuation)
                 requestTasks[request.requestID] = Task {
                     do {
                         if let requestTransport {
                             let response = try await requestTransport(hostID, request)
                             try Task.checkCancellation()
-                            complete(response)
+                            complete(response, from: hostID)
                         } else {
                             try await sendRequest(request, hostID: hostID)
                         }
@@ -221,18 +228,28 @@ public actor ConsoleRemoteClientRegistry {
         if frame.action == .close { streams.removeValue(forKey: frame.streamID)?.continuation.finish() }
         else if case .dropped = stream.continuation.yield(frame) { streams.removeValue(forKey: frame.streamID)?.continuation.finish() }
     }
-    private func transportDisconnected(id: UUID) {
+    private func transportDisconnected(id: UUID, hostID: UUID? = nil) {
         guard transportID == id else { return }
-        finishPendingRequests()
+        finishPendingRequests(hostID: hostID)
     }
-    private func finishPendingRequests() {
-        for id in Array(requests.keys) { fail(id, error: RemoteTLSError.closed) }
-        let activeStreams = streams; streams.removeAll()
-        for stream in activeStreams.values { stream.continuation.finish() }
+
+    private func finishPendingRequests(hostID: UUID? = nil) {
+        for (id, request) in requests where hostID == nil || request.hostID == hostID {
+            fail(id, error: RemoteTLSError.closed)
+        }
+        for (id, stream) in streams where hostID == nil || stream.hostID == hostID {
+            streams.removeValue(forKey: id)?.continuation.finish()
+        }
     }
-    func recoverAfterHealthFailure(hostID: UUID) async -> Bool {
-        guard connections[hostID] != nil else { return false }
-        await disconnectAll()
+
+    @discardableResult
+    public func recoverAfterHealthFailure(hostID: UUID) async -> Bool {
+        let connection = connections[hostID]?.connection
+        guard connection != nil || requests.values.contains(where: { $0.hostID == hostID }) else { return false }
+        finishPendingRequests(hostID: hostID)
+        // Keep the shared socket, other peers and verified host bindings.
+        // The next send negotiates a fresh peer session with the existing pin.
+        await connection?.resetPeer(hostID)
         return true
     }
     public func disconnectAll() async {
@@ -244,14 +261,15 @@ public actor ConsoleRemoteClientRegistry {
         // A close from the retired socket must not clear requests on its replacement.
         await previous?.disconnect()
     }
-    private func complete(_ response: RemoteCoreResponse) {
-        guard let continuation = requests.removeValue(forKey: response.requestID) else { return }
+    private func complete(_ response: RemoteCoreResponse, from hostID: UUID) {
+        guard requests[response.requestID]?.hostID == hostID,
+              let continuation = requests.removeValue(forKey: response.requestID)?.continuation else { return }
         requestTasks.removeValue(forKey: response.requestID)?.cancel()
         requestTimeouts.removeValue(forKey: response.requestID)?.cancel()
         continuation.resume(returning: response)
     }
     private func fail(_ id: UUID, error: any Error) {
-        guard let continuation = requests.removeValue(forKey: id) else { return }
+        guard let continuation = requests.removeValue(forKey: id)?.continuation else { return }
         requestTasks.removeValue(forKey: id)?.cancel()
         requestTimeouts.removeValue(forKey: id)?.cancel()
         continuation.resume(throwing: error)

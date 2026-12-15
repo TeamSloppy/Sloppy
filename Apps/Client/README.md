@@ -11,7 +11,8 @@ cd Apps/Client
 swift build
 ```
 
-For interface development the package automatically uses the sibling `AdaEngine`
+For interface development the package first checks the optional local symlink
+`Apps/Client/.swiftpm/AdaEngine`, then uses the sibling `AdaEngine`
 checkout (for example `D:\Development\AdaEngine` next to `D:\Development\Sloppy`).
 Changes to that checkout are compiled directly into the client. If no sibling
 checkout exists, it uses `Vendor/AdaEngine`.
@@ -33,6 +34,19 @@ Run the full client tests on macOS until that upstream plugin supports Windows.
 On Windows, `./scripts/test-workspace-core.ps1` runs the workspace networking,
 navigation, preference, and screen-state tests in an isolated SwiftPM package
 using exact copies of the production sources. It does not cover AdaUI rendering.
+
+## Native Markdown
+
+Use an AdaEngine checkout that exports `MarkdownView` from AdaUI. The client renders streaming
+and completed assistant responses, task descriptions, comments and automation summaries with
+the same view. User messages and system text stay literal. The desktop message copy action
+keeps the original source. Copy code extracts only the code payload. Images display their
+description until an approved image resolver is supplied.
+
+Open “Refine the workspace layout” on the loopback preview server to check nested lists,
+task markers, a quote, a Swift fence, an aligned table and a link. Set
+`SLOPPY_CLIENT_PREVIEW_THEME=light` alongside the preview URL for the light appearance.
+The preview defaults to dark and never changes the saved connection.
 
 ## Generate Xcode project
 

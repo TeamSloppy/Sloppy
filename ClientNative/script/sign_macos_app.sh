@@ -33,6 +33,14 @@ BUNDLE_IDENTIFIER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$AP
 FRAMEWORK="$APP_PATH/Contents/Frameworks/Sparkle.framework"
 VERSION="$FRAMEWORK/Versions/Current"
 
+if [[ "$BUNDLE_IDENTIFIER" == "team.sloppy.desktop-companion" ]]; then
+    for tool in whisper-cli llama-server; do
+        helper="$APP_PATH/Contents/Helpers/$tool"
+        [[ -f "$helper" ]] || continue
+        codesign "${SIGNING_OPTIONS[@]}" --identifier "$BUNDLE_IDENTIFIER.$tool" "$helper"
+    done
+fi
+
 # Sign Sparkle helpers before their containing framework and application.
 for PATH_TO_SIGN in \
     "$VERSION/XPCServices/Downloader.xpc" \

@@ -21,7 +21,15 @@ struct UIPluginManifest: Codable, Sendable {
 
     static let health = "core.health.read"
     static let schedule = "background.schedule"
-    static let supported: Set<String> = [health, schedule]
+    enum PlannerCapability: String, CaseIterable {
+        case read = "planner.items.read"
+        case create = "planner.items.create"
+        case complete = "planner.items.complete"
+        case reschedule = "planner.items.reschedule"
+        case reminders = "planner.reminders.read"
+    }
+
+    static let supported: Set<String> = Set([health, schedule] + PlannerCapability.allCases.map(\.rawValue))
 
     func validate(files: [String: Data]) throws {
         let names = permissions.map(\.capability)

@@ -157,11 +157,20 @@ public final class ClientSettings {
             if let data = try? JSONEncoder().encode(instanceSelection) {
                 UserDefaults.standard.set(data, forKey: Keys.instanceSelection)
             }
+            if instanceSelection != oldValue, localConsoleHostID != nil {
+                rebuildInstanceDirectory()
+            }
         }
     }
 
     public var discoveredInstances: [SloppyInstance] = []
     public var unverifiedConsoleHostIDs: Set<UUID> = []
+    private var localInstances: [SloppyInstance] = []
+    private var managedInstances: [SloppyInstance] = []
+    private var consoleInstances: [SloppyInstance] = []
+    private var localConsoleHostID: UUID?
+    private var localDirectoryRevision = UUID()
+    private var consoleDirectoryRevision = UUID()
 
     public var baseURL: URL {
         ServerAddress(scheme: serverScheme, host: serverHost, port: serverPort).baseURL
@@ -227,11 +236,16 @@ public final class ClientSettings {
     }
 
     public func installMeshTopology(_ topology: ClientMeshTopology, coordinatorBaseURL: URL) {
-        discoveredInstances = topology.instances(coordinatorBaseURL: coordinatorBaseURL)
-        if case .instance(let selectedID) = instanceSelection,
-           !discoveredInstances.contains(where: { $0.id == selectedID }) {
-            instanceSelection = .all
+        guard let current = localInstances.first(where: \.isLocal),
+              current.endpoint == .direct(baseURL: coordinatorBaseURL) else { return }
+        localInstances = topology.instances(coordinatorBaseURL: coordinatorBaseURL).map { instance in
+            guard instance.isLocal else { return instance }
+            var local = instance
+            local.id = current.id
+            return local
         }
+        rebuildInstanceDirectory()
+        reconcileInstanceSelection()
     }
 
     public func installLocalInstance(baseURL: URL, name: String? = nil) {
@@ -242,15 +256,25 @@ public final class ClientSettings {
             status: .online,
             isLocal: true
         )
-        discoveredInstances = [instance]
+        localDirectoryRevision = UUID()
+        localInstances = [instance]
+        localConsoleHostID = nil
+        rebuildInstanceDirectory()
+        if case .instance(let id) = instanceSelection, id != instance.id {
+            instanceSelection = .all
+        }
     }
 
     public func installManagedHosts(_ hosts: [RemoteDevice], relayURL: URL) {
-        let existing = discoveredInstances.filter {
-            if case .managed = $0.endpoint { return false }
-            return true
+        managedInstances = makeManagedInstances(hosts, relayURL: relayURL)
+        rebuildInstanceDirectory()
+        if selectedInstance == nil, localInstances.isEmpty, consoleInstances.isEmpty, let first = managedInstances.first {
+            instanceSelection = .instance(first.id)
         }
-        let managed = hosts.filter { $0.kind == .host && $0.status == .active }
+    }
+
+    private func makeManagedInstances(_ hosts: [RemoteDevice], relayURL: URL) -> [SloppyInstance] {
+        hosts.filter { $0.kind == .host && $0.status == .active }
             .map { host in
                 SloppyInstance(
                     id: "managed:\(host.spaceID):\(host.id)",
@@ -260,27 +284,96 @@ public final class ClientSettings {
                     isLocal: false
                 )
             }
-        discoveredInstances = existing + managed
-        if selectedInstance == nil, !existing.contains(where: \.isLocal),
-           let first = managed.first {
-            instanceSelection = .instance(first.id)
-        }
     }
 
-    public func installConsoleInstances(_ instances: [InstanceBinding], unverifiedHostIDs: Set<UUID>, relayURL: URL) {
+    func installConsoleInstances(
+        _ instances: [InstanceBinding], unverifiedHostIDs: Set<UUID>, relayURL: URL,
+        localProof: ConsoleLocalIdentityProof? = nil, challenge: UUID? = nil
+    ) {
         unverifiedConsoleHostIDs = unverifiedHostIDs
-        let hosts = CloudServerSelection.activeInstances(instances).map { instance in
+        let active = CloudServerSelection.activeInstances(instances)
+        localConsoleHostID = nil
+        if let localProof, let challenge,
+           localInstances.contains(where: { $0.isLocal && ServerAddress.isLoopbackHost($0.endpoint.coordinatorBaseURL.host) }) {
+            localConsoleHostID = active.first(where: { localProof.matches($0, challenge: challenge) })?.hostDeviceID
+        }
+        let hosts = active.map { instance in
             RemoteDevice(id: instance.hostDeviceID, spaceID: instance.spaceID, principalID: instance.ownerID,
                          kind: .host, name: instance.name, signingPublicKey: instance.authorityPublicKey,
                          encryptionPublicKey: Data(), encryptionKeySignature: Data(),
                          capabilities: ["console.remote.v2"], online: true)
         }
-        let selection = instanceSelection
-        installManagedHosts(hosts, relayURL: relayURL)
-        if selection == .all {
-            instanceSelection = .all
-        } else if case .instance(let id) = selection,
-                  !discoveredInstances.contains(where: { $0.id == id }) {
+        consoleInstances = makeManagedInstances(hosts, relayURL: relayURL)
+        rebuildInstanceDirectory()
+        reconcileInstanceSelection()
+    }
+
+    public func refreshConsoleDirectory() async throws -> ConsoleAccountClient.Snapshot? {
+        let revision = consoleDirectoryRevision
+        guard await ConsoleAccountClient.shared.isSignedIn() else { return nil }
+        let snapshot = try await ConsoleAccountClient.shared.snapshot()
+        try Task.checkCancellation()
+        guard revision == consoleDirectoryRevision else { throw CancellationError() }
+        try await installConsoleDirectory(snapshot)
+        return snapshot
+    }
+
+    public func installConsoleDirectory(_ snapshot: ConsoleAccountClient.Snapshot) async throws {
+        let revision = consoleDirectoryRevision
+        let localRevision = localDirectoryRevision
+        let challenge = UUID()
+        var proof: ConsoleLocalIdentityProof?
+        if case .direct(let url) = localInstances.first(where: \.isLocal)?.endpoint,
+           ServerAddress.isLoopbackHost(url.host), snapshot.instances.contains(where: { $0.status == .active }) {
+            let core = BackendHTTPClient(baseURL: url)
+            proof = try? ConsoleWire.decode(ConsoleLocalIdentityProof.self, from: await core.getData(
+                "/v1/console/identity?challenge=\(challenge.uuidString)", timeout: 2, allowsAuthRecovery: false
+            ))
+        }
+        try Task.checkCancellation()
+        guard revision == consoleDirectoryRevision else { throw CancellationError() }
+        let unverified = await ConsoleRemoteClientRegistry.shared.installDirectory(snapshot)
+        try Task.checkCancellation()
+        guard revision == consoleDirectoryRevision else { throw CancellationError() }
+        installConsoleInstances(snapshot.instances, unverifiedHostIDs: unverified, relayURL: ManagedRemoteClient.productionURL,
+            localProof: localRevision == localDirectoryRevision ? proof : nil,
+            challenge: challenge)
+    }
+
+    public func clearConsoleDirectory() {
+        consoleDirectoryRevision = UUID()
+        consoleInstances = []
+        localConsoleHostID = nil
+        unverifiedConsoleHostIDs = []
+        rebuildInstanceDirectory()
+        reconcileInstanceSelection()
+    }
+
+    public func selectConsoleInstance(hostID: UUID) {
+        if hostID == localConsoleHostID,
+           activeInstanceEndpoint == localInstances.first(where: \.isLocal)?.endpoint {
+            return // This Core already owns the active direct workspace.
+        }
+        if let instance = consoleInstances.first(where: { $0.endpoint.managedHostID == hostID }) {
+            instanceSelection = .instance(instance.id)
+        }
+    }
+
+    private func rebuildInstanceDirectory() {
+        let cloudHostIDs = Set(consoleInstances.compactMap { $0.endpoint.managedHostID })
+        let keepSelectedRelay = localConsoleHostID != nil && consoleInstances.contains {
+            $0.id == instanceSelection.instanceID && $0.endpoint.managedHostID == localConsoleHostID
+        }
+        // Keep the selected route and its authorization when two rows become one.
+        discoveredInstances = localInstances.filter { !keepSelectedRelay || !$0.isLocal }
+            + managedInstances.filter { instance in
+                instance.endpoint.managedHostID.map { !cloudHostIDs.contains($0) } ?? true
+            }
+            + consoleInstances.filter { keepSelectedRelay || $0.endpoint.managedHostID != localConsoleHostID }
+    }
+
+    private func reconcileInstanceSelection() {
+        if case .instance = instanceSelection, selectedInstance == nil {
             instanceSelection = .all
         }
     }

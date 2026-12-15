@@ -7,6 +7,7 @@ final class DesktopPointerShortcut {
     var onPressed: (() -> Void)?
     var onWheel: (() -> Void)?
     var onActionRing: (() -> Void)?
+    var onLive: (() -> Void)?
     var onReleased: ((DesktopPointerShortcutState.Release) -> Void)?
     var onCancelled: (() -> Void)?
     var onDoubleTap: (() -> Void)?
@@ -25,6 +26,8 @@ final class DesktopPointerShortcut {
     private var enabledKeys: Set<UInt16> = [61, 54]
     private(set) var mode: DesktopPointerShortcutMode
     private var hotKey: DesktopPointerHotKey?
+    private var liveHotKey: DesktopPointerHotKey?
+    private var livePressed = false
     private var optionSpacePressed = false
     private(set) var hotKeyRegistrationStatus: OSStatus = noErr
 
@@ -43,6 +46,12 @@ final class DesktopPointerShortcut {
         hotKeyRegistrationStatus = registration.start()
         if hotKeyRegistrationStatus == noErr { hotKey = registration }
         else { onError?("Could not register Option + Space (macOS error \(hotKeyRegistrationStatus)).") }
+        let live = DesktopPointerHotKey(id: 2) { [weak self] in self?.handleLive(pressed: $0) }
+        if live.start(key: UInt32(kVK_ANSI_L), modifiers: UInt32(controlKey | shiftKey)) == noErr {
+            liveHotKey = live
+        } else {
+            onError?("Control + Shift + L is unavailable. Use Open Sloppy Live in the menu.")
+        }
         if mode == .optionSpace && !magicPointerEnabled { return }
         enabledKeys = rightCommandEnabled ? [keyCode, 54] : [keyCode]
         let mask: NSEvent.EventTypeMask = [.flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
@@ -58,6 +67,8 @@ final class DesktopPointerShortcut {
     func stop() {
         magicTaps.cancel()
         hotKey = nil
+        liveHotKey = nil
+        livePressed = false
         optionSpacePressed = false
         holdTask?.cancel()
         state.cancel()
@@ -122,6 +133,15 @@ final class DesktopPointerShortcut {
         }
     }
 
+    func handleLive(pressed: Bool) {
+        guard livePressed != pressed else { return }
+        livePressed = pressed
+        if pressed {
+            cancelForOtherInput(notify: false)
+            onLive?()
+        }
+    }
+
     func handleOptionSpace(pressed: Bool) {
         if pressed {
             guard !optionSpacePressed else { return }
@@ -152,10 +172,14 @@ private final class DesktopPointerHotKey {
     private var handler: EventHandlerRef?
     private let onEvent: @MainActor (Bool) -> Void
 
-    init(onEvent: @escaping @MainActor (Bool) -> Void) { self.onEvent = onEvent }
+    private let id: UInt32
+    init(id: UInt32 = 1, onEvent: @escaping @MainActor (Bool) -> Void) {
+        self.id = id
+        self.onEvent = onEvent
+    }
 
     @MainActor
-    func start() -> OSStatus {
+    func start(key: UInt32 = 49, modifiers: UInt32 = UInt32(optionKey)) -> OSStatus {
         var events = [
             EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed)),
             EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyReleased)),
@@ -165,7 +189,9 @@ private final class DesktopPointerHotKey {
             var id = EventHotKeyID()
             guard GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
                                     nil, MemoryLayout<EventHotKeyID>.size, nil, &id) == noErr,
-                  id.signature == DesktopPointerHotKey.signature, id.id == 1 else { return OSStatus(eventNotHandledErr) }
+                  id.signature == DesktopPointerHotKey.signature else { return OSStatus(eventNotHandledErr) }
+            let registration = Unmanaged<DesktopPointerHotKey>.fromOpaque(context).takeUnretainedValue()
+            guard registration.id == id.id else { return OSStatus(eventNotHandledErr) }
             let pressed = GetEventKind(event) == UInt32(kEventHotKeyPressed)
             // Application event handlers run on the main event loop.
             return MainActor.assumeIsolated {
@@ -174,7 +200,7 @@ private final class DesktopPointerHotKey {
             }
         }, events.count, &events, Unmanaged.passUnretained(self).toOpaque(), &handler)
         guard status == noErr else { return status }
-        return RegisterEventHotKey(49, UInt32(optionKey), EventHotKeyID(signature: Self.signature, id: 1),
+        return RegisterEventHotKey(key, modifiers, EventHotKeyID(signature: Self.signature, id: id),
                                    GetApplicationEventTarget(), OptionBits(kEventHotKeyExclusive), &hotKey)
     }
 

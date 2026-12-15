@@ -3,6 +3,42 @@ import Testing
 @testable import sloppy
 
 @Suite struct RemoteTransportRegressionTests {
+    @Test func relayDropReconnectsImmediatelyButFailedAttemptsRespectBackoff() {
+        var schedule = ConsoleRelaySchedule()
+        var now = ContinuousClock.now
+        #expect(schedule.shouldConnect(at: now, connected: false))
+        schedule.succeeded(at: now)
+        #expect(!schedule.shouldConnect(at: now + .seconds(29), connected: true))
+        #expect(schedule.shouldConnect(at: now + .seconds(30), connected: true))
+        #expect(schedule.shouldConnect(at: now, connected: false))
+        for delay in [2, 4, 8, 16, 30, 30] {
+            let actual = schedule.failed(at: now)
+            #expect(actual == delay)
+            now += .seconds(delay)
+            #expect(!schedule.shouldConnect(at: now - .seconds(1), connected: false))
+            #expect(schedule.shouldConnect(at: now, connected: false))
+        }
+        schedule.succeeded(at: now)
+        #expect(schedule.shouldConnect(at: now, connected: false))
+        let resetDelay = schedule.failed(at: now)
+        #expect(resetDelay == 2)
+    }
+
+    @Test func onlyOneTransientRefreshFailureCanRetainAnEstablishedSocket() {
+        var schedule = ConsoleRelaySchedule()
+        let timeout = URLError(.timedOut)
+        #expect(!schedule.canRetryRefresh(timeout, connected: true))
+        schedule.succeeded(at: .now)
+        #expect(!schedule.canRetryRefresh(timeout, connected: false))
+        #expect(!schedule.canRetryRefresh(URLError(.serverCertificateUntrusted), connected: true))
+        #expect(!schedule.canRetryRefresh(URLError(.userAuthenticationRequired), connected: true))
+        #expect(schedule.canRetryRefresh(timeout, connected: true))
+        _ = schedule.failed(at: .now)
+        #expect(!schedule.canRetryRefresh(timeout, connected: true))
+        schedule.succeeded(at: .now)
+        #expect(schedule.canRetryRefresh(timeout, connected: true))
+    }
+
     @Test func concurrentRelayStartsShareSetupBeforeItSuspends() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("relay-start-\(UUID())")
         var config = CoreConfig.test

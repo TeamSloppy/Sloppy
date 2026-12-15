@@ -45,6 +45,7 @@ struct ChatScreenRenderingTests {
 
         #expect(source.contains("let showsComposer = true"))
         #expect(source.contains("bottomClearance: composerScrollInset"))
+        #expect(source.contains(".padding(.bottom, composerReservedHeight)"))
         #expect(source.contains("Spacer(minLength: bottomClearance)"))
     }
 }

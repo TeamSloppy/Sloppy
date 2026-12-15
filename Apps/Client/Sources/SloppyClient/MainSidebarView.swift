@@ -20,15 +20,16 @@ struct MainSidebarView: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let content = viewModel.sidebarContent
+        return VStack(alignment: .leading, spacing: 0) {
             header
             ScrollView(respectsSafeArea: false) {
                 VStack(alignment: .leading, spacing: 20) {
                     primaryActions
                     agentsSection
-                    prioritySection
-                    projectsSection
-                    recentsSection
+                    prioritySection(content)
+                    projectsSection(content)
+                    recentsSection(content)
                     if let error = viewModel.catalogError {
                         Text(error)
                             .font(.system(size: 12))
@@ -123,8 +124,9 @@ struct MainSidebarView: View {
         }
     }
 
-    private var projectsSection: some View {
-        VStack(alignment: .leading, spacing: 2) {
+    private func projectsSection(_ content: ChatSidebarContent) -> some View {
+        let projects = viewModel.visibleProjects(in: content)
+        return VStack(alignment: .leading, spacing: 2) {
             HStack {
                 sectionLabel("Projects")
                 Spacer()
@@ -132,10 +134,10 @@ struct MainSidebarView: View {
                     Icons.symbol(.grid, size: 16).foregroundColor(theme.colors.textMuted).frame(width: 30, height: 30)
                 }.accessibilityIdentifier("sidebar.projects")
             }
-            if viewModel.visibleProjects.isEmpty {
+            if projects.isEmpty {
                 status(viewModel.isLoadingProjects ? "Loading projects…" : "No projects")
             }
-            ForEach(viewModel.visibleProjects) { project in
+            ForEach(projects) { project in
                 HStack(spacing: 0) {
                     row(.layers, project.name, selected: viewModel.navigation.section == .project && viewModel.workspaceProject?.id == project.id,
                         id: "sidebar.project.\(project.id)") { viewModel.selectProject(project) }
@@ -143,13 +145,12 @@ struct MainSidebarView: View {
                         Icons.symbol(.chatAddOn, size: 16).foregroundColor(theme.colors.textMuted).frame(width: 30, height: 32)
                     }.accessibilityIdentifier("sidebar.project.\(project.id).newChat")
                 }
-                projectSessions(project)
+                projectSessions(project, sessions: content.sessions(in: project.id))
             }
         }
     }
 
-    private func projectSessions(_ project: APIProjectRecord) -> some View {
-        let sessions = viewModel.sidebarContent.sessions(in: project.id)
+    private func projectSessions(_ project: APIProjectRecord, sessions: [ChatSessionSummary]) -> some View {
         let expanded = viewModel.expandedTaskLists.contains(project.id)
         return VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(sessions.prefix(expanded ? sessions.count : 5))) { session in chatSessionRow(session) }
@@ -160,18 +161,17 @@ struct MainSidebarView: View {
         }.padding(.leading, 22)
     }
 
-    private var prioritySection: some View {
+    private func prioritySection(_ content: ChatSidebarContent) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            if !viewModel.sidebarContent.pinned.isEmpty {
+            if !content.pinned.isEmpty {
                 sectionLabel("Priority")
-                ForEach(viewModel.sidebarContent.pinned) { session in chatSessionRow(session) }
+                ForEach(content.pinned) { session in chatSessionRow(session) }
             }
         }
     }
 
-    private var recentsSection: some View {
-        let content = viewModel.sidebarContent
-        return VStack(alignment: .leading, spacing: 2) {
+    private func recentsSection(_ content: ChatSidebarContent) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
             if !content.personal.isEmpty { sectionLabel("Personal") }
             ForEach(content.personal) { session in chatSessionRow(session) }
             if content.pinned.isEmpty && content.recent.isEmpty {

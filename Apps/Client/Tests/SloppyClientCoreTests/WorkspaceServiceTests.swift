@@ -9,6 +9,17 @@ private final class WorkspaceProtocol: URLProtocol, @unchecked Sendable {
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() {}
+    // URLSession on Darwin hands URLProtocol a stream even for a request created with httpBody.
+    private var requestPayload: [String: Any]? {
+        if let data = request.httpBody {
+            return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        }
+        guard let stream = request.httpBodyStream else { return nil }
+        stream.open()
+        defer { stream.close() }
+        return try? JSONSerialization.jsonObject(with: stream) as? [String: Any]
+    }
+
     override func startLoading() {
         guard let url = request.url else { return }
         let path = url.absoluteString
@@ -19,7 +30,7 @@ private final class WorkspaceProtocol: URLProtocol, @unchecked Sendable {
             status = path.contains("agent%2Fone") ? 200 : 400
             body = "[]"
         } else if url.path.hasSuffix("/cron/task") && request.httpMethod == "PUT" {
-            let payload = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+            let payload = requestPayload
             status = payload?["enabled"] as? Bool == false ? 200 : 400
             body = #"{"id":"task","agentId":"agent","channelId":"channel","schedule":"0 9 * * *","command":"Check builds","enabled":false,"createdAt":"2026-10-27T10:00:00Z","updatedAt":"2026-10-27T10:01:00Z"}"#
         } else if url.path == "/v1/workspaces" {
@@ -30,11 +41,11 @@ private final class WorkspaceProtocol: URLProtocol, @unchecked Sendable {
             status = 404
             body = #"{"error":"Missing route"}"#
         } else if url.path.hasSuffix("/transactions") && request.httpMethod == "POST" {
-            let payload = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+            let payload = requestPayload
             status = payload?["baseRevision"] as? Int == 3 && (payload?["expectedElementRevisions"] as? [String: Int])?["note"] == 2 && path.contains("canvas%2Fone") ? 200 : 400
             body = #"{"id":"tx","workspaceId":"canvas/one","revision":4,"operations":[{"kind":"element.delete","targetId":"note"}]}"#
         } else if url.path.hasSuffix("/automations/check/run") && request.httpMethod == "POST" {
-            let payload = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+            let payload = requestPayload
             status = payload?["actorId"] as? String == "human:admin" && (payload?["input"] as? [String: String])?["branch"] == "main" ? 200 : 400
             body = #"{"run":{"id":"run","automationId":"check","projectId":"project","workflowId":"workflow","repositoryFullName":"sample/repo","triggerType":"manual","status":"queued","startedAt":"2026-10-27T10:00:00Z"}}"#
         } else if url.path == "/v1/projects/fallback/files" {
@@ -46,7 +57,7 @@ private final class WorkspaceProtocol: URLProtocol, @unchecked Sendable {
             status = items?.first(where: { $0.name == "q" })?.value == "a&b #c" && items?.first(where: { $0.name == "limit" })?.value == "100" ? 200 : 400
             body = #"[{"path":"Sources/a&b.swift","type":"file"}]"#
         } else if url.path.hasSuffix("/tasks/task") && request.httpMethod == "PATCH" {
-            let payload = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+            let payload = requestPayload
             status = payload?["status"] as? String == "done" && payload?["title"] == nil ? 200 : 400
             body = #"{"id":"project","name":"Project","description":"","tasks":[{"id":"task","title":"Existing title","status":"done"}]}"#
         } else {

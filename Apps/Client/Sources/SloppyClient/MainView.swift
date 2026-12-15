@@ -8,7 +8,7 @@ import SloppyFeatureProjects
 
 @Observable
 @MainActor
-final class MainViewModel {
+final class MainViewModel: ChatProjectSource {
     let baseURL: URL
     let settings: ClientSettings
     let connectionMonitor: ConnectionMonitor
@@ -41,28 +41,27 @@ final class MainViewModel {
     var navigation = WorkspaceNavigation()
     var searchText = ""
     var catalogSessions: [ChatSessionSummary] = []
-    var catalogError: String?
+    private var projectsError: String?
+    private var sessionsError: String?
+    var catalogError: String? { projectsError ?? sessionsError }
+    @ObservationIgnored private var catalogGeneration = 0
     private let initialChatModel: ChatScreenViewModel
     var chatModels: [UUID: ChatScreenViewModel] = [:]
     var chatViewModel: ChatScreenViewModel {
         chatModels[navigation.selectedTabID] ?? initialChatModel
     }
     var sidebarContent: ChatSidebarContent {
-        var sessions = catalogSessions
-        for model in chatModels.values {
-            for session in model.sessions {
-                if let index = sessions.firstIndex(where: { $0.id == session.id && $0.agentId == session.agentId }) {
-                    if session.updatedAt >= sessions[index].updatedAt { sessions[index] = session }
-                } else {
-                    sessions.append(session)
-                }
-            }
-        }
-        return ChatSidebarContent(sessions: sessions, pinnedIDs: settings.pinnedSessionIds, query: searchText)
+        ChatSidebarContent(
+            sessions: catalogSessions,
+            tabSessions: navigation.tabs.compactMap { chatModels[$0.id]?.sessions },
+            pinnedIDs: settings.pinnedSessionIds,
+            query: searchText
+        )
     }
-    var visibleProjects: [APIProjectRecord] {
+
+    func visibleProjects(in content: ChatSidebarContent) -> [APIProjectRecord] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        return projects.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) || !sidebarContent.sessions(in: $0.id).isEmpty }
+        return projects.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) || !content.sessions(in: $0.id).isEmpty }
     }
     var chatNavigationSerial = 0
     
@@ -93,17 +92,20 @@ final class MainViewModel {
         surface = WorkspaceSurfaceModel(api: SloppyAPIClient(baseURL: baseURL))
         initialChatModel = ChatScreenViewModel(apiClient: SloppyAPIClient(baseURL: baseURL), settings: settings,
                                               connectionMonitor: connectionMonitor, onOpenSettings: onOpenSettings)
+        initialChatModel.projectSource = self
         chatModels[navigation.selectedTabID] = initialChatModel
     }
 
     private func makeChatModel(restoresLastSession: Bool) -> ChatScreenViewModel {
-        ChatScreenViewModel(
+        let model = ChatScreenViewModel(
             apiClient: SloppyAPIClient(baseURL: baseURL),
             settings: settings,
             connectionMonitor: connectionMonitor,
             onOpenSettings: onOpenSettings,
             restoresLastSession: restoresLastSession
         )
+        model.projectSource = self
+        return model
     }
     
     func openMobileSidebar() {
@@ -170,7 +172,7 @@ final class MainViewModel {
                 for model in chatModels.values { model.removeDeletedSession(session) }
                 await refreshCatalog()
             } catch {
-                catalogError = error.localizedDescription
+                sessionsError = error.localizedDescription
             }
         }
     }
@@ -246,32 +248,34 @@ final class MainViewModel {
             isLoadingProjects = false
         }
         
-        let client = SloppyAPIClient(baseURL: baseURL)
-        do {
-            projects = try await client.fetchProjects()
-            catalogError = nil
-        } catch {
-            catalogError = error.localizedDescription
-        }
-        await refreshCatalog()
         chatViewModel.loadInitialData()
-        
+        async let catalog: Void = refreshCatalog()
+        do {
+            projects = try await surface.api.fetchProjects()
+            projectsError = nil
+        } catch {
+            projectsError = error.localizedDescription
+        }
+        await catalog
+
         if selectedSidebarItem == nil {
             selectedSidebarItem = .chats
         }
     }
 
     func refreshCatalog() async {
+        catalogGeneration += 1
+        let generation = catalogGeneration
         do {
-            let client = SloppyAPIClient(baseURL: baseURL)
-            let agents = try await client.fetchAgents()
-            var sessions: [ChatSessionSummary] = []
-            for agent in agents {
-                sessions += try await client.fetchAgentSessions(agentId: agent.id)
-            }
-            catalogSessions = sessions
+            let result = try await surface.api.fetchSessionCatalog()
+            guard !Task.isCancelled, catalogGeneration == generation else { return }
+            let retained = catalogSessions.filter { result.failedAgents.contains($0.agentId) }
+            catalogSessions = result.sessions + retained
+            sessionsError = result.failedAgents.isEmpty ? nil
+                : "Could not refresh chats for " + result.failedAgents.sorted().joined(separator: ", ")
         } catch {
-            catalogError = error.localizedDescription
+            guard !Task.isCancelled, catalogGeneration == generation else { return }
+            sessionsError = error.localizedDescription
         }
     }
 

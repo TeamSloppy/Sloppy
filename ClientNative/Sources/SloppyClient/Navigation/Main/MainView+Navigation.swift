@@ -248,6 +248,8 @@ extension MainView {
         Group {
             if viewModel.selectedAppSection == .attention {
                 AttentionScreen(inbox: viewModel.attentionInbox)
+            } else if viewModel.selectedAppSection == .today {
+                TodayPlannerScreen(apiClient: viewModel.apiClient)
             } else if viewModel.selectedAppSection == .scheduled {
                 ScheduledTasksScreen(apiClient: viewModel.apiClient)
             } else if viewModel.selectedAppSection == .usage {

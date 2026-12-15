@@ -7,6 +7,13 @@ struct DesktopCompanionSettingsView: View {
 
     var body: some View {
         Form {
+            Section("Sloppy Live") {
+                LiveSetupView(model: model)
+                if model.liveSetup.ready && model.liveSpeechPreference != .automatic {
+                    Button("Use local Whisper") { model.liveSpeechPreference = .automatic }
+                        .disabled(model.liveVoice.enabled)
+                }
+            }
             Section("Local Sloppy") {
                 LabeledContent("Instance") { Text(model.coreAddress).textSelection(.enabled) }
                     .accessibilityIdentifier("companion.core-address")
@@ -14,7 +21,7 @@ struct DesktopCompanionSettingsView: View {
                     Picker("Agent", selection: $model.selectedAgentID) {
                         ForEach(model.agents) { agent in Text(agent.displayName).tag(agent.id) }
                     }
-                    .disabled(model.isConnecting || model.canStop || model.isStopping)
+                    .disabled(model.isConnecting || model.canStop || model.isStopping || model.liveVoice.enabled)
                 }
                 Button(model.isConnecting ? "Connecting…" : "Reconnect") {
                     Task { await model.connect(); applyShortcut() }
@@ -54,13 +61,22 @@ struct DesktopCompanionSettingsView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Voice conversation") {
-                Toggle("Speak agent replies", isOn: $model.voiceRepliesEnabled)
+                Picker("Live transcription", selection: $model.liveSpeechPreference) {
+                    Text("Automatic · On this Mac").tag(LiveSpeechPreference.automatic)
+                    Text("Apple Speech").tag(LiveSpeechPreference.apple)
+                    Text("Sloppy Core").tag(LiveSpeechPreference.core)
+                }
+                .disabled(model.liveVoice.enabled)
+                .accessibilityIdentifier("live.speech-engine")
+                Text(engineDescription)
+                    .font(.caption).foregroundStyle(.secondary)
+                Toggle("Magic Pointer · Speak agent replies", isOn: $model.voiceRepliesEnabled)
                     .onChange(of: model.voiceRepliesEnabled) { _, _ in model.saveMagicPointerPreferences() }
                 Picker("Voice language", selection: $model.voiceLocaleIdentifier) {
                     Text("Russian").tag("ru-RU")
                     Text("English").tag("en-US")
                     Text("Japanese").tag("ja-JP")
-                }.onChange(of: model.voiceLocaleIdentifier) { _, _ in model.saveMagicPointerPreferences() }
+                }.disabled(model.liveVoice.enabled).onChange(of: model.voiceLocaleIdentifier) { _, _ in model.saveMagicPointerPreferences() }
                 if let pointer = model.magicPointer {
                     Text(pointer.state.title).foregroundStyle(.secondary)
                     if pointer.canRetry { Button("Retry unsent turn") { pointer.retry() } }
@@ -72,6 +88,15 @@ struct DesktopCompanionSettingsView: View {
             Text(model.status).foregroundStyle(.secondary)
         }
         .formStyle(.grouped)
+        .onAppear { model.liveSetup.refresh() }
         .frame(width: 460, height: 720)
+    }
+
+    private var engineDescription: String {
+        switch model.liveSpeechPreference.engine(whisper: LiveLocalWhisper.installed()) {
+        case .whisper: "Live uses local Whisper. Siri and Dictation can stay off."
+        case .apple: "Live uses Apple Speech. Enable Dictation in System Settings → Keyboard."
+        case .core: "Live sends voiced audio to the transcription provider configured in Core. This may use a cloud service."
+        }
     }
 }

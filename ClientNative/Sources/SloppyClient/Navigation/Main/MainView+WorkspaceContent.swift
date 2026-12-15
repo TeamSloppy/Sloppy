@@ -109,6 +109,7 @@ extension MainView {
            let secondaryTab = viewModel.tabs.first(where: { $0.id == desktopSplitState.secondaryTabID }) {
             DesktopSplitContentView(
                 fraction: desktopSplitState.fraction,
+                secondarySelected: viewModel.selectedTabID == secondaryTab.id,
                 onFractionChange: viewModel.updateDesktopSplitFraction(_:),
                 onClearSplit: viewModel.clearDesktopSplit,
                 primary: { desktopTabContent(for: primaryTab) },

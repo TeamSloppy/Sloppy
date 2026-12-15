@@ -112,10 +112,17 @@ public final class ConnectionMonitor {
             if !Task.isCancelled {
                 state = reachable ? .connected : .disconnected
             }
-            let isLoopback = endpoint.isDirect && ServerAddress.isLoopbackHost(baseURL.host)
-            let delay: TimeInterval = !reachable && isLoopback ? 2 : checkInterval
-            try? await Task.sleep(for: .seconds(delay))
+            try? await Task.sleep(for: .seconds(nextCheckInterval))
         }
+    }
+
+    var nextCheckInterval: TimeInterval {
+        guard consecutiveHealthFailures > 0 else { return checkInterval }
+        if endpoint.isDirect && ServerAddress.isLoopbackHost(baseURL.host) { return 2 }
+        // Probe promptly after a drop or peer reset. Avoid polling an offline
+        // host at the fast rate for the duration of a sustained outage.
+        if case .managed = endpoint, consecutiveHealthFailures <= 2 { return 1 }
+        return checkInterval
     }
 
     func checkHealth() async -> Bool {

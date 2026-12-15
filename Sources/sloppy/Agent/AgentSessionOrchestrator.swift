@@ -340,10 +340,10 @@ actor AgentSessionOrchestrator {
         pendingMessageIDsProvider = provider
     }
 
-    private var toolExclusionProvider: (@Sendable (String) async -> Set<String>)?
+    private var toolExclusionProvider: (@Sendable (String, String) async -> Set<String>)?
 
     /// Supplies the tool IDs the agent's policy forbids, so their schemas are not sent to the model.
-    func setToolExclusionProvider(_ provider: (@Sendable (String) async -> Set<String>)?) {
+    func setToolExclusionProvider(_ provider: (@Sendable (String, String) async -> Set<String>)?) {
         toolExclusionProvider = provider
     }
 
@@ -1912,7 +1912,7 @@ actor AgentSessionOrchestrator {
             selectedAutoRouteModeByChannel[channelID] = continuationMode
         }
         if let toolExclusionProvider {
-            let excluded = await toolExclusionProvider(agentID)
+            let excluded = await toolExclusionProvider(agentID, sessionID)
             if await runtime.setChannelExcludedTools(channelId: channelID, toolIDs: excluded) {
                 await runtime.invalidateChannelSession(channelId: channelID)
             }

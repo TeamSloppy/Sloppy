@@ -67,7 +67,7 @@ struct MobileRootShellView<ConnectionContent: View>: View {
                !launch.browser.isBrowsing || hasOpenedWork || collectionRequest != nil {
                 MainView(endpoint: workspaceEndpoint, settings: root.settings,
                     connectionMonitor: root.connectionMonitor, rootSafeAreaInsets: safeAreaInsets,
-                    onOpenSettings: { root.presentSettings($0) }, onOpenWorkspace: { root.showConnectionSetup() },
+                    onOpenSettings: { root.presentSettings($0) }, onOpenWorkspace: { root.showsCloudConnectionSetup = true },
                     menuBarQuickActionRequest: root.menuBarQuickActionRequest,
                     onConsumeMenuBarQuickAction: root.consumeMenuBarAction,
                     deepLinkRequest: root.appDeepLinkRequest, onConsumeDeepLink: root.consumeDeepLink,
@@ -143,7 +143,7 @@ struct MobileRootShellView<ConnectionContent: View>: View {
             let endpoint = workspaceEndpoint
             let model = MainViewModel(endpoint: endpoint, settings: root.settings,
                 connectionMonitor: root.connectionMonitor,
-                onOpenSettings: { root.presentSettings($0) }, onOpenWorkspace: { root.showConnectionSetup() })
+                onOpenSettings: { root.presentSettings($0) }, onOpenWorkspace: { root.showsCloudConnectionSetup = true })
             workspace = model
             let chat = BrowserAgentChatState(chat: model.makeStandaloneChatViewModel(), apiClient: model.apiClient)
             chat.chat.applyNavigationRequest(.init(id: 1, context: .blank))

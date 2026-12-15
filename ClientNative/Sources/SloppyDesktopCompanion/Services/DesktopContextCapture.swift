@@ -144,6 +144,39 @@ final class DesktopContextCapture {
         throw DesktopCaptureError.missingWindow
     }
 
+    func liveWindows() async throws -> [LiveWindow] {
+        let content = try await shareableContent()
+        return content.windows.compactMap { window in
+            guard let owner = window.owningApplication,
+                  owner.processID != ProcessInfo.processInfo.processIdentifier,
+                  !excludedWindowIDs.contains(window.windowID), window.windowLayer == 0,
+                  window.frame.width >= 80, window.frame.height >= 48 else { return nil }
+            return LiveWindow(id: window.windowID, pid: owner.processID, name: owner.applicationName,
+                              title: window.title ?? "")
+        }
+    }
+
+    func captureLiveWindow(_ target: LiveWindow) async throws -> DesktopImageCapture {
+        let content = try await shareableContent()
+        guard let window = content.windows.first(where: {
+            $0.windowID == target.id && $0.owningApplication?.processID == target.pid && $0.windowLayer == 0
+        }), !excludedWindowIDs.contains(target.id),
+           let display = content.displays.max(by: {
+               $0.frame.intersection(window.frame).width * $0.frame.intersection(window.frame).height
+                 < $1.frame.intersection(window.frame).width * $1.frame.intersection(window.frame).height
+           }), display.frame.intersects(window.frame) else { throw DesktopCaptureError.missingWindow }
+        let config = SCStreamConfiguration()
+        let scale = min(1, 1280 / max(1, window.frame.width, window.frame.height))
+        config.width = max(1, Int(window.frame.width * scale))
+        config.height = max(1, Int(window.frame.height * scale))
+        config.showsCursor = false
+        config.ignoreShadowsSingleWindow = true
+        let image = try await SCScreenshotManager.captureImage(
+            contentFilter: SCContentFilter(desktopIndependentWindow: window), configuration: config
+        )
+        return try makeCapture(image, frame: window.frame, displayId: String(display.displayID))
+    }
+
     func captureDisplay(at point: CGPoint) async throws -> DesktopImageCapture {
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) else { throw DesktopCaptureError.missingDisplay }
         return try await capture(quartzFrame: DesktopPointerGeometry.quartzRect(screen.frame, primaryScreenTop: primaryTop), screen: screen)

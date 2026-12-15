@@ -158,6 +158,7 @@ struct WorkspaceResizableSidePanel<Content: View, Panel: View>: View {
     @Bindable var state: WorkspaceDockState
     var reservedContentWidth: CGFloat = 0
     var minimumPanelWidth: CGFloat = 240
+    var minimumContentWidth: CGFloat?
     @ViewBuilder let content: () -> Content
     @ViewBuilder let panel: () -> Panel
     @State private var dragStart: CGFloat?
@@ -166,37 +167,54 @@ struct WorkspaceResizableSidePanel<Content: View, Panel: View>: View {
     var body: some View {
         GeometryReader { geometry in
             let available = max(0, geometry.size.width - reservedContentWidth)
-            let width = WorkspaceDockState.visibleWidth(preferred: state.preferredWidth, available: available, minimum: minimumPanelWidth)
-            HStack(spacing: 0) {
+            let overlays = minimumContentWidth.map { available < $0 + minimumPanelWidth } ?? false
+            let width = overlays
+                ? min(available, max(minimumPanelWidth, state.preferredWidth))
+                : WorkspaceDockState.visibleWidth(preferred: state.preferredWidth, available: available,
+                    minimum: minimumPanelWidth, contentMinimum: minimumContentWidth)
+            ZStack(alignment: .trailing) {
                 content()
-                    .frame(width: max(0, geometry.size.width - (state.isPresented ? width : 0)))
-                    .frame(maxHeight: .infinity)
+                    .frame(width: max(0, geometry.size.width - (state.isPresented && !overlays ? width : 0)))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                     .clipped()
+                    .allowsHitTesting(!overlays || !state.isPresented)
+                    .accessibilityHidden(overlays && state.isPresented)
                 if state.isPresented {
+                    if overlays {
+                        Color.black.opacity(0.18)
+                            .onTapGesture { state.hide() }
+                            .accessibilityHidden(true)
+                    }
                     panel().frame(width: width).frame(maxHeight: .infinity).clipped()
                         .overlay(alignment: .leading) {
-                            WorkspacePanelResizeHandle { translation in
-                                let start = dragStart ?? width
-                                dragStart = start
-                                state.preferredWidth = WorkspaceDockState.visibleWidth(
-                                    preferred: start - translation, available: available, minimum: minimumPanelWidth)
-                            } onEnd: {
-                                dragStart = nil
-                            }
-                            .frame(width: 12)
-                            .offset(x: -6)
-                            .accessibilityLabel("Resize side panel")
-                            .accessibilityIdentifier("workspace.dock.resize")
-                            .accessibilityValue("\(Int(width)) points")
-                            .accessibilityAdjustableAction { direction in
-                                state.preferredWidth = WorkspaceDockState.visibleWidth(
-                                    preferred: width + (direction == .increment ? 40 : -40), available: available, minimum: minimumPanelWidth)
+                            if !overlays {
+                                resizeHandle(width: width, available: available)
                             }
                         }
                         .transition(reduceMotion ? .identity : .move(edge: .trailing).combined(with: .opacity))
                 }
             }
             .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: state.isPresented)
+        }
+    }
+
+    private func resizeHandle(width: CGFloat, available: CGFloat) -> some View {
+        WorkspacePanelResizeHandle { translation in
+            let start = dragStart ?? width
+            dragStart = start
+            state.preferredWidth = WorkspaceDockState.visibleWidth(
+                preferred: start - translation, available: available, minimum: minimumPanelWidth, contentMinimum: minimumContentWidth)
+        } onEnd: {
+            dragStart = nil
+        }
+        .frame(width: 12)
+        .offset(x: -6)
+        .accessibilityLabel("Resize side panel")
+        .accessibilityIdentifier("workspace.dock.resize")
+        .accessibilityValue("\(Int(width)) points")
+        .accessibilityAdjustableAction { direction in
+            state.preferredWidth = WorkspaceDockState.visibleWidth(
+                preferred: width + (direction == .increment ? 40 : -40), available: available, minimum: minimumPanelWidth, contentMinimum: minimumContentWidth)
         }
     }
 }

@@ -15,6 +15,8 @@ final class DesktopPointerPanels {
     let magicPointer: MagicPointerConversationController
     var openSettings: (() -> Void)?
     private var bubble: NSPanel?
+    private var live: NSPanel?
+    private var liveAtBottom = false
     private var wheel: NSPanel?
     private var selection: NSPanel?
     private var wheelMonitor: Any?
@@ -34,16 +36,31 @@ final class DesktopPointerPanels {
         magicOverlay = MagicPointerOverlay(capture: model.capture)
         magicPointer = model.installMagicPointer()
         model.onPanelChanged = { [weak self] in self?.showBubble(expanded: true) }
-        model.onWillSubmit = { [weak self] in self?.bubble?.makeFirstResponder(nil) }
-        model.onDesktopOpened = { [weak self] in self?.hideBubble() }
+        model.onWillSubmit = { [weak self] in
+            self?.bubble?.makeFirstResponder(nil)
+            self?.live?.makeFirstResponder(nil)
+            self?.live?.resignKey()
+        }
+        model.onDesktopOpened = { [weak self] in self?.closeLive(stop: false); self?.hideBubble() }
+        model.onLiveRequested = { [weak self] in self?.showLive() }
+        model.onLiveTarget = { [weak self] point in
+            guard let self, let panel = self.live, panel.frame.insetBy(dx: -16, dy: -16).contains(point) else { return }
+            self.liveAtBottom.toggle()
+            self.positionLive(size: panel.frame.size)
+        }
         model.onMessageSubmitted = { [weak self] in
-            guard let self, !self.magicPointer.isActive else { return }
+            guard let self, !self.magicPointer.isActive, self.live == nil else { return }
             self.showBubble(expanded: false)
         }
         shortcut.onError = { [weak model] message in model?.shortcutError = message }
         shortcut.onActionRing = { [weak self] in self?.toggleActionRing() }
+        shortcut.onLive = { [weak self] in
+            guard let self else { return }
+            if self.live != nil { self.closeLive() } else { self.showLive() }
+        }
         shortcut.onMagicPointer = { [weak self] in self?.toggleMagicPointer() }
         shortcut.onEscape = { [weak self] in
+            if self?.live != nil { self?.closeLive(); return }
             guard let self, self.magicPointer.state != .idle else { return }
             self.magicPointer.cancel()
         }
@@ -65,7 +82,9 @@ final class DesktopPointerPanels {
         model.onLayoutChanged = { [weak self] in Task { @MainActor in self?.updateBubbleFrame() } }
         model.onYieldInputFocus = { [weak self] in
             guard let self else { return }
+            self.live?.resignKey()
             self.bubble?.resignKey()
+            guard self.live == nil else { return }
             if NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier,
                let pid = self.model.context?.applicationPID {
                 NSRunningApplication(processIdentifier: pid)?.activate()
@@ -92,7 +111,11 @@ final class DesktopPointerPanels {
         }
         screenObserver = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
                                                                 object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.closeSelection(); self?.updateBubbleFrame() }
+            Task { @MainActor in
+                self?.closeSelection()
+                self?.updateBubbleFrame()
+                if let size = self?.live?.frame.size { self?.positionLive(size: size) }
+            }
         }
     }
 
@@ -109,7 +132,55 @@ final class DesktopPointerPanels {
         model.saveShortcutPreferences()
     }
 
+    func showLive(listen: Bool = true) {
+        if let live {
+            live.makeKeyAndOrderFront(nil)
+            model.liveFocusID = UUID()
+            if listen { model.startLiveMicrophone() }
+            return
+        }
+        hideWheel()
+        closeSelection()
+        hideBubble()
+        model.beginLive()
+        liveAtBottom = false
+        let panel = makePanel(size: CGSize(width: 452, height: 64))
+        live = panel
+        panel.title = "Sloppy Live"
+        panel.animationBehavior = .none
+        model.capture.excludedWindowIDs.insert(CGWindowID(panel.windowNumber))
+        host(DesktopLiveView(model: model, close: { [weak self] in self?.closeLive() },
+                             resize: { [weak self, weak panel] size in
+            Task { @MainActor in
+                guard let self, let panel, self.live === panel else { return }
+                self.positionLive(size: size)
+            }
+        }), in: panel)
+        positionLive(size: panel.frame.size)
+        panel.makeKeyAndOrderFront(nil)
+        if listen { model.startLiveMicrophone() }
+    }
+
+    private func positionLive(size: CGSize) {
+        guard let live, size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else { return }
+        let visible = (live.isVisible ? live.screen : nil)?.visibleFrame ?? screen(at: NSEvent.mouseLocation).visibleFrame
+        let y = liveAtBottom ? visible.minY + 10 : visible.maxY - size.height - 10
+        live.setFrame(CGRect(x: visible.midX - size.width / 2, y: y, width: size.width, height: size.height).integral,
+                      display: true)
+    }
+
+    func closeLive(stop: Bool = true) {
+        guard let panel = live else { return }
+        live = nil
+        panel.makeFirstResponder(nil)
+        model.capture.excludedWindowIDs.remove(CGWindowID(panel.windowNumber))
+        panel.orderOut(nil)
+        panel.contentView = nil
+        model.endLive(stop: stop)
+    }
+
     func showBubble(expanded: Bool) {
+        closeLive(stop: false)
         if bubble?.isVisible != true { model.responsePresentationID = UUID() }
         if expanded && (!model.expanded || bubble?.isVisible != true) {
             model.chatPresentationID = UUID()
@@ -141,6 +212,7 @@ final class DesktopPointerPanels {
 
     func toggleMagicPointer() {
         guard model.magicPointerEnabled else { return }
+        closeLive(stop: false)
         if magicPointer.isActive { magicPointer.end(); return }
         guard !magicPointer.isBusy else { return }
         if magicPointer.hasPendingTurn { showBubble(expanded: true); return }
@@ -187,6 +259,7 @@ final class DesktopPointerPanels {
     }
 
     private func showWheel(interactive: Bool = false) {
+        closeLive(stop: false)
         guard wheel == nil else { return }
         closeSelection()
         bubbleWasVisible = bubble?.isVisible == true
@@ -305,6 +378,7 @@ final class DesktopPointerPanels {
     }
 
     func shutdown() {
+        closeLive(stop: false)
         magicPointer.cancel()
         magicOverlay.hide()
         preparationTask?.cancel()

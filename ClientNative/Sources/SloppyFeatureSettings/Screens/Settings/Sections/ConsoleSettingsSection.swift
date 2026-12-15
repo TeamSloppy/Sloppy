@@ -57,7 +57,14 @@ struct ConsoleSettingsSection: View {
                     #endif
                     Link("Open Console", destination: ConsoleAccountClient.consoleURL)
                     Button("Verify with MFA") { Task { await signIn() } }.disabled(busy)
-                    Button("Sign out of Console") { Task { await perform { try await ConsoleAccountClient.shared.signOut() }; self.snapshot = nil } }.disabled(busy)
+                    Button("Sign out of Console") {
+                        Task {
+                            await perform {
+                                try await ConsoleAccountClient.shared.signOut()
+                                settings.clearConsoleDirectory()
+                            }
+                        }
+                    }.disabled(busy)
                 } else {
                     Text("Connect your account for cloud Relay, automatic mesh and company access. Sloppy also works without an account.").foregroundStyle(.secondary)
                     Button("Connect Sloppy Console") { Task { await signIn() } }.appPrimaryButton().disabled(busy).accessibilityIdentifier("settings.console.signIn")
@@ -66,11 +73,10 @@ struct ConsoleSettingsSection: View {
             }.padding(16)
         }
         .task {
-            if await ConsoleAccountClient.shared.isSignedIn() {
-                do { snapshot = try await ConsoleAccountClient.shared.snapshot() }
-                catch let error as ConsoleAccountError { message = error.localizedDescription }
-                catch { message = "Could not load your Console account. Try again." }
-            }
+            do { snapshot = try await settings.refreshConsoleDirectory() }
+            catch is CancellationError { return }
+            catch let error as ConsoleAccountError { message = error.localizedDescription }
+            catch { message = "Could not load your Console account. Try again." }
             await loadLocalConnection()
         }
         .sheet(isPresented: $showConnectionSetup) {
@@ -103,8 +109,8 @@ struct ConsoleSettingsSection: View {
             let core = BackendHTTPClient(baseURL: settings.baseURL)
             struct Status: Decodable { var binding: InstanceBinding?; var boundEnvironment: ConsoleEnvironment? }
             struct Identity: Decodable { var instanceID: UUID; var deviceID: UUID; var certificateDER: Data }
-            let status = try ConsoleWire.decode(Status.self, from: await core.getData("/v1/console/account?environment=production"))
-            let identity = try ConsoleWire.decode(Identity.self, from: await core.getData("/v1/console/identity"))
+            let status = try ConsoleWire.decode(Status.self, from: await core.getData("/v1/console/account?environment=production", allowsAuthRecovery: false))
+            let identity = try ConsoleWire.decode(Identity.self, from: await core.getData("/v1/console/identity", allowsAuthRecovery: false))
             if let binding = status.binding, status.boundEnvironment == .production, binding.id == identity.instanceID,
                binding.hostDeviceID == identity.deviceID,
                binding.hostCertificateFingerprint == ConsoleTrust.fingerprint(identity.certificateDER) {
@@ -130,11 +136,11 @@ struct ConsoleSettingsSection: View {
         guard !busy else { return }; busy = true; defer { busy = false }
         do {
             try await action()
-            if await ConsoleAccountClient.shared.isSignedIn() { snapshot = try await ConsoleAccountClient.shared.snapshot() }
-            else { snapshot = nil }
+            snapshot = try await settings.refreshConsoleDirectory()
             message = successMessage
             await loadLocalConnection()
         }
+        catch is CancellationError { return }
         catch let error as ConsoleAccountError { message = error.localizedDescription }
         catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin { message = "Sign-in cancelled." }
         catch let error as APIError where error.statusCode == 401 || error.statusCode == 403 {

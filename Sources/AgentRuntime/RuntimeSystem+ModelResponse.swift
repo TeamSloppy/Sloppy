@@ -53,6 +53,13 @@ extension RuntimeSystem {
 
         do {
             try Task.checkCancellation()
+            // The journal owner only has two safe post-tool continuations. Give the
+            // transport time to recover, with the response task registered for Stop.
+            if Self.isResumingTurn, nativeLoopConfig.managesPostToolRecovery,
+               reconnectAttempt == 0, rejectedModels.isEmpty, let delay = modelReconnectDelays.first {
+                await modelReconnectSleeper(delay)
+                try Task.checkCancellation()
+            }
 
             async let preparedSession = getOrCreateSession(
                 channelId: channelId,
@@ -159,8 +166,11 @@ extension RuntimeSystem {
             logger.info("Model stream started", metadata: streamStartMetadata)
             let streamStartedAt = Date()
             let streamIdleTimeoutSeconds = 120
-            let responseStream = session.streamResponse(to: modelUserMessage, images: imagesByChannel[channelId] ?? [],
-                        generating: String.self, continuingFromTranscript: Self.isResumingTurn, options: options)
+            await tracker.touch()
+            let responseStream = ModelStreamActivity.$onProgress.withValue({ await tracker.touch() }) {
+                session.streamResponse(to: modelUserMessage, images: imagesByChannel[channelId] ?? [],
+                    generating: String.self, continuingFromTranscript: Self.isResumingTurn, options: options)
+            }
             do {
                 try await withThrowingTaskGroup(of: Void.self) { group in
                     group.addTask {
@@ -217,7 +227,9 @@ extension RuntimeSystem {
                         observationHandler: observationHandler,
                         nativeLoopConfig: nativeLoopConfig,
                         nativeLoopOutcomeHandler: nativeLoopOutcomeHandler,
-                        streamRetries: streamRetries - 1
+                        streamRetries: streamRetries - 1,
+                        reconnectAttempt: reconnectAttempt,
+                        rejectedModels: rejectedModels
                     )
                     return
                 }
@@ -362,6 +374,11 @@ extension RuntimeSystem {
                             error: String(describing: error)
                         )
                     )
+                    try Task.checkCancellation()
+                    if error is CancellationError { throw error }
+                    if isInterruptedModelSessionError(error),
+                       await haltRetryAfterExecutedTools(channelId: channelId, tracker: tracker, config: nativeLoopConfig,
+                           onResponseChunk: onResponseChunk, outcomeHandler: nativeLoopOutcomeHandler) { return }
                     throw StreamIdleTimeoutError()
                 }
             } catch let error as LanguageModelSession.GenerationError {
@@ -455,6 +472,7 @@ extension RuntimeSystem {
                             nativeLoopConfig: nativeLoopConfig,
                             nativeLoopOutcomeHandler: nativeLoopOutcomeHandler,
                             streamRetries: streamRetries,
+                            reconnectAttempt: reconnectAttempt,
                             rejectedModels: tried
                         )
                         return
@@ -802,6 +820,7 @@ extension RuntimeSystem {
                 nativeLoopOutcomeHandler: nativeLoopOutcomeHandler,
                 streamRetries: streamRetries,
                 reconnectAttempt: reconnectAttempt,
+                rejectedModels: rejectedModels,
                 error: error
             ) {
                 return
@@ -855,6 +874,7 @@ extension RuntimeSystem {
         nativeLoopOutcomeHandler: (@Sendable (NativeAgentLoopOutcome) async -> Void)?,
         streamRetries: Int,
         reconnectAttempt: Int,
+        rejectedModels: Set<String>,
         error: any Error
     ) async -> Bool {
         let nextAttempt = reconnectAttempt + 1
@@ -889,7 +909,8 @@ extension RuntimeSystem {
             nativeLoopConfig: nativeLoopConfig,
             nativeLoopOutcomeHandler: nativeLoopOutcomeHandler,
             streamRetries: streamRetries,
-            reconnectAttempt: nextAttempt
+            reconnectAttempt: nextAttempt,
+            rejectedModels: rejectedModels
         )
         return true
     }
@@ -898,7 +919,7 @@ extension RuntimeSystem {
         let nsError = error as NSError
         if nsError.domain == NSURLErrorDomain {
             switch URLError.Code(rawValue: nsError.code) {
-            case .networkConnectionLost, .timedOut:
+            case .networkConnectionLost, .timedOut, .notConnectedToInternet, .dnsLookupFailed, .cannotConnectToHost:
                 return true
             case .cancelled:
                 return false

@@ -120,6 +120,9 @@ struct PlatformMainSidebar: View {
 
                     Spacer(minLength: theme.spacing.s)
 
+                    let liveAgent = viewModel.chatViewModel.agents.first { $0.id == viewModel.sidebarSelectedAgentID }
+                    SidebarLiveButton(agentID: liveAgent?.id, paletteID: liveAgent?.pet?.visual?.paletteId)
+
                     SidebarConnectionStatus(monitor: viewModel.connectionMonitor)
 
                     SloppyUpdateReminderView()
@@ -224,6 +227,14 @@ private struct MacSidebarPrimaryActions: View {
                     action: viewModel.selectPullRequests
                 )
             }
+
+            SidebarNavigationRow(
+                icon: .timer,
+                title: "Today",
+                isSelected: viewModel.selectedAppSection == .today,
+                action: viewModel.selectToday
+            )
+            .accessibilityIdentifier("sidebar.today")
 
             if !viewModel.settings.hiddenSidebarItems.contains("scheduled") {
                 SidebarNavigationRow(

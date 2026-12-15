@@ -33,19 +33,41 @@ extension MainView {
 #if os(macOS)
     /// Keep the native sidebar and toolbar outside the dock's clipping boundary.
     var desktopWorkspaceDetail: some View {
-        WorkspaceResizableSidePanel(state: viewModel.workspaceDockState, reservedContentWidth: 304) {
-            GeometryReader { geometry in
+        GeometryReader { geometry in
+            let layout = DesktopWorkspaceLayout(width: geometry.size.width,
+                dockPresented: viewModel.workspaceDockState.isPresented, split: viewModel.desktopSplitState != nil)
+            WorkspaceResizableSidePanel(state: viewModel.workspaceDockState, reservedContentWidth: layout.inspector,
+                minimumPanelWidth: DesktopWorkspaceLayout.minimumDockWidth, minimumContentWidth: layout.contentMinimum) {
                 HStack(spacing: 0) {
                     contentArea()
-                        .frame(width: max(0, geometry.size.width - 304))
+                        .frame(minWidth: 0, maxWidth: .infinity)
                         .clipped()
-                    desktopWorkspaceInspector
-                        .frame(width: 280)
-                        .padding(.horizontal, 12)
+                    if layout.inspector > 0 {
+                        desktopWorkspaceInspector
+                            .frame(width: layout.inspector - 24)
+                            .padding(.horizontal, 12)
+                    }
+                }
+            } panel: {
+                workspaceSidePanel
+            }
+            .toolbar {
+                if layout.inspector == 0 {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button("Workspace", systemImage: "info.circle") { showsCompactWorkspaceInspector.toggle() }
+                            .help("Show workspace details")
+                            .accessibilityIdentifier("workspace.inspector.compact")
+                            .popover(isPresented: $showsCompactWorkspaceInspector) {
+                                desktopWorkspaceInspector
+                                    .frame(width: 280, height: min(520, max(240, geometry.size.height - 60)))
+                                    .padding(12)
+                            }
+                    }
                 }
             }
-        } panel: {
-            workspaceSidePanel
+            .onChange(of: layout.inspector) { _, width in
+                if width > 0 { showsCompactWorkspaceInspector = false }
+            }
         }
     }
 #endif

@@ -689,6 +689,7 @@ extension CoreService {
         peerConversation: Bool = false,
         systemDelivery: Bool = false,
         allowOperatorVerification: Bool = false,
+        authenticatedPlannerOwner: String? = nil,
         workerStart: RuntimeSystem.WorkerStart? = nil
     ) async throws -> AgentSessionMessageResponse {
         var effectiveRequest = AgentSessionOrchestrator.requestByApplyingOneShotModeCommand(request)
@@ -726,7 +727,8 @@ extension CoreService {
         if workerSummary.kind == .longChat {
             return try enqueueLongChatMessage(agentID: normalizedAgentID, sessionID: normalizedSessionID,
                 request: effectiveRequest, goalID: goalTurnID,
-                allowsMachineBuild: allowOperatorVerification && !systemDelivery && peerOrigin == nil && !inboxDelivery)
+                allowsMachineBuild: allowOperatorVerification && !systemDelivery && peerOrigin == nil && !inboxDelivery,
+                authenticatedPlannerOwner: !systemDelivery && peerOrigin == nil && !inboxDelivery ? authenticatedPlannerOwner : nil)
         }
         let hasLongChatParent = workerSummary.parentSessionId.map {
             (try? getAgentSession(agentID: normalizedAgentID, sessionID: $0).summary.kind) == .longChat

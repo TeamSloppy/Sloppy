@@ -53,6 +53,40 @@ final class DesktopCompanionModel {
     var onMessageSubmitted: (() -> Void)?
     var onWillSubmit: (() -> Void)?
     var onActionRingRequested: (() -> Void)?
+    var onLiveRequested: (() -> Void)?
+    var onLiveSettingsRequested: (() -> Void)?
+    var onLiveTarget: ((CGPoint) -> Void)?
+    let liveVoice = LiveVoiceSession()
+    let liveSetup: LiveSetup
+    private(set) var offersLiveSetup = false
+    private let liveRouter = LiveAppRouter()
+    private var liveLaunchAnswer: String?
+    var liveWindow: LiveWindow? {
+        didSet {
+            lastLiveFrame = nil
+            liveWindowGeneration = UUID()
+            // A pending utterance must never be attached to a different window.
+            if liveVisible && liveVoice.enabled {
+                liveVoice.mute()
+                startLiveMicrophone()
+            }
+        }
+    }
+    private var lastLiveFrame: LiveFrame?
+    private var liveWindowGeneration = UUID()
+    private var resumeAfterInput = false
+    var liveSpeechPreference: LiveSpeechPreference {
+        didSet {
+            defaults.set(liveSpeechPreference.rawValue, forKey: "companion.live-speech-engine")
+            defaults.set(liveSpeechPreference == .core, forKey: "companion.live-core-transcription")
+        }
+    }
+    private(set) var liveSpeechEngine: LiveSpeechEngine = .apple
+    private var listenWhenConnected = false
+    var liveFocusID = UUID()
+    private(set) var liveVisible = false
+    private var liveBaseline: Set<String> = []
+    private var sentFromLive = false
     let capture = DesktopContextCapture()
 
     @ObservationIgnored private var client: SloppyAPIClient?
@@ -73,8 +107,12 @@ final class DesktopCompanionModel {
     @ObservationIgnored private var captureID = UUID()
     @ObservationIgnored private var workID = UUID()
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, liveSetup: LiveSetup? = nil) {
+        self.liveSetup = liveSetup ?? LiveSetup()
         self.defaults = defaults
+        liveSpeechPreference = defaults.string(forKey: "companion.live-speech-engine")
+            .flatMap(LiveSpeechPreference.init(rawValue:))
+            ?? (defaults.bool(forKey: "companion.live-core-transcription") ? .core : .automatic)
         coreAddress = (try? DesktopLocalSloppyConfiguration.load())?.baseURL.absoluteString ?? "No local instance selected"
         selectedAgentID = defaults.string(forKey: "companion.agent-id") ?? ""
         shortcutMode = defaults.string(forKey: "companion.shortcut-mode").flatMap(DesktopPointerShortcutMode.init(rawValue:)) ?? .optionSpace
@@ -97,7 +135,200 @@ final class DesktopCompanionModel {
 
     var canStop: Bool { isWorking || isSending || pendingInput != nil || pendingApproval != nil || magicPointer?.isBusy == true }
 
-    var isBusyForUpdates: Bool { canStop || isStopping || isRecording || isTranscribing }
+    var isBusyForUpdates: Bool { liveSetup.running || liveVoice.enabled || canStop || isStopping || isRecording || isTranscribing }
+
+    func installLiveModels() {
+        guard !liveSetup.running, !canStop, !isStopping else { return }
+        listenWhenConnected = false
+        liveVoice.mute()
+        offersLiveSetup = liveVisible
+        liveSetup.install { [weak self] in
+            guard let self else { return }
+            if self.computer?.supportsAppLaunch == true { self.liveRouter.start() }
+        }
+    }
+
+    func skipLiveSetup() {
+        offersLiveSetup = false
+        defaults.set(true, forKey: "companion.live-setup-skipped")
+    }
+
+    var liveAnswer: String? {
+        guard liveVisible else { return nil }
+        if let liveLaunchAnswer { return liveLaunchAnswer }
+        return messages.last {
+            $0.role == .assistant && !liveBaseline.contains($0.id)
+                && !$0.textContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }?.textContent
+    }
+
+    func toggleLiveMicrophone() {
+        if liveVoice.enabled {
+            liveVoice.mute()
+        } else {
+            offersLiveSetup = false
+            startLiveMicrophone()
+        }
+    }
+
+    func startLiveMicrophone() {
+        guard !liveSetup.running, !offersLiveSetup || liveSetup.ready else { return }
+        offersLiveSetup = false
+        guard liveVisible, !liveVoice.enabled, !isStopping, pendingApproval == nil, pendingInput == nil,
+              !ProcessInfo.processInfo.arguments.contains("--preview") else { return }
+        guard isConnected, let client, let sessionID else {
+            listenWhenConnected = true
+            return
+        }
+        let target = configurationID
+        let agent = connectedAgentID
+        let microphone = LiveMicrophone()
+        let locale = voiceLocaleIdentifier
+        let engine = liveSpeechPreference.engine(whisper: LiveLocalWhisper.installed())
+        liveSpeechEngine = engine
+        let whisper: LiveLocalWhisper.Session?
+        if case .whisper(let installed) = engine {
+            whisper = .init(engine: installed, locale: locale)
+        } else {
+            whisper = nil
+        }
+        if computer?.supportsAppLaunch == true { liveRouter.start() }
+        liveVoice.start(.init(
+            open: {
+                try await microphone.open {
+                    if engine == .apple { try await LiveSpeechTranscriber.prepare(locale: locale) }
+                }
+            },
+            close: { microphone.close(); whisper?.stop() },
+            transcribe: { samples, rate in
+                switch engine {
+                case .whisper:
+                    guard let whisper else { throw LiveSpeechIssue.whisper }
+                    return try await whisper.transcribe(samples, rate: rate)
+                case .apple:
+                    return try await LiveSpeechTranscriber.local(samples, rate: rate, locale: locale)
+                case .core:
+                    break
+                }
+                let data = LiveSpeechTranscriber.wave(samples, rate: rate)
+                return try await client.transcribeVoice(.init(audioBase64: data.base64EncodedString(),
+                                                              mimeType: "audio/wav",
+                                                              language: Locale(identifier: locale).language.languageCode?.identifier)).text
+            },
+            submit: { [weak self] text in
+                guard let self, self.configurationID == target, self.sessionID == sessionID,
+                      self.connectedAgentID == agent else { throw LiveSpeechError.unavailable }
+                try await self.submitLiveSpeech(text)
+            },
+            allowLocalPreview: engine.canPreviewLocally,
+            prepareRecognition: { whisper?.prepare() }
+        ))
+    }
+
+    private func submitLiveSpeech(_ text: String) async throws {
+        // Serialize HTTP submissions, not agent runs. Core can steer a running
+        // turn through the same message endpoint used by the desktop chat.
+        while isSending { try await Task.sleep(for: .milliseconds(40)) }
+        try Task.checkCancellation()
+        guard liveVisible, isConnected, !isStopping, pendingInput == nil, pendingApproval == nil,
+              let client, let sessionID else { throw LiveSpeechError.unavailable }
+        isSending = true
+        sentFromLive = true
+        let generation = workID
+        let agent = connectedAgentID
+        defer { isSending = false }
+        onWillSubmit?()
+        liveLaunchAnswer = nil
+        try await bindComputer()
+        try Task.checkCancellation()
+        guard generation == workID, liveVisible, pendingInput == nil, pendingApproval == nil else {
+            throw LiveSpeechError.unavailable
+        }
+        if liveWindow == nil, !isWorking, let computer, computer.supportsAppLaunch,
+           let bundleID = await liveRouter.launchID(for: text, locale: voiceLocaleIdentifier) {
+            try Task.checkCancellation()
+            guard generation == workID, liveVisible, pendingInput == nil, pendingApproval == nil,
+                  !isWorking, liveWindow == nil else { throw LiveSpeechError.unavailable }
+            // After dispatch a failure may mean an acknowledgement was lost.
+            // Do not run the same request a second time via the full agent.
+            let name = try await computer.launchApplication(bundleID: bundleID)
+            guard generation == workID, liveVisible, !Task.isCancelled else { return }
+            liveLaunchAnswer = "Opened " + name
+            lastSubmittedPrompt = text
+            error = nil
+            status = "Done"
+            return
+        }
+        try Task.checkCancellation()
+        guard generation == workID, liveVisible, pendingInput == nil, pendingApproval == nil else {
+            throw LiveSpeechError.unavailable
+        }
+        var attachments: [ChatAttachmentUpload] = []
+        let sharing = liveWindowGeneration
+        var sentFrame: LiveFrame?
+        if let window = liveWindow {
+            let frame = try await capture.captureLiveWindow(window)
+            try Task.checkCancellation()
+            guard sharing == liveWindowGeneration, generation == workID, liveVisible,
+                  pendingInput == nil, pendingApproval == nil else { throw LiveSpeechError.unavailable }
+            let key = LiveFrame(window: window, image: frame)
+            if lastLiveFrame != key {
+                attachments = try LiveFrame.attachments(frame)
+                sentFrame = key
+            }
+        }
+        let baseline = Set(messages.map(\.id))
+        _ = try await client.postSessionMessageWithReceipt(agentId: agent, sessionId: sessionID,
+                                                            content: text, attachments: attachments,
+                                                            clientMessageId: UUID().uuidString)
+        guard generation == workID else {
+            try? await client.interruptAgentSession(agentId: agent, sessionId: sessionID,
+                                                    requestedBy: "desktop-live", reason: "Live stopped")
+            return
+        }
+        guard liveVisible, !Task.isCancelled else { return }
+        if sharing == liveWindowGeneration, let sentFrame { lastLiveFrame = sentFrame }
+        // A spoken turn must not overwrite an unfinished typed draft.
+        responseDismissed = false
+        responseBaseline = baseline
+        liveBaseline = baseline
+        lastSubmittedPrompt = text
+        isWorking = true
+        status = "Agent is working"
+        error = nil
+    }
+
+    func beginLive() {
+        guard !liveVisible else { return }
+        liveSetup.refresh()
+        offersLiveSetup = liveSetup.running || (liveSpeechPreference == .automatic
+            && !liveSetup.ready && !defaults.bool(forKey: "companion.live-setup-skipped")
+            && !ProcessInfo.processInfo.arguments.contains("--preview"))
+        if magicPointer?.isBusy == true { magicPointer?.cancel() }
+        liveBaseline = Set(messages.map(\.id))
+        liveVisible = true
+        computer?.livePanelVisible = true
+    }
+
+    func endLive(stop: Bool) {
+        guard liveVisible else { return }
+        liveVisible = false
+        liveLaunchAnswer = nil
+        liveWindow = nil
+        resumeAfterInput = false
+        listenWhenConnected = false
+        liveVoice.mute()
+        computer?.livePanelVisible = false
+        if stop && sentFromLive && canStop && !isStopping {
+            let binding = revokeControl()
+            Task { await self.finishStop(binding) }
+        }
+        sentFromLive = false
+        if isRecording || isTranscribing {
+            captureID = UUID()
+            Task { await self.cancelRecording() }
+        }
+    }
 
     var responseText: String? {
         let latest = messages.last { !responseBaseline.contains($0.id) && $0.role != .system && !$0.textContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -130,20 +361,23 @@ final class DesktopCompanionModel {
     /// Restoring a chat keeps its history without presenting yesterday's completed answer.
     func resetResponsePresentation() {
         responseBaseline = Set(messages.map(\.id))
+        liveBaseline = responseBaseline
         lastSubmittedPrompt = nil
         showHistory = false
         responseDismissed = false
     }
 
     private func reportComputerError(_ message: String?) {
-        if let message { error = message }
+        if let message { resumeAfterInput = false; liveVoice.mute(); error = message }
         else if error == computerError { error = nil }
         computerError = message
     }
 
-    func didSubmitPrompt(_ prompt: String) {
+    func didSubmitPrompt(_ prompt: String, baseline: Set<String>? = nil) {
+        liveLaunchAnswer = nil
         responseDismissed = false
-        responseBaseline = Set(messages.map(\.id))
+        responseBaseline = baseline ?? Set(messages.map(\.id))
+        liveBaseline = responseBaseline
         lastSubmittedPrompt = prompt
         image = nil
         isWorking = true
@@ -192,6 +426,10 @@ final class DesktopCompanionModel {
 
     func connect() async {
         guard !isConnecting, !canStop, !isStopping else { return }
+        liveVoice.mute()
+        liveRouter.stop()
+        liveWindow = nil
+        resumeAfterInput = false
         isConnecting = true
         defer { isConnecting = false }
         error = nil
@@ -249,14 +487,25 @@ final class DesktopCompanionModel {
             resetResponsePresentation()
             computer.onError = { [weak self] message in self?.reportComputerError(message) }
             computer.onReconnected = { [weak self] in self?.reportComputerError(nil) }
+            computer.livePanelVisible = liveVisible
+            computer.agentPaletteID = agents.first { $0.id == connectedAgentID }?.pet?.visual?.paletteId
+            computer.onLiveTarget = { [weak self] point in self?.onLiveTarget?(point) }
             computer.onAction = { [weak self] in
                 self?.status = "Agent is controlling your computer"
                 self?.onYieldInputFocus?()
             }
             self.computer = computer
             try await bindComputer()
+            guard configurationID == generation, !Task.isCancelled else { return }
+            // Only an explicitly installed model is loaded. Preparing its
+            // static prompt does not require opening the microphone.
+            if computer.supportsAppLaunch { liveRouter.start() }
             isConnected = true
             status = "Ready"
+            if listenWhenConnected {
+                listenWhenConnected = false
+                startLiveMicrophone()
+            }
             refreshTask = Task { [weak self] in
                 while !Task.isCancelled {
                     await self?.refresh()
@@ -298,7 +547,8 @@ final class DesktopCompanionModel {
             try await computer.connect(.init(connectionId: UUID().uuidString, deviceId: deviceID,
                                              agentId: connectedAgentID, sessionId: sessionID))
         }
-        if let context { computer.screenPoint = context.pointer }
+        if liveVisible { computer.screenPoint = NSEvent.mouseLocation }
+        else if let context { computer.screenPoint = context.pointer }
     }
 
     func beginInvocation(context: DesktopPointerContext) {
@@ -358,14 +608,17 @@ final class DesktopCompanionModel {
         guard !prompt.isEmpty else { return }
         guard let client, let sessionID, isConnected else { error = CompanionError.disconnected.localizedDescription; return }
         isSending = true
+        let live = liveVisible
+        if live && !liveVoice.enabled { liveVoice.mute() }
+        sentFromLive = live
         let workID = self.workID
         defer { isSending = false }
         error = nil
         do {
             try await bindComputer()
             guard self.workID == workID else { return }
-            var attachments = image.map { [$0.attachment] } ?? []
-            if let context {
+            var attachments = live ? [] : image.map { [$0.attachment] } ?? []
+            if !live, let context {
                 let metadata = DesktopContextMetadata(context: context, image: image, deviceID: deviceID)
                 let encoder = JSONEncoder()
                 encoder.dateEncodingStrategy = .iso8601
@@ -373,6 +626,7 @@ final class DesktopCompanionModel {
                 attachments.append(.init(name: "Desktop context.json", mimeType: "application/json", sizeBytes: data.count,
                                          contentBase64: data.base64EncodedString()))
             }
+            let baseline = Set(messages.map(\.id))
             _ = try await client.postSessionMessage(agentId: connectedAgentID, sessionId: sessionID,
                                                     content: prompt, attachments: attachments)
             guard self.workID == workID else {
@@ -380,20 +634,30 @@ final class DesktopCompanionModel {
                                                        requestedBy: "desktop-companion", reason: "Submission cancelled by Stop")
                 return
             }
-            didSubmitPrompt(prompt)
+            didSubmitPrompt(prompt, baseline: baseline)
             await refresh()
         } catch { self.error = error.localizedDescription }
     }
 
     func stop() async {
-        magicPointer?.cancel()
         guard !isStopping else { return }
+        await finishStop(revokeControl())
+    }
+
+    private func revokeControl() -> DesktopComputerBinding? {
+        liveVoice.mute()
+        resumeAfterInput = false
+        listenWhenConnected = false
+        magicPointer?.cancel()
         isStopping = true
         workID = UUID()
-        defer { isStopping = false }
-        let computer = computer
         let oldBinding = computer?.binding
         computer?.stopLocally()
+        return oldBinding
+    }
+
+    private func finishStop(_ oldBinding: DesktopComputerBinding?) async {
+        defer { isStopping = false }
         do {
             if let client, let sessionID {
                 try await client.interruptAgentSession(agentId: connectedAgentID, sessionId: sessionID,
@@ -415,9 +679,21 @@ final class DesktopCompanionModel {
             guard configurationID == generation, !Task.isCancelled else { return }
             apply(detail)
             let approvals = try await client.fetchPendingToolApprovals()
+            guard configurationID == generation, !Task.isCancelled else { return }
             pendingApproval = approvals.first { $0.agentId == connectedAgentID && $0.sessionId == sessionID }
+            if pendingApproval != nil || pendingInput != nil {
+                if liveVoice.enabled {
+                    resumeAfterInput = true
+                    liveVoice.mute()
+                }
+            } else if resumeAfterInput && liveVisible {
+                resumeAfterInput = false
+                startLiveMicrophone()
+            }
         } catch {
             guard configurationID == generation, !Task.isCancelled else { return }
+            resumeAfterInput = false
+            liveVoice.mute()
             self.error = error.localizedDescription
         }
     }
@@ -508,6 +784,11 @@ final class DesktopCompanionModel {
     }
 
     func shutdown() {
+        liveSetup.cancel()
+        liveVoice.mute()
+        liveRouter.stop()
+        resumeAfterInput = false
+        listenWhenConnected = false
         magicPointer?.cancel()
         workID = UUID()
         configurationID = UUID()

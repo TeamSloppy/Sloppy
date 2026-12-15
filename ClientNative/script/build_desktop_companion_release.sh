@@ -28,5 +28,18 @@ COMPANION_APP="$COMPANION_DERIVED_DATA/Build/Products/Release/Sloppy Desktop Com
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$COMPANION_APP/Contents/Info.plist")" == "$COMPANION_VERSION" ]]
 lipo "$COMPANION_APP/Contents/MacOS/Sloppy Desktop Companion" -verify_arch arm64 x86_64
 [[ -d "$COMPANION_APP/Contents/Frameworks/Sparkle.framework" ]]
+"$COMPANION_SCRIPT_DIR/embed_live_engines.sh" "$COMPANION_APP" "$COMPANION_ROOT/.build/live-engines"
 "$COMPANION_SCRIPT_DIR/sign_macos_app.sh" "$COMPANION_APP" "${COMPANION_SIGNING_IDENTITY:--}" >&2
+LIVE_PRODUCTS="$(dirname "$COMPANION_APP")"
+MACOS_SIGNING_IDENTITY="${COMPANION_SIGNING_IDENTITY:--}" "$COMPANION_SCRIPT_DIR/build_live_dock.sh" \
+    "$LIVE_PRODUCTS" "$COMPANION_VERSION" "$COMPANION_BUILD_NUMBER" >&2
+# Keep the Sparkle update a single app. The separate Live download contains
+# both apps so users can install it without the main client.
+LIVE_STAGE="$(mktemp -d)"
+trap 'rm -rf "$LIVE_STAGE"' EXIT
+for APP in "$COMPANION_APP" "$LIVE_PRODUCTS/Sloppy Live.app"; do
+    ditto --norsrc --noextattr "$APP" "$LIVE_STAGE/$(basename "$APP")"
+    codesign --verify --deep --strict "$LIVE_STAGE/$(basename "$APP")"
+done
+ditto -c -k --sequesterRsrc "$LIVE_STAGE" "$COMPANION_OUTPUT/SloppyLive-macos-universal-$COMPANION_VERSION.zip"
 "$COMPANION_SCRIPT_DIR/package_sparkle_archive.sh" "$COMPANION_APP" "$COMPANION_VERSION" "$COMPANION_OUTPUT"

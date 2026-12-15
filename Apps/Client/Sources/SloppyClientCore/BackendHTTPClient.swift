@@ -43,20 +43,7 @@ public actor BackendHTTPClient {
         self.logger = logger
         self.authToken = authToken.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .custom { decoder in
-            let container = try decoder.singleValueContainer()
-            let str = try container.decode(String.self)
-            if let date = ISO8601DateFormatter().date(from: str) { return date }
-            let formatter = ISO8601DateFormatter()
-            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            if let date = formatter.date(from: str) { return date }
-            throw DecodingError.dataCorruptedError(
-                in: container,
-                debugDescription: "Cannot decode date: \(str)"
-            )
-        }
-        self.decoder = decoder
+        self.decoder = JSONDecoder.sloppyAPI()
 
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
@@ -159,3 +146,21 @@ public actor BackendHTTPClient {
 }
 
 private struct EmptyBody: Encodable {}
+
+extension JSONDecoder {
+    static func sloppyAPI() -> JSONDecoder {
+        let decoder = JSONDecoder()
+        let seconds = Date.ISO8601FormatStyle()
+        let fractional = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+        decoder.dateDecodingStrategy = .custom { decoder in
+            let container = try decoder.singleValueContainer()
+            let value = try container.decode(String.self)
+            let format = value.contains(".") ? fractional : seconds
+            guard let date = try? format.parse(value) else {
+                throw DecodingError.dataCorruptedError(in: container, debugDescription: "Cannot decode date: \(value)")
+            }
+            return date
+        }
+        return decoder
+    }
+}

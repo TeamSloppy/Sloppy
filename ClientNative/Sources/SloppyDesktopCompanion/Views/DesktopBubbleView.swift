@@ -44,6 +44,7 @@ struct DesktopBubbleView: View {
             .accessibilityAction(.default, toggle)
             .accessibilityIdentifier("pointer.orb")
             .contextMenu {
+                Button("Open Sloppy Live (⌃⇧L)", systemImage: "cursorarrow.rays") { model.onLiveRequested?() }
                 Button(model.expanded ? "Collapse Composer" : "Open Composer", action: toggle)
                 Button("Action Ring (⌥ Space)", systemImage: "circle.grid.2x2") { model.onActionRingRequested?() }
                 Button(model.showHistory ? "Hide History" : "Show History") { model.showHistory.toggle() }
@@ -175,7 +176,7 @@ struct DesktopBubblePopModifier: ViewModifier {
             .scaleEffect(reduceMotion || isPresented ? 1 : 0.84,
                          anchor: UnitPoint(x: 0.5, y: above ? 1 : 0))
             .offset(y: reduceMotion || isPresented ? 0 : (above ? 8 : -8))
-            .opacity(isPresented ? 1 : 0)
+            .opacity(isPresented ? Double(1) : 0)
             .allowsHitTesting(isPresented)
             .task(id: presentationID) {
                 var transaction = Transaction()

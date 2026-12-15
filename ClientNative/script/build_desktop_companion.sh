@@ -98,6 +98,10 @@ if [[ "$BUNDLE_ID" != "team.sloppy.desktop-companion" ]]; then
     exit 1
 fi
 
+if [[ "${SLOPPY_EMBED_LIVE_ENGINES:-0}" == 1 ]]; then
+    "$SCRIPT_DIR/embed_live_engines.sh" "$APP_BUNDLE" "${LIVE_ENGINES_CACHE:-$PROJECT_DIR/.build/live-engines}"
+fi
+
 "$SCRIPT_DIR/sign_macos_app.sh" "$APP_BUNDLE" "${COMPANION_SIGNING_IDENTITY:-${MACOS_SIGNING_IDENTITY:-auto}}" \
     "$PROJECT_DIR/SupportingFiles/DesktopCompanion/SloppyDesktopCompanion.entitlements"
 

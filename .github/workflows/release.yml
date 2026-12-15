@@ -426,7 +426,7 @@ jobs:
 
   build-macos-client:
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_platform != 'linux' && inputs.build_platform != 'cli' && inputs.build_platform != 'macos' && inputs.build_platform != 'verify-linux' && inputs.build_platform != 'verify-windows' && inputs.build_platform != 'assemble' }}
-    needs: [validate, signing-check]
+    needs: [validate, signing-check, build-macos-companion]
     name: Build Sloppy Client (macOS)
     runs-on: macos-26
     permissions:
@@ -450,8 +450,16 @@ jobs:
       - name: Test update packaging signature validation
         run: .release-tooling/ClientNative/script/tests/test_sparkle_packaging.sh
 
+      - name: Get the matching Live apps for the installer
+        uses: actions/download-artifact@v4
+        with:
+          name: macos-companion
+          path: ${{ runner.temp }}/live-artifacts
+
       - name: Build macOS Installer
         id: installer
+        env:
+          SLOPPY_LIVE_ARCHIVE: ${{ runner.temp }}/live-artifacts/SloppyLive-macos-universal-${{ steps.meta.outputs.version }}.zip
         run: |
           INSTALLER_PATH="$(SLOPPY_CLIENT_PROJECT_ROOT="$PWD/ClientNative" .release-tooling/ClientNative/script/build_macos_installer.sh "${{ steps.meta.outputs.version }}" "${{ runner.temp }}" | tail -1)"
           test -f "$INSTALLER_PATH"
@@ -509,6 +517,7 @@ jobs:
       - name: Install build tools
         run: |
           brew install xcodegen
+          command -v cmake || brew install cmake
           npm install -g xcodebuildmcp@2.3.2
       - name: Test Companion
         working-directory: ClientNative
@@ -548,6 +557,7 @@ jobs:
           name: macos-companion
           path: |
             ${{ steps.package.outputs.archive_path }}
+            ${{ runner.temp }}/SloppyLive-macos-universal-*.zip
             ${{ steps.appcast.outputs.appcast_path }}
           if-no-files-found: error
 
@@ -793,7 +803,8 @@ jobs:
         run: |
           gh release download --repo "$GITHUB_REPOSITORY" --dir release-assets \
             --pattern 'SloppyClient-macos-*.pkg' --pattern 'SloppyClient-macos-*.zip' \
-            --pattern 'SloppyDesktopCompanion-macos-*.zip' --pattern appcast.xml --pattern companion-appcast.xml
+            --pattern 'SloppyDesktopCompanion-macos-*.zip' --pattern 'SloppyLive-macos-universal-*.zip' \
+            --pattern appcast.xml --pattern companion-appcast.xml
 
       - name: Include verified notarized desktop image
         if: ${{ inputs.build_platform == 'assemble' }}
@@ -905,6 +916,7 @@ jobs:
             release-assets/SloppyClient-macos-*.zip
             release-assets/appcast.xml
             release-assets/SloppyDesktopCompanion-macos-*.zip
+            release-assets/SloppyLive-macos-universal-*.zip
             release-assets/companion-appcast.xml
             release-assets/SloppyNode-windows-x86_64.exe
             release-assets/SloppyNode-windows-x86_64.zip

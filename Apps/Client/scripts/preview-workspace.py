@@ -44,10 +44,10 @@ config = {"listen": {"host": "127.0.0.1", "port": 25102}, "auth": {"token": ""},
 task_comments = [{"id": "comment-1", "taskId": "ADA-1", "content": "## Acceptance\n\n- Open task details\n- Select and copy **Markdown** text\n- Search files with `@`", "authorActorId": "designer", "createdAt": DATE}]
 markdown_fixture = """# Markdown on AdaUI
 
-Обычный текст, **жирный**, *курсив* и `inline code`.
+Обычный текст, **жирный**, *курсив*, ~~зачёркнутый~~ и `inline code`.
 
-- Global navigation and project tools
-- Environment and source-control inspector
+- [x] Global navigation and project tools
+- [ ] Environment and source-control inspector
   - Nested item
 
 3. Scheduled tasks
@@ -61,8 +61,8 @@ print(title)
 ```
 
 | Feature | State |
-| --- | --- |
-| Markdown | Ready |
+| :--- | ---: |
+| **Markdown** | Ready |
 | Selection | Ready |
 
 [AdaEngine documentation](https://adaengine.org)

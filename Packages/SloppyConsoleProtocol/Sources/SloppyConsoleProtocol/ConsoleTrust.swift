@@ -5,6 +5,32 @@ public enum ConsoleTrustError: Error, Equatable, Sendable {
     case invalidSignature, expired, wrongContext, staleVersion, forbidden, invalidConfiguration
 }
 
+public struct ConsoleLocalIdentityProof: Codable, Sendable {
+    public let instanceID: UUID
+    public let deviceID: UUID
+    public let certificateFingerprint: String
+    public let signature: Data
+
+    public init(instanceID: UUID, deviceID: UUID, certificateFingerprint: String, challenge: UUID, privateKey: Data) throws {
+        self.instanceID = instanceID
+        self.deviceID = deviceID
+        self.certificateFingerprint = certificateFingerprint
+        let key = try Curve25519.Signing.PrivateKey(rawRepresentation: privateKey)
+        signature = try key.signature(for: Self.message(instanceID, deviceID, certificateFingerprint, challenge))
+    }
+
+    public func matches(_ binding: InstanceBinding, challenge: UUID) -> Bool {
+        guard binding.status == .active, binding.id == instanceID, binding.hostDeviceID == deviceID,
+              binding.hostCertificateFingerprint == certificateFingerprint,
+              let key = try? Curve25519.Signing.PublicKey(rawRepresentation: binding.authorityPublicKey) else { return false }
+        return key.isValidSignature(signature, for: Self.message(instanceID, deviceID, certificateFingerprint, challenge))
+    }
+
+    private static func message(_ instanceID: UUID, _ deviceID: UUID, _ fingerprint: String, _ challenge: UUID) -> Data {
+        Data("sloppy-console-local-identity-v1\n\(instanceID.uuidString)\n\(deviceID.uuidString)\n\(fingerprint)\n\(challenge.uuidString)".utf8)
+    }
+}
+
 public enum ConsoleTrust {
     public static func fingerprint(_ data: Data) -> String {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()

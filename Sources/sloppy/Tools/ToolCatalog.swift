@@ -242,6 +242,11 @@ enum ToolCatalog {
             ]),
             "required": .array([.string("status"), .string("summary")])
         ]),
+        "computer.open_app": .object([
+            "type": .string("object"),
+            "properties": .object(["application": .object(["type": .string("string")])]),
+            "required": .array([.string("application")])
+        ]),
         "computer.click": .object([
             "type": .string("object"),
             "properties": .object([

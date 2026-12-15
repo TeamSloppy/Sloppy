@@ -17,7 +17,7 @@ struct ToolRegistryTests {
         let expectedIDs: Set<String> = [
             "files.read", "files.edit", "files.write", "images.generate", "artifacts.widget.generate", "artifacts.web.create",
             "runtime.exec", "runtime.process",
-            "computer.click", "computer.type", "computer.key", "computer.screenshot",
+            "computer.click", "computer.type", "computer.key", "computer.screenshot", "computer.open_app",
             "browser.open", "browser.navigate", "browser.click", "browser.type", "browser.evaluate",
             "browser.screenshot", "browser.status", "browser.close",
             "debug.read_logs",

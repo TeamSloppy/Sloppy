@@ -4,6 +4,31 @@ import SloppyClientCore
 import SloppyFeatureChat
 import SloppyFeatureProjects
 
+/// Layout uses the detail column after the native sidebar has taken its space.
+struct DesktopWorkspaceLayout {
+    static let minimumChatWidth: CGFloat = 480
+    static let minimumPaneWidth: CGFloat = 320
+    static let splitHandleWidth: CGFloat = 24
+    static let splitWidth = minimumPaneWidth * 2 + splitHandleWidth
+    static let inspectorWidth: CGFloat = 304
+    static let minimumDockWidth: CGFloat = 320
+
+    let contentMinimum: CGFloat
+    let inspector: CGFloat
+
+    init(width: CGFloat, dockPresented: Bool, split: Bool) {
+        let dock = dockPresented ? Self.minimumDockWidth : 0
+        contentMinimum = split && width >= Self.splitWidth + dock ? Self.splitWidth : Self.minimumChatWidth
+        let remaining = width - contentMinimum - dock
+        inspector = remaining >= 264 ? min(remaining, Self.inspectorWidth) : 0
+    }
+
+    static func primaryWidth(in width: CGFloat, fraction: CGFloat) -> CGFloat {
+        let proposed = width * fraction - splitHandleWidth / 2
+        return min(max(minimumPaneWidth, proposed), width - splitHandleWidth - minimumPaneWidth)
+    }
+}
+
 /// UI state belongs to a project (and server), not to the panel's visibility.
 @Observable
 @MainActor
@@ -159,8 +184,9 @@ final class WorkspaceDockState {
         }
     }
 
-    static func visibleWidth(preferred: CGFloat, available: CGFloat, minimum: CGFloat = 240) -> CGFloat {
-        let maximum = max(0, available - min(320, available * 0.45))
+    static func visibleWidth(preferred: CGFloat, available: CGFloat, minimum: CGFloat = 240,
+                             contentMinimum: CGFloat? = nil) -> CGFloat {
+        let maximum = max(0, available - (contentMinimum ?? min(320, available * 0.45)))
         return min(max(preferred, min(minimum, maximum)), maximum)
     }
 }

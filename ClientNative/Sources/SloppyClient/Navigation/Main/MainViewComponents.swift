@@ -71,6 +71,7 @@ struct WorkspaceUnavailableView: View {
 @MainActor
 struct DesktopSplitContentView<Primary: View, Secondary: View>: View {
     let fraction: CGFloat
+    let secondarySelected: Bool
     let onFractionChange: @MainActor (CGFloat) -> Void
     let onClearSplit: @MainActor () -> Void
     @ViewBuilder let primary: () -> Primary
@@ -80,30 +81,39 @@ struct DesktopSplitContentView<Primary: View, Secondary: View>: View {
     var body: some View {
         GeometryReader { proxy in
             let width = max(1, proxy.size.width)
-            let clampedFraction = min(0.88, max(0.12, fraction))
-            let handleWidth: CGFloat = 24
-            let primaryWidth = max(0, width * clampedFraction - handleWidth / 2)
-            let secondaryWidth = max(0, width - primaryWidth - handleWidth)
-
-            HStack(spacing: 0) {
-                primary()
-                    .frame(width: primaryWidth)
-
-                DesktopSplitHandle(
-                    onClearSplit: onClearSplit,
-                    onDrag: { translationWidth in
-                        let start = dragStartFraction ?? clampedFraction
-                        dragStartFraction = start
-                        onFractionChange(start + translationWidth / width)
-                    },
-                    onDragEnded: { dragStartFraction = nil }
-                )
-                .frame(width: handleWidth)
-
-                secondary()
-                    .frame(width: secondaryWidth)
+            let handleWidth = DesktopWorkspaceLayout.splitHandleWidth
+            if width < DesktopWorkspaceLayout.splitWidth {
+                // Keep the split and its ratio so resizing restores both tabs.
+                Group {
+                    if secondarySelected { secondary() } else { primary() }
+                }
+                .frame(width: width)
+                .toolbar {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button("End split", systemImage: "rectangle.compress.horizontal", action: onClearSplit)
+                            .help("End split")
+                    }
+                }
+            } else {
+                let primaryWidth = DesktopWorkspaceLayout.primaryWidth(in: width, fraction: fraction)
+                let displayedFraction = (primaryWidth + handleWidth / 2) / width
+                HStack(spacing: 0) {
+                    primary().frame(width: primaryWidth).clipped()
+                    DesktopSplitHandle(
+                        onClearSplit: onClearSplit,
+                        onDrag: { translationWidth in
+                            let start = dragStartFraction ?? displayedFraction
+                            dragStartFraction = start
+                            onFractionChange(start + translationWidth / width)
+                        },
+                        onDragEnded: { dragStartFraction = nil }
+                    )
+                    .frame(width: handleWidth)
+                    secondary().frame(width: width - primaryWidth - handleWidth).clipped()
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .onDisappear { dragStartFraction = nil }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 }

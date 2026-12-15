@@ -279,7 +279,7 @@ struct OpenAIRetryingLanguageModel: LanguageModel {
         let allowResponsesAPIFallback = self.allowResponsesAPIFallback
 
         let stream = AsyncThrowingStream<LanguageModelSession.ResponseStream<Content>.Snapshot, any Error> { continuation in
-            Task {
+            let task = Task {
                 let primary = urlSession.map {
                     OpenAILanguageModel(baseURL: baseURL, apiKey: apiKey, model: model, apiVariant: apiVariant, session: $0)
                 } ?? OpenAILanguageModel(baseURL: baseURL, apiKey: apiKey, model: model, apiVariant: apiVariant)
@@ -303,7 +303,7 @@ struct OpenAIRetryingLanguageModel: LanguageModel {
                     }
                 }
 
-                guard retryNeeded else {
+                guard retryNeeded, !Task.isCancelled else {
                     continuation.finish()
                     return
                 }
@@ -323,6 +323,9 @@ struct OpenAIRetryingLanguageModel: LanguageModel {
                 } catch {
                     continuation.finish(throwing: error)
                 }
+            }
+            continuation.onTermination = { termination in
+                if case .cancelled = termination { task.cancel() }
             }
         }
         return LanguageModelSession.ResponseStream(stream: stream)

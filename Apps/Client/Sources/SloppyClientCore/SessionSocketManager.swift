@@ -28,20 +28,7 @@ public actor SessionSocketManager {
         self.sessionId = sessionId
         self.logger = logger
 
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .custom { decoder in
-            let container = try decoder.singleValueContainer()
-            let str = try container.decode(String.self)
-            if let date = ISO8601DateFormatter().date(from: str) { return date }
-            let formatter = ISO8601DateFormatter()
-            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            if let date = formatter.date(from: str) { return date }
-            throw DecodingError.dataCorruptedError(
-                in: container,
-                debugDescription: "Cannot decode date: \(str)"
-            )
-        }
-        self.decoder = decoder
+        self.decoder = JSONDecoder.sloppyAPI()
     }
 
     public func connect() -> AsyncStream<ChatStreamUpdate> {

@@ -16,7 +16,6 @@ public struct ChatBubbleView: View {
     private var isUser: Bool { message.role == .user }
     private var isAssistant: Bool { message.role == .assistant }
     private var isPhone: Bool { idiom == .phone }
-    private var isStreamingAssistant: Bool { message.id.hasPrefix("streaming-assistant-") }
 
     public var body: some View {
         if isUser {
@@ -142,18 +141,12 @@ public struct ChatBubbleView: View {
         }
     }
 
-    @ViewBuilder
     private var assistantText: some View {
-        if isStreamingAssistant {
-            Text(messageText)
-                .textSelection(.enabled)
-        } else {
-            Text(markdown: messageText)
-                .textSelection(.enabled)
-        }
+        MarkdownView(messageText, style: theme.colors.markdownStyle)
     }
 
     private var messageText: String {
-        message.textContent.isEmpty ? "…" : message.textContent
+        let text = message.textContent
+        return text.isEmpty ? "…" : text
     }
 }

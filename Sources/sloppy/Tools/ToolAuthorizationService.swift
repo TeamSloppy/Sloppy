@@ -38,9 +38,17 @@ actor ToolAuthorizationService {
         cache.removeAll()
     }
 
-    func policy(agentID: String) async throws -> AgentToolsPolicy {
-        let knownToolIDs = await ToolCatalog.knownToolIDs(mcpRegistry: mcpRegistry)
-        return try reloadedPolicy(agentID: agentID, knownToolIDs: knownToolIDs)
+    func policy(agentID: String) throws -> AgentToolsPolicy {
+        // The store preserves saved MCP overrides, including disconnected servers.
+        // Only policy edits and actual dynamic calls require a live catalog.
+        try reloadedPolicy(agentID: agentID, knownToolIDs: ToolCatalog.knownToolIDs)
+    }
+
+    func forbiddenNativeTools(agentID: String) throws -> Set<String> {
+        let saved = try policy(agentID: agentID)
+        return ToolCatalog.knownToolIDs.filter {
+            !SubagentDelegation.isToolAllowedByPolicy(toolID: $0, policy: saved)
+        }
     }
 
     func updatePolicy(agentID: String, request: AgentToolsUpdateRequest) async throws -> AgentToolsPolicy {
@@ -127,7 +135,8 @@ actor ToolAuthorizationService {
         enforceRateLimit: Bool
     ) -> ToolAuthorizationDecision {
         let explicitlyAllowed = policy.tools[toolID]
-        let allowed = explicitlyAllowed ?? (policy.defaultPolicy == .allow)
+        let isPlannerTool = PlannerTool.ids.contains(toolID)
+        let allowed = explicitlyAllowed ?? (!isPlannerTool && policy.defaultPolicy == .allow)
         guard allowed else {
             return ToolAuthorizationDecision(
                 allowed: false,

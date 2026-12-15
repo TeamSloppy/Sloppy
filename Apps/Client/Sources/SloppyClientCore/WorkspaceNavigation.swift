@@ -79,18 +79,41 @@ public struct WorkspaceNavigation: Sendable {
 }
 
 public struct ChatSidebarContent: Sendable {
-    public var pinned: [ChatSessionSummary]
-    public var recent: [ChatSessionSummary]
-
-    public func sessions(in projectID: String) -> [ChatSessionSummary] {
-        recent.filter { $0.projectId == projectID }
+    private struct SessionKey: Hashable {
+        let agentID: String
+        let sessionID: String
     }
 
-    public var personal: [ChatSessionSummary] { recent.filter { $0.projectId == nil } }
+    public var pinned: [ChatSessionSummary]
+    public var recent: [ChatSessionSummary] {
+        didSet { byProject = Dictionary(grouping: recent, by: \.projectId) }
+    }
+    private var byProject: [String?: [ChatSessionSummary]]
 
-    public init(sessions: [ChatSessionSummary], pinnedIDs: Set<String>, query: String = "") {
+    public func sessions(in projectID: String) -> [ChatSessionSummary] {
+        byProject[projectID] ?? []
+    }
+
+    public var personal: [ChatSessionSummary] { byProject[nil] ?? [] }
+
+    public init(
+        sessions: [ChatSessionSummary],
+        tabSessions: [[ChatSessionSummary]] = [],
+        pinnedIDs: Set<String>,
+        query: String = ""
+    ) {
+        // Merge before filtering so a renamed or moved chat cannot appear under its old title or project.
+        var latest: [SessionKey: ChatSessionSummary] = [:]
+        latest.reserveCapacity(sessions.count)
+        for source in [sessions] + tabSessions {
+            for session in source {
+                let key = SessionKey(agentID: session.agentId, sessionID: session.id)
+                if let existing = latest[key], existing.updatedAt > session.updatedAt { continue }
+                latest[key] = session
+            }
+        }
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let visible = sessions.filter {
+        let visible = latest.values.filter {
             $0.kind != "heartbeat" && (query.isEmpty || $0.title.localizedCaseInsensitiveContains(query))
         }.sorted {
             if $0.updatedAt != $1.updatedAt { return $0.updatedAt > $1.updatedAt }
@@ -99,5 +122,6 @@ public struct ChatSidebarContent: Sendable {
         }
         pinned = visible.filter { pinnedIDs.contains($0.id) }
         recent = visible.filter { !pinnedIDs.contains($0.id) }
+        byProject = Dictionary(grouping: recent, by: \.projectId)
     }
 }

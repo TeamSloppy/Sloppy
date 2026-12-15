@@ -14,7 +14,7 @@ ARCHITECTURE="$(uname -m)"
 
 usage() {
     cat <<'EOF'
-Build and install Sloppy and Sloppy Desktop Companion on this Mac.
+Build and install Sloppy, Sloppy Desktop Companion and Sloppy Live on this Mac.
 
 Usage: script/build_and_install.sh [options]
 
@@ -22,7 +22,7 @@ Options:
   --debug              Build the Debug configuration instead of Release.
   --release            Build the Release configuration (default).
   --install-dir PATH   Install into PATH instead of /Applications.
-  --no-launch          Do not launch either app after installation.
+  --no-launch          Do not launch apps after installation.
   -h, --help           Show this help.
 
 Environment:
@@ -115,11 +115,15 @@ fi
 "$SCRIPT_DIR/sign_macos_app.sh" "$CLIENT_APP" "${MACOS_SIGNING_IDENTITY:-auto}" \
     "$PROJECT_DIR/SupportingFiles/macOS/SloppyClient.entitlements"
 
-SOURCE_APPS=("$CLIENT_APP" "$PRODUCTS_DIR/Sloppy Desktop Companion.app")
-APP_NAMES=("Sloppy" "Sloppy Desktop Companion")
-BUNDLE_IDS=("team.sloppy.client" "team.sloppy.desktop-companion")
+MACOS_SIGNING_IDENTITY="${MACOS_SIGNING_IDENTITY:-auto}" "$SCRIPT_DIR/build_live_dock.sh" "$PRODUCTS_DIR" \
+    "$(plutil -extract CFBundleShortVersionString raw -o - "$CLIENT_APP/Contents/Info.plist")" \
+    "$(plutil -extract CFBundleVersion raw -o - "$CLIENT_APP/Contents/Info.plist")"
 
-# Validate both products before replacing either installed app.
+SOURCE_APPS=("$CLIENT_APP" "$PRODUCTS_DIR/Sloppy Desktop Companion.app" "$PRODUCTS_DIR/Sloppy Live.app")
+APP_NAMES=("Sloppy" "Sloppy Desktop Companion" "Sloppy Live")
+BUNDLE_IDS=("team.sloppy.client" "team.sloppy.desktop-companion" "team.sloppy.live")
+
+# Validate all products before replacing any installed app.
 for INDEX in "${!SOURCE_APPS[@]}"; do
     BUNDLE_ID="$(/usr/bin/plutil -extract CFBundleIdentifier raw -o - "${SOURCE_APPS[$INDEX]}/Contents/Info.plist")"
     if [[ "$BUNDLE_ID" != "${BUNDLE_IDS[$INDEX]}" ]]; then
@@ -188,8 +192,10 @@ for INDEX in "${!SOURCE_APPS[@]}"; do
         pkill -x "Sloppy" >/dev/null 2>&1 || true
         pkill -x "SloppyClient" >/dev/null 2>&1 || true
         pkill -x "SloppyClient-macOS" >/dev/null 2>&1 || true
-    else
+    elif [[ "$INDEX" -eq 1 ]]; then
         pkill -x "Sloppy Desktop Companion" >/dev/null 2>&1 || true
+    else
+        pkill -x "SloppyLive" >/dev/null 2>&1 || true
     fi
 
     if [[ -e "$PREVIOUS_APP" ]]; then
@@ -206,6 +212,10 @@ done
 if [[ $SHOULD_LAUNCH -eq 1 ]]; then
     for APP_NAME in "${APP_NAMES[@]}"; do
         echo "==> Launching $APP_NAME"
-        /usr/bin/open "${INSTALL_DIR%/}/$APP_NAME.app"
+        if [[ "$APP_NAME" == "Sloppy Live" ]]; then
+            /usr/bin/open -g "${INSTALL_DIR%/}/$APP_NAME.app" --args --standby
+        else
+            /usr/bin/open "${INSTALL_DIR%/}/$APP_NAME.app"
+        fi
     done
 fi

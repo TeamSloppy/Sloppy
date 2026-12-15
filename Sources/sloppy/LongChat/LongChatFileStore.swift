@@ -14,6 +14,7 @@ final class LongChatFileStore {
         var peerOrigin: AgentSessionPeerOrigin?
         var goalId: String?
         var allowsMachineBuild: Bool?
+        var authenticatedPlannerOwner: String?
         var machineBuild: MachineBuild?
         var deliveryError: String?
         /// The validated executor for an explicit model choice, before the turn delegates work.

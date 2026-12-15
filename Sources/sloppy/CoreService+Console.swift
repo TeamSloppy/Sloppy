@@ -2,6 +2,38 @@ import Foundation
 import SloppyConsoleProtocol
 import SloppyRemoteProtocol
 
+struct ConsoleRelaySchedule {
+    private var nextAttempt: ContinuousClock.Instant?
+    private var backoff = 2
+    private var waitingAfterFailure = false
+
+    func shouldConnect(at now: ContinuousClock.Instant, connected: Bool) -> Bool {
+        guard let nextAttempt else { return true }
+        return now >= nextAttempt || (!connected && !waitingAfterFailure)
+    }
+
+    mutating func succeeded(at now: ContinuousClock.Instant) {
+        nextAttempt = now + .seconds(30)
+        backoff = 2
+        waitingAfterFailure = false
+    }
+
+    // A single missed refresh need not destroy a working socket. Existing
+    // proofs still expire normally. Never defer a trust or authorization error.
+    func canRetryRefresh(_ error: any Error, connected: Bool) -> Bool {
+        guard connected, nextAttempt != nil, !waitingAfterFailure, let error = error as? URLError else { return false }
+        return [.timedOut, .networkConnectionLost, .notConnectedToInternet, .dnsLookupFailed, .cannotConnectToHost].contains(error.code)
+    }
+
+    mutating func failed(at now: ContinuousClock.Instant) -> Int {
+        let delay = backoff
+        nextAttempt = now + .seconds(delay)
+        backoff = min(delay * 2, 30)
+        waitingAfterFailure = true
+        return delay
+    }
+}
+
 extension CoreService {
     func startConsoleRelayIfBound() async {
         await ensureConsoleRelayStarted { await self.prepareConsoleRelayIfBound() }
@@ -44,7 +76,13 @@ extension CoreService {
                 logger.warning("console.relay.packet_failed", metadata: ["kind": .string(kind), "peer": .string(peer.uuidString), "reason": .string(reason)])
             }
         }
-        await remote.setDisconnectHandler { [weak self] in await self?.consoleModelsDisconnected() }
+        await remote.setDisconnectHandler { [weak self] in
+            await self?.discardConsoleStreams()
+            await self?.consoleModelsDisconnected()
+        }
+        await remote.setPeerDisconnectHandler { [weak self] peer in
+            await self?.discardConsoleStreams(from: peer)
+        }
         await remote.setHandler { [weak self] senderID, certificate, packet in
             guard let self else { return nil }
             return try await self.handleConsoleRemotePacket(senderID: senderID, certificate: certificate, packet: packet)
@@ -76,30 +114,36 @@ extension CoreService {
             if initialLease == nil { await self?.activateConsoleRelay(bridgeContext) }
             // Trust sync and connect run every 30s while healthy, but a dropped
             // socket is retried immediately and failures back off to 30s.
-            var nextAttempt = Date.distantPast
-            var backoff = 2.0
+            var schedule = ConsoleRelaySchedule()
             while !Task.isCancelled {
-                if Date() >= nextAttempt {
+                if schedule.shouldConnect(at: .now, connected: await remote.isConnected) {
+                    var refreshing = true
                     do {
                         let snapshot = try await console.trust(instanceID: binding.id)
                         try await store.synchronize(snapshot)
+                        guard snapshot.instance.status == .active else { throw ConsoleTrustError.forbidden }
                         await self?.validateConsoleModelStreams()
                         var pins: [UUID: Data] = [:]
                         for device in snapshot.devices where device.status == .active {
                             if snapshot.grants.contains(where: { $0.deviceID == device.id && $0.status == .active && $0.certificateFingerprint == ConsoleTrust.fingerprint(device.certificateDER) }) { pins[device.id] = device.certificateDER }
                         }
                         try await self?.consoleModelBridge.refreshPins(pins)
+                        refreshing = false
                         try await remote.connect()
-                        backoff = 2
-                        nextAttempt = Date().addingTimeInterval(30)
+                        schedule.succeeded(at: .now)
                     } catch {
-                        self?.logger.warning("console.relay.connect.failed", metadata: ["error": .string(String(describing: error)), "retry_in": .stringConvertible(backoff)])
-                        await remote.disconnect()
-                        nextAttempt = Date().addingTimeInterval(backoff)
-                        backoff = min(backoff * 2, 30)
+                        guard !Task.isCancelled else { break }
+                        let connected = await remote.isConnected
+                        let keepSocket = refreshing && schedule.canRetryRefresh(error, connected: connected)
+                        if !keepSocket {
+                            await remote.disconnect()
+                        }
+                        let delay = schedule.failed(at: .now)
+                        self?.logger.warning(refreshing ? "console.relay.refresh.failed" : "console.relay.connect.failed", metadata: [
+                            "error": .string(String(describing: error)), "retry_in": .stringConvertible(delay),
+                            "socket_retained": .stringConvertible(keepSocket),
+                        ])
                     }
-                } else if !(await remote.isConnected) {
-                    nextAttempt = Date()
                 }
                 try? await Task.sleep(for: .seconds(2))
             }
@@ -215,6 +259,17 @@ extension CoreService {
         }
         return nil
     }
+    // A closed channel cannot accept a close frame. Sending one here would
+    // reconnect the socket and could target a replacement peer session.
+    func discardConsoleStreams(from peer: UUID? = nil) {
+        for (id, stream) in consoleStreams where peer == nil || stream.senderID == peer {
+            consoleStreams[id] = nil
+            stream.continuation.finish()
+            stream.task.cancel()
+            stream.expiryTask.cancel()
+        }
+    }
+
     func closeConsoleStream(_ id: UUID) async {
         guard let stream = consoleStreams.removeValue(forKey: id) else { return }
         stream.continuation.finish(); stream.task.cancel(); stream.expiryTask.cancel()

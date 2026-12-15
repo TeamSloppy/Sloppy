@@ -9,6 +9,7 @@ struct DesktopComputerBinding: Codable, Sendable, Equatable {
 
 struct DesktopComputerCommand: Decodable, Sendable {
     struct Input: Decodable, Sendable {
+        var application: String?
         var x: Double?
         var y: Double?
         var width: Double?
@@ -23,10 +24,15 @@ struct DesktopComputerCommand: Decodable, Sendable {
     var expiresAt: Date
 }
 
-struct DesktopComputerCommands: Decodable, Sendable { var commands: [DesktopComputerCommand] }
+struct DesktopComputerCommands: Decodable, Sendable {
+    var commands: [DesktopComputerCommand]
+    var longPolling: Bool?
+}
 
 struct DesktopComputerCompletion: Encodable, Sendable {
     struct Result: Encodable, Sendable {
+        var application: String?
+        var bundleIdentifier: String?
         var width: Int?
         var height: Int?
         var displayId: String?

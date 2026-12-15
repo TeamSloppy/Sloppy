@@ -14,6 +14,7 @@ struct DesktopComputerConnectionTests {
         }
         var registrations: [DesktopComputerBinding] = []
         var polls = 0
+        var supportsWaitOnce = false
         var completions = 0
         var disconnects: [DesktopComputerBinding] = []
         var sleeps: [Sleep] = []
@@ -30,13 +31,15 @@ struct DesktopComputerConnectionTests {
                         self.registrationFailures -= 1
                         throw URLError(.cannotConnectToHost)
                     }
+                    return false
                 },
                 poll: { _ in
                     self.polls += 1
                     if let error = self.pollError { self.pollError = nil; throw error }
                     let commands = self.command.map { [$0] } ?? []
                     self.command = nil
-                    return .init(commands: commands)
+                    defer { self.supportsWaitOnce = false }
+                    return .init(commands: commands, longPolling: self.supportsWaitOnce ? true : nil)
                 },
                 complete: { _ in
                     self.completions += 1
@@ -101,6 +104,37 @@ struct DesktopComputerConnectionTests {
         #expect(harness.registrations.count == 3 && harness.polls == 1)
     }
 
+    @Test(arguments: [3, 5])
+    func relaunchWaitsForExpiredLeaseButDoesNotStealAnActiveBinding(conflicts: Int) async throws {
+        let harness = Harness()
+        var dependencies = harness.dependencies()
+        dependencies.register = { binding in
+            harness.registrations.append(binding)
+            if harness.registrations.count <= conflicts {
+                throw APIError.httpError(statusCode: 409, body: nil)
+            }
+            return true
+        }
+        let connection = DesktopComputerConnection(capture: DesktopContextCapture(), dependencies: dependencies)
+        defer { connection.stopLocally() }
+        let target = binding()
+        let task = Task { try await connection.connect(target) }
+        for index in 0..<min(conflicts, 4) {
+            try await waitUntil { harness.sleeps.count > index }
+            #expect(harness.sleeps[index].duration == .seconds(3))
+            #expect(harness.polls == 0)
+            harness.sleeps[index].resume()
+        }
+        if conflicts == 5 {
+            await #expect(throws: APIError.self) { try await task.value }
+            #expect(connection.binding == nil && !connection.supportsAppLaunch)
+        } else {
+            try await task.value
+            #expect(connection.binding == target && connection.supportsAppLaunch)
+        }
+        #expect(harness.registrations == Array(repeating: target, count: min(conflicts + 1, 5)))
+    }
+
     @Test func stopDuringDelayPreventsRegistration() async throws {
         let harness = Harness()
         harness.pollError = URLError(.networkConnectionLost)
@@ -128,6 +162,18 @@ struct DesktopComputerConnectionTests {
         for _ in 0..<20 { await Task.yield() }
         #expect(connection.binding == next)
         #expect(harness.registrations == [old, next])
+    }
+
+    @Test func waitingCoreSkipsDelayAndLegacyCoreStillBacksOff() async throws {
+        let harness = Harness()
+        harness.supportsWaitOnce = true
+        let connection = DesktopComputerConnection(capture: DesktopContextCapture(), dependencies: harness.dependencies())
+        defer { connection.stopLocally() }
+        try await connection.connect(binding())
+        try await waitUntil { harness.sleeps.count == 1 }
+        #expect(harness.polls == 2)
+        #expect(harness.sleeps.first?.duration == .milliseconds(300))
+        harness.sleeps[0].resume()
     }
 
     @Test func authenticationFailureStopsWithoutAutomaticRetry() async throws {

@@ -1,4 +1,5 @@
 import Foundation
+import Protocols
 import Synchronization
 import Testing
 @testable import sloppy
@@ -69,18 +70,67 @@ import Testing
         }
     }
 
+    @Test func plannerCapabilitiesRequireSpecificCurrentOwnerGrant() async throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let registry = UIPluginRegistry(root: root)
+        let preview = try await registry.preview(archive: fixture(plannerPermission: true), owner: "alice")
+        _ = try await registry.activate(previewId: preview.previewId, grants: [health], owner: "alice")
+        await #expect(throws: UIPluginError.permissionDenied) {
+            try await registry.authorizePlanner(.read, id: id, owner: "alice")
+        }
+        _ = try await registry.setGrants([health, "planner.items.read"], id: id, owner: "alice")
+        try await registry.authorizePlanner(.read, id: id, owner: "alice")
+        await #expect(throws: UIPluginError.permissionDenied) {
+            try await registry.authorizePlanner(.create, id: id, owner: "alice")
+        }
+        await #expect(throws: UIPluginError.notFound) {
+            try await registry.authorizePlanner(.read, id: id, owner: "bob")
+        }
+        _ = try await registry.setGrants([health], id: id, owner: "alice")
+        await #expect(throws: UIPluginError.permissionDenied) {
+            try await registry.authorizePlanner(.read, id: id, owner: "alice")
+        }
+        #expect(try await registry.refresh(id: id, owner: "alice").snapshot != nil)
+    }
+
+    @Test func plannerBrokerReturnsTheSameCoreItemsAndBlocksUngrantableMethods() async throws {
+        var config = CoreConfig.test
+        config.ui.dashboardAuth = .init(enabled: true, token: "plugin-fixture-token")
+        defer { try? FileManager.default.removeItem(at: config.resolvedWorkspaceRootURL()) }
+        let service = CoreService(config: config)
+        let registry = await service.uiPluginRegistry
+        let preview = try await registry.preview(archive: fixture(plannerPermission: true), owner: "local")
+        _ = try await registry.activate(previewId: preview.previewId, grants: [health, "planner.items.read"], owner: "local")
+        let item = try await service.personalPlanner.create(.init(title: "Fixture"), owner: "local")
+        let router = CoreRouter(service: service)
+        let path = "/v1/ui-plugins/\(id)/planner/items"
+        let auth = ["authorization": "Bearer plugin-fixture-token", "content-type": "application/json"]
+        let success = await router.handle(method: "GET", path: path, body: nil, headers: auth)
+        #expect(success.status == 200)
+        #expect(try JSONDecoder().decode([PlannerItem].self, from: success.body).map(\.id) == [item.id])
+        let denied = await router.handle(method: "POST", path: path, body: Data(#"{"title":"Denied"}"#.utf8), headers: auth)
+        #expect(denied.status == 403)
+        #expect(try await service.personalPlanner.snapshot(owner: "local").items.count == 1)
+        _ = try await registry.setGrants([health], id: id, owner: "local")
+        let revoked = await router.handle(method: "GET", path: path, body: nil, headers: auth)
+        #expect(revoked.status == 403)
+        await service.shutdownChannelPlugins()
+    }
+
     private func makeRoot() throws -> URL {
         try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask,
                                     appropriateFor: FileManager.default.temporaryDirectory, create: true)
     }
 
-    private func fixture(corrupt: Bool = false, extraPermission: Bool = false) -> Data {
+    private func fixture(corrupt: Bool = false, extraPermission: Bool = false, plannerPermission: Bool = false) -> Data {
         let extra = extraPermission ? #",{"capability":"network.http","required":true,"reason":"Network"}"# : ""
+        let planner = plannerPermission ? #",{"capability":"planner.items.read","required":false,"reason":"Read planner"}"# : ""
         let manifest = """
         {"manifestVersion":1,"id":"\(id)","version":"0.1.0","name":"Server Status","description":"Health",
         "requires":{"pluginApi":1},"panel":{"entry":"web/index.html"},"permissions":[
         {"capability":"\(health)","required":true,"reason":"Read health"},
-        {"capability":"\(schedule)","required":false,"reason":"Refresh health"}\(extra)],
+        {"capability":"\(schedule)","required":false,"reason":"Refresh health"}\(extra)\(planner)],
         "background":{"jobs":[{"id":"refresh-health","operation":"core.health.snapshot","intervalSeconds":60}]}}
         """
         let files = [("manifest.json", manifest), ("web/index.html", "<!doctype html><title>Status</title>")]

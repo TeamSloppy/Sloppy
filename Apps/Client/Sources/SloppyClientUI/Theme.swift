@@ -27,6 +27,10 @@ public struct AppColors: Sendable, Hashable {
     public var statusWarning: Color
     public var statusNeutral: Color
 
+    public var markdownStyle: MarkdownView.Style {
+        MarkdownView.Style(surface: surface, border: borderBold, muted: textSecondary)
+    }
+
     public static let dark = AppColors(
         background:     .fromHex(0x191919),
         surface:        .fromHex(0x151515),

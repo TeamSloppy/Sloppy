@@ -16,7 +16,13 @@ struct DesktopComputerAPIRouter: APIRouter {
                     _ = try await service.getAgentSession(agentID: binding.agentId, sessionID: binding.sessionId)
                     let bridge = await service.toolExecution.desktopComputerBridge
                     switch action {
-                    case "register": try await bridge.register(binding)
+                    case "register":
+                        try await bridge.register(binding)
+                        return CoreRouter.json(status: HTTPStatus.ok, payload: [
+                            "status": "ok", "appLaunchTool": ComputerOpenAppTool.id
+                        ])
+                    case "poll" where request.query["wait"] == "1":
+                        return CoreRouter.encodable(status: HTTPStatus.ok, payload: try await bridge.waitForCommands(binding))
                     case "poll": return CoreRouter.encodable(status: HTTPStatus.ok, payload: try await bridge.poll(binding))
                     default: await bridge.disconnect(binding)
                     }

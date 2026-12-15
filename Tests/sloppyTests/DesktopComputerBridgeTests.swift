@@ -18,6 +18,57 @@ struct DesktopComputerBridgeTests {
     }
 
 
+    @Test func waitingPollDeliversOnceAndScopesQueuesToSession() async throws {
+        let bridge = DesktopComputerBridgeService()
+        let owner = binding()
+        var sibling = owner
+        sibling.sessionId = "other"
+        try await bridge.register(owner)
+        try await bridge.register(sibling)
+        let poll = Task { try await bridge.waitForCommands(owner) }
+        let command = Task {
+            try await bridge.run(agentID: owner.agentId, sessionID: owner.sessionId,
+                                 name: "computer.type", input: .object([:]))
+        }
+        let result = try await poll.value
+        #expect(result.longPolling == true)
+        let action = try #require(result.commands.first)
+        #expect(try await bridge.poll(owner).commands.isEmpty)
+        try await bridge.complete(.init(binding: owner, commandId: action.id, data: nil))
+        _ = try await command.value
+        let second = Task {
+            try await bridge.run(agentID: owner.agentId, sessionID: owner.sessionId,
+                                 name: "computer.type", input: .object([:]))
+        }
+        for _ in 0..<10 {
+            #expect(try await bridge.poll(sibling).commands.isEmpty)
+        }
+        let next = try await next(bridge, owner)
+        try await bridge.complete(.init(binding: owner, commandId: next.id, data: nil))
+        _ = try await second.value
+    }
+
+    @Test func waitingPollHonorsCancellationAndDisconnect() async throws {
+        let bridge = DesktopComputerBridgeService()
+        let owner = binding()
+        try await bridge.register(owner)
+        let cancelled = Task { try await bridge.waitForCommands(owner) }
+        cancelled.cancel()
+        await #expect(throws: CancellationError.self) { try await cancelled.value }
+        let stopped = Task { try await bridge.waitForCommands(owner) }
+        await bridge.disconnect(owner)
+        await #expect(throws: DesktopComputerBridgeError.unavailable) { try await stopped.value }
+    }
+
+    @Test func idleWaitReturnsHeartbeat() async throws {
+        let bridge = DesktopComputerBridgeService(lease: 0.4)
+        let owner = binding()
+        try await bridge.register(owner)
+        let result = try await bridge.waitForCommands(owner)
+        #expect(result.commands.isEmpty && result.longPolling == true)
+        #expect(try await bridge.poll(owner).longPolling == nil)
+    }
+
     @Test func delegatedSessionsDoNotFallBackToCoreComputer() async throws {
         let bridge = DesktopComputerBridgeService()
         let parent = binding(session: "parent")
@@ -109,6 +160,27 @@ struct DesktopComputerBridgeTests {
         #expect(try await bridge.poll(owner).commands.isEmpty)
     }
 
+    @Test func appLaunchUsesBoundDesktopAndNeverFallsBackToHost() async throws {
+        let service = CoreService(config: .test)
+        let agent = "launch-" + UUID().uuidString.lowercased()
+        _ = try await service.createAgent(.init(id: agent, displayName: "Live", role: "Testing"))
+        let session = try await service.createAgentSession(agentID: agent, request: .init(title: "Live"))
+        let bridge = await service.toolExecution.desktopComputerBridge
+        let owner = DesktopComputerBinding(connectionId: UUID().uuidString, deviceId: UUID().uuidString,
+                                           agentId: agent, sessionId: session.id)
+        let request = ToolInvocationRequest(tool: "computer.open_app", arguments: ["application": .string("Calculator")])
+        let offline = await service.invokeToolFromRuntime(agentID: agent, sessionID: session.id, request: request)
+        #expect(!offline.ok && offline.error?.code == "desktop_app_open_failed")
+        try await bridge.register(owner)
+        let task = Task { await service.invokeToolFromRuntime(agentID: agent, sessionID: session.id, request: request) }
+        let command = try await next(bridge, owner)
+        #expect(command.name == "computer.open_app")
+        #expect(command.input.asObject?["application"]?.asString == "Calculator")
+        try await bridge.complete(.init(binding: owner, commandId: command.id, data: .object(["ok": .bool(true)])))
+        #expect(await task.value.ok)
+        await bridge.disconnect(owner)
+    }
+
     @Test func routeRequiresExistingSessionAndReturnsCommand() async throws {
         let service = CoreService(config: .test)
         let router = CoreRouter(service: service)
@@ -122,9 +194,15 @@ struct DesktopComputerBridgeTests {
         let body = try encoder.encode(owner)
         let registered = await router.handle(method: "POST", path: "/v1/desktop-computer/register", body: body)
         #expect(registered.status == 200)
+        let registration = try JSONDecoder().decode([String: String].self, from: registered.body)
+        #expect(registration["appLaunchTool"] == "computer.open_app")
         let bridge = await service.toolExecution.desktopComputerBridge
         let task = Task { try await bridge.run(agentID: agentID, sessionID: session.id, name: "computer.screenshot", input: .object([:])) }
-        _ = try await next(bridge, owner)
+        let response = await router.handle(method: "POST", path: "/v1/desktop-computer/poll?wait=1", body: body)
+        #expect(response.status == 200)
+        let payload = try JSONDecoder().decode(JSONValue.self, from: response.body)
+        #expect(payload.asObject?["longPolling"]?.asBool == true)
+        #expect(payload.asObject?["commands"]?.asArray?.count == 1)
         let disconnected = await router.handle(method: "POST", path: "/v1/desktop-computer/disconnect", body: body)
         #expect(disconnected.status == 200)
         await #expect(throws: DesktopComputerBridgeError.unavailable) { try await task.value }

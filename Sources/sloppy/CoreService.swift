@@ -288,7 +288,21 @@ public actor CoreService {
     var kanbanScheduler: KanbanMaintenanceScheduler?
     var autodreamRunner: AutodreamRunner?
     var cronRunner: CronRunner?
-    lazy var uiPluginRegistry = UIPluginRegistry(root: workspaceRootURL.appendingPathComponent(".sloppy/ui-plugins", isDirectory: true))
+    lazy var personalPlanner = makePersonalPlanner()
+    lazy var uiPluginRegistry = makeUIPluginRegistry()
+
+    func makePersonalPlanner() -> PersonalPlanner {
+        PersonalPlanner(directory: workspaceRootURL.appendingPathComponent(".sloppy/personal-planner", isDirectory: true))
+    }
+
+    func makeUIPluginRegistry() -> UIPluginRegistry {
+        UIPluginRegistry(root: workspaceRootURL.appendingPathComponent(".sloppy/ui-plugins", isDirectory: true))
+    }
+
+    func plannerHostServices() -> (UIPluginRegistry, PersonalPlanner) {
+        (uiPluginRegistry, personalPlanner)
+    }
+
     var pullRequestAutomationTask: Task<Void, Never>?
     var heartbeatRunner: HeartbeatRunner?
     lazy var proactiveHeartbeatService = makeProactiveHeartbeatService()

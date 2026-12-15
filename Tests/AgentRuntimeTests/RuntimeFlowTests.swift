@@ -1703,6 +1703,21 @@ func respondInlineProviderErrorsBypassEmptyRepair() async {
 }
 
 @Test
+func postToolResumeWaitsForTransportWithoutReplayingThePrompt() async {
+    let provider = ReconnectingModelProvider(failuresBeforeSuccess: 0, successText: "Recovered.")
+    let delays = ReconnectDelayCapture()
+    let system = RuntimeSystem(modelProvider: provider, defaultModel: "mock-model",
+        modelReconnectSleeper: { await delays.record($0) })
+    _ = await system.postMessage(channelId: "resume-after-tools",
+        request: .init(userId: "u1", content: "Continue from saved results"),
+        nativeLoopConfig: .init(managesPostToolRecovery: true), resumingTurn: true)
+    #expect(await delays.snapshot() == [.seconds(5)])
+    #expect(await provider.requestCount() == 1)
+    let messages = await system.channelState(channelId: "resume-after-tools")?.messages ?? []
+    #expect(!messages.contains { $0.userId == "u1" })
+}
+
+@Test
 func respondInlineReconnectsInterruptedModelSession() async {
     let provider = ReconnectingModelProvider(failuresBeforeSuccess: 2, successText: "Recovered after reconnect.")
     let delayCapture = ReconnectDelayCapture()
@@ -1728,12 +1743,12 @@ func respondInlineReconnectsInterruptedModelSession() async {
     #expect(await provider.requestCount() == 3)
 }
 
-@Test
-func respondInlineReconnectsTimedOutModelSession() async {
+@Test(arguments: [URLError.Code.timedOut, .notConnectedToInternet, .dnsLookupFailed, .cannotConnectToHost])
+func respondInlineReconnectsTransientTransportFailure(code: URLError.Code) async {
     let provider = ReconnectingModelProvider(
         failuresBeforeSuccess: 1,
-        successText: "Recovered after timeout.",
-        errorCode: .timedOut
+        successText: "Recovered after outage.",
+        errorCode: code
     )
     let delayCapture = ReconnectDelayCapture()
     let system = RuntimeSystem(
@@ -1745,14 +1760,14 @@ func respondInlineReconnectsTimedOutModelSession() async {
     )
 
     _ = await system.postMessage(
-        channelId: "provider-reconnect-timeout",
+        channelId: "provider-reconnect-outage",
         request: ChannelMessageRequest(userId: "u1", content: "finish the task")
     )
 
-    let messages = await system.channelState(channelId: "provider-reconnect-timeout")?.messages ?? []
+    let messages = await system.channelState(channelId: "provider-reconnect-outage")?.messages ?? []
     let systemMessages = messages.filter { $0.userId == "system" }.map(\.content)
     #expect(systemMessages.contains("Reconnecting 1/5"))
-    #expect(systemMessages.last == "Recovered after timeout.")
+    #expect(systemMessages.last == "Recovered after outage.")
     #expect(await delayCapture.snapshot() == [.seconds(5)])
     #expect(await provider.requestCount() == 2)
 }
@@ -2134,6 +2149,10 @@ func abortChannelCancelsActiveInlineResponseTask() async {
     _ = await postTask.value
 
     #expect(cancelled == 1)
+    let upstreamCancelled = await waitUntil(timeoutNanoseconds: 2_000_000_000) {
+        await provider.wasCancelled()
+    }
+    #expect(upstreamCancelled)
     let outcome = await outcomeCapture.value()
     #expect(outcome?.finishedNaturally == false)
     #expect(outcome?.hitTurnLimit == false)
@@ -2355,6 +2374,9 @@ private actor TranscriptCapturingModelProvider: ModelProvider {
 
 private actor CancellableStreamState {
     private var started = false
+    private(set) var cancelled = false
+
+    func markCancelled() { cancelled = true }
 
     func markStarted() {
         started = true
@@ -2377,6 +2399,8 @@ private actor CancellableStreamModelProvider: ModelProvider {
     nonisolated func generationOptions(for modelName: String, maxTokens: Int, reasoningEffort: ReasoningEffort?) -> GenerationOptions {
         GenerationOptions(maximumResponseTokens: maxTokens)
     }
+
+    func wasCancelled() async -> Bool { await state.cancelled }
 
     func hasStarted() async -> Bool {
         await state.hasStarted()
@@ -2421,6 +2445,7 @@ private struct CancellableStreamLanguageModel: LanguageModel {
                     continuation.yield(.init(content: text as! Content.PartiallyGenerated, rawContent: GeneratedContent(text)))
                     continuation.finish()
                 } catch {
+                    if Task.isCancelled { await state.markCancelled() }
                     continuation.finish(throwing: error)
                 }
             }
@@ -2705,11 +2730,11 @@ func openAIOAuthModelIgnoresUnknownSSEEvents() {
 }
 
 @Test
-func openAIOAuthModelParsesResponseCompletedWithUsage() {
+func openAIOAuthModelParsesResponseCompletedWithUsage() throws {
     let usageCapture = TokenUsageCapture()
     let model = OpenAIOAuthModel(bearerToken: "token", model: "gpt-5", tokenUsageCapture: usageCapture)
     let line = #"data: {"type":"response.completed","response":{"id":"resp_123","usage":{"input_tokens":150,"output_tokens":42,"input_tokens_details":{"cached_tokens":96},"output_tokens_details":{"reasoning_tokens":12}}}}"#
-    let result = model.parseSSEResponseCompleted(line)
+    let result = try model.parseSSEResponseCompleted(line)
     #expect(result != nil)
     #expect(result?.responseId == "resp_123")
     #expect(result?.inputTokens == 150)

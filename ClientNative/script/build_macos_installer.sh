@@ -58,12 +58,16 @@ fi
 OUTPUT_PATH="$OUTPUT_DIR/SloppyClient-macos-universal-${VERSION}.pkg"
 PACKAGE_ROOT="$(mktemp -d)"
 trap 'rm -rf "$PACKAGE_ROOT"' EXIT
-ditto --norsrc --noextattr "$APP_PATH" "$PACKAGE_ROOT/Sloppy.app"
-codesign --verify --deep --strict --verbose=2 "$PACKAGE_ROOT/Sloppy.app" >&2
+LIVE_ARCHIVE="${SLOPPY_LIVE_ARCHIVE:-}"
+if [[ -z "$LIVE_ARCHIVE" ]]; then
+    "$SCRIPT_DIR/build_desktop_companion_release.sh" "$VERSION" "$PACKAGE_ROOT" >&2
+    LIVE_ARCHIVE="$PACKAGE_ROOT/SloppyLive-macos-universal-$VERSION.zip"
+fi
+"$SCRIPT_DIR/stage_macos_apps.sh" "$APP_PATH" "$LIVE_ARCHIVE" "$VERSION" "$PACKAGE_ROOT/apps"
 rm -f "$OUTPUT_PATH"
 
 pkgbuild \
-    --component "$PACKAGE_ROOT/Sloppy.app" \
+    --root "$PACKAGE_ROOT/apps" \
     --install-location /Applications \
     --identifier team.sloppy.client.installer \
     --version "$VERSION" \

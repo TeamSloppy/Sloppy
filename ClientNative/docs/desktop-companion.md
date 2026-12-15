@@ -33,13 +33,115 @@ Screen capture and microphone permissions are requested only when used. Option +
 
 The companion initiates authenticated requests to Core, polls for commands, and submits results. It does not expose a local control server. Every binding includes a random connection ID, stable device ID, agent ID, and session ID. Core durably remembers session/device assignments; expired or disconnected connections fail rather than execute on Core's host. Commands are serialized, expire, and are never automatically replayed after uncertain delivery.
 
-The bridge uses the existing `computer.click`, `computer.type`, `computer.key`, and `computer.screenshot` tools. An agent's normal tool policy and approval flow still apply. Screenshots returned to tools describe display coordinates and scale; clients must not interpret cropped image pixels as absolute screen coordinates.
+The bridge accepts `computer.click`, `computer.type`, `computer.key`, `computer.screenshot` and `computer.open_app`. The latter accepts an exact installed app name or bundle identifier in Applications or Utilities on the bound Mac. It cannot run commands, open documents or fall back to the Core host. An agent's normal tool policy and approval flow still apply. Screenshots returned to tools describe display coordinates and scale; clients must not interpret cropped image pixels as absolute screen coordinates.
 
 Delegated/forked sessions inherit the original-device restriction. In this first version, computer actions run in the connected parent chat; a delegated session without its own companion connection fails instead of controlling Core's computer.
 
 ## Distribution
 
 Release this app independently with Developer ID signing, Hardened Runtime, notarization, and a stapled ticket, packaged in a DMG or ZIP. The local run script builds an unsigned development app. It does not publish or produce a notarized release. Do not add an executable downloader/installer to the App Store client. The companion integration must be disclosed to App Review; App Store acceptance is not guaranteed by this architecture.
+
+## Sloppy Live
+
+Use the full macOS installer (.pkg) to install **Sloppy.app**, **Sloppy
+Desktop Companion.app** and **Sloppy Live.app** together. If you already have
+the client, you can instead put both apps from the SloppyLive ZIP in
+Applications. The client-only Sparkle ZIP does not include Companion.
+Drag Sloppy Live to the Dock for quick access.
+
+The Dock app reuses the running Companion or starts it when needed. It has
+no microphone or screen recording permissions of its own. Quitting the Dock
+app closes the Live panel it opened. The menu bar Companion stays available.
+
+The full Sloppy window can stay closed. Set up a local instance and sign in
+once before using Live. Keep Core running on the selected local address.
+
+Open **Sloppy Live** from Applications or use **File → Open Sloppy Live** in
+the Mac client. Once Companion is running, **Control-Shift-L** opens Live.
+On first use, select **Set up Live** to download the local models. You can
+also use **Settings… → Sloppy Live** in the Companion menu bar. Choose
+**Skip** to keep using your existing speech engine. After installation,
+click **Start listening** and allow microphone access when prompted.
+Setup never starts the microphone by itself. Subsequent invocations from
+the shortcut start listening immediately. Repeat the global
+shortcut in Companion to close Live. You can also use its menu or the orb's
+context menu, the cursor button in the Mac sidebar or **File → Open Sloppy Live**.
+Both apps must include Live support. Opening an ordinary external
+`sloppy-live://open` link shows the panel muted. If macOS cannot identify a
+warm launch as coming from Sloppy, press the microphone once.
+
+Live uses the agent and local session selected in Companion. Allow Microphone
+for **Sloppy Desktop Companion** on first use. macOS remembers that decision.
+If you previously denied it, use **Microphone settings** in the panel and
+select **Try again** after changing access. While the white mic is active, every
+detected phrase, including ambient speech, can become a command. Pause about
+half a second to submit. You can keep talking while the agent works. A second
+phrase goes to the same session and can steer the run. The panel shows the
+recognized text, a level meter and selectable replies. There is no spoken
+reply. You can still type and press Return.
+
+- Click the microphone to mute or resume. Muting discards unsent audio.
+  Already submitted work can continue. **Stop** interrupts work and mutes.
+  **Escape** closes the panel. Closing a running Live turn revokes local control.
+- Tool approvals and requests for input pause listening. Resolve these in the
+  panel. Voice never substitutes for explicit approval.
+- In Companion settings, **Live transcription → Automatic** uses local
+  whisper.cpp with an installed Sloppy model when available. It works with
+  Siri and Dictation turned off. Otherwise it uses on-device Apple Speech.
+  Hover over the active microphone to check the engine.
+- **Apple Speech** needs Speech Recognition access and may require
+  [Dictation in Keyboard settings](https://support.apple.com/guide/mac-help/mh40584/mac).
+  The error panel links to the relevant system setting. **Sloppy Core** is
+  opt-in and sends voiced audio to Core's configured provider, which may be
+  a cloud service. Mute before switching engines.
+- The window button can pin one visible window. Only changed snapshots are
+  attached to spoken turns. Click the sharing indicator to unpin. Closing Live
+  clears sharing. The separate computer tools keep their own permissions and can
+  still request a screen capture. Sharing a window does not restrict tool access.
+
+### Optional local models
+
+The release installer and Live ZIP include universal whisper.cpp and
+llama.cpp helpers. No Homebrew setup is needed on the user's Mac.
+**Set up Live** fetches [Whisper large v3 turbo Q5](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-large-v3-turbo-q5_0.bin)
+(574 MB) and [Qwen3 1.7B Q8](https://huggingface.co/Qwen/Qwen3-1.7B-GGUF)
+(1.83 GB). The models are stored under `~/.sloppy/models/whisper` and
+`~/.sloppy/models/live`. Completed chunks can be resumed. A file is
+activated only after its full SHA-256 digest matches the pinned version.
+**Verify models** checks installed files without downloading a replacement.
+An explicit speech engine choice is preserved. Choose **Use local Whisper**
+to switch from Apple Speech or the Core provider.
+
+For development builds, use `SLOPPY_EMBED_LIVE_ENGINES=1` with
+`ClientNative/script/build_desktop_companion.sh` (requires CMake) or install
+the two CLI tools with Homebrew. To disable the local app classifier, move
+the Qwen file out of its folder and restart Companion.
+
+The local process warms up when Companion connects to a compatible Core,
+uses a private Unix socket and keeps the model in memory until Companion
+quits or reconnects. Muting closes the microphone and stops Whisper.
+With local Whisper selected,
+a successful shortcut sends only the target bundle ID to the session tool
+endpoint. Core still applies its tool policy and approval settings.
+The launch result is shown in Live. The agent doesn't receive a separate
+chat message for this shortcut.
+
+The shortcut currently covers Apple apps directly in `/System/Applications`
+identified by an exact app name in English or the transcription locale.
+A shared window, running task, ambiguous name, uncertain classification,
+unavailable model or older Core uses the normal agent path, which can use
+cloud quota. A failed launch is never retried as a second agent request.
+
+### Cursor and window sharing
+
+The cursor travels along the line from its previous tip to the target, with
+duration based on distance. The pointer and composer are excluded from
+Companion captures. Reduce Motion disables travel and pulses.
+
+To inspect the panel without microphone, Core or a paid provider, launch the
+debug Companion with `--preview --preview-hands-free`. The preview feeds
+synthetic samples to the actual voice activity detector and uses scripted
+transcription and reply callbacks.
 
 ## Magic Pointer
 

@@ -132,9 +132,10 @@ private struct ChatChrome: View {
                     contentWidth: contentWidth,
                     heroWidth: heroWidth,
                     messagesTopInset: messagesTopInset,
-                    composerScrollInset: composerScrollInset
+                    composerScrollInset: theme.spacing.s
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.bottom, composerReservedHeight)
             }
 
             if showsComposer {
@@ -175,6 +176,11 @@ private struct ChatChrome: View {
             rootSafeAreaTop: rootSafeAreaInsets.top,
             effectiveSafeAreaTop: safeAreaInsets.top
         )
+    }
+
+    private var composerReservedHeight: Float {
+        // Input, suggestion spacing, footer spacing, and the connection/agent row.
+        ChatComposerView.panelHeight(for: idiom) + 8 + 8 + 22 + composerBottomInset
     }
 
     private var composerScrollInset: Float {
@@ -664,27 +670,9 @@ private struct ChatTranscriptPane: View {
                         .padding(.top, transcript.hasEarlierMessages ? 0 : messagesTopInset)
                         .padding(.bottom, composerScrollInset)
                     }
-                    .onChange(of: transcript.messages.count) { oldCount, newCount in
-                        guard newCount > oldCount,
-                              oldCount == 0 || proxy.isNearBottom(threshold: 220),
-                              let lastMessageId = transcript.lastMessage?.id else {
-                            return
-                        }
-
-                        Task { @MainActor in
-                            proxy.scrollTo(lastMessageId, anchor: .bottom)
-                        }
-                    }
-                    .onChange(of: latestAssistantMessageLayoutKey) { _, _ in
-                        guard proxy.isNearBottom(threshold: 480),
-                              let lastMessage = transcript.lastMessage,
-                              lastMessage.role == .assistant else {
-                            return
-                        }
-
-                        Task { @MainActor in
-                            proxy.scrollTo(lastMessage.id, anchor: .bottom)
-                        }
+                    .background {
+                        ChatTranscriptScrollDriver(transcript: transcript, proxy: proxy)
+                            .allowsHitTesting(false)
                     }
                 }
                 .frame(width: contentWidth)
@@ -692,14 +680,6 @@ private struct ChatTranscriptPane: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-    }
-
-    private var latestAssistantMessageLayoutKey: String {
-        guard let message = transcript.lastMessage,
-              message.role == .assistant else {
-            return ""
-        }
-        return "\(message.id):\(message.textContent.count)"
     }
 
     private var revealEarlierButton: some View {
@@ -720,6 +700,60 @@ private struct ChatTranscriptPane: View {
             .background(c.surface.opacity(0.74 as Float))
             .glassEffect(.regular, in: .rect(cornerRadius: 14))
             Spacer(minLength: 0)
+        }
+    }
+}
+
+/// Reconciliation can temporarily register a new empty scroll node. Sample only
+/// after layout and use the preceding frame's reading position for a new revision.
+struct ChatTranscriptScrollPolicy {
+    private var revision: UInt64?
+    private var followsBottom = true
+
+    mutating func shouldScroll(revision: UInt64, nearBottom: Bool, newViewport: Bool = false) -> Bool {
+        let changed = newViewport || self.revision != revision
+        self.revision = revision
+        if changed && followsBottom { return true }
+        followsBottom = nearBottom
+        return false
+    }
+}
+
+private struct ChatTranscriptScrollDriver: UIViewRepresentable {
+    let transcript: ChatTranscriptState
+    let proxy: ScrollViewProxy
+
+    func makeUIView(in context: Context) -> ChatTranscriptScrollView {
+        ChatTranscriptScrollView(frame: .zero)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, view: ChatTranscriptScrollView, context: Context) -> Size {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func updateUIView(_ view: ChatTranscriptScrollView, in context: Context) {
+        view.transcript = transcript
+        view.proxy = proxy
+        view.isInteractionEnabled = false
+        view.backgroundColor = .clear
+    }
+}
+
+private final class ChatTranscriptScrollView: UIView {
+    weak var transcript: ChatTranscriptState?
+    var proxy: ScrollViewProxy?
+    private var isFirstFrame = true
+
+    override func update(_ deltaTime: Float) {
+        guard let transcript, let proxy else { return }
+        let shouldScroll = transcript.scrollPolicy.shouldScroll(
+            revision: transcript.revision,
+            nearBottom: proxy.isNearBottom(),
+            newViewport: isFirstFrame
+        )
+        isFirstFrame = false
+        if shouldScroll, let id = transcript.lastMessage?.id {
+            proxy.scrollTo(id, anchor: .bottom)
         }
     }
 }

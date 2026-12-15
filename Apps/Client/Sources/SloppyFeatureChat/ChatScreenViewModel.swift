@@ -6,10 +6,16 @@ import SloppyClientCore
 @Observable
 @MainActor
 public final class ChatTranscriptState {
-    public private(set) var messages: [ChatMessage] = []
-
-    var isEmpty: Bool {
-        messages.isEmpty
+    // ChatChrome observes only the transition between greeting and transcript.
+    private(set) var isEmpty = true
+    @ObservationIgnored private(set) var revision: UInt64 = 0
+    @ObservationIgnored var scrollPolicy = ChatTranscriptScrollPolicy()
+    public private(set) var messages: [ChatMessage] = [] {
+        didSet {
+            revision &+= 1
+            if isEmpty != messages.isEmpty { isEmpty = messages.isEmpty }
+            if isEmpty { scrollPolicy = ChatTranscriptScrollPolicy() }
+        }
     }
 
     var lastMessage: ChatMessage? {
@@ -28,6 +34,12 @@ public final class ChatTranscriptState {
         messages = newMessages
     }
 
+    func hydrate(_ history: [ChatMessage]) {
+        // A send may already be visible while the initial REST snapshot is in flight.
+        let pending = messages.filter { $0.id.hasPrefix("optimistic-user-") }
+        messages = history + pending
+    }
+
     func clear() {
         messages = []
     }
@@ -41,10 +53,23 @@ public final class ChatTranscriptState {
     }
 
     func upsert(_ message: ChatMessage) {
-        if let idx = messages.firstIndex(where: { $0.id == message.id }) {
-            messages[idx] = message
+        // The streaming assistant normally updates the tail of a long transcript.
+        if let idx = messages.lastIndex(where: { $0.id == message.id }) {
+            if messages[idx] != message { messages[idx] = message }
         } else {
             messages.append(message)
+        }
+    }
+
+    func appendAssistantDelta(_ text: String, id: String) {
+        if let index = messages.lastIndex(where: { $0.id == id }), !messages[index].segments.isEmpty {
+            messages[index].segments[0].text?.append(text)
+        } else {
+            messages.append(ChatMessage(
+                id: id,
+                role: .assistant,
+                segments: [ChatMessageSegment(kind: .text, text: text)]
+            ))
         }
     }
 
@@ -54,12 +79,19 @@ public final class ChatTranscriptState {
     }
 }
 
+@MainActor
+public protocol ChatProjectSource: AnyObject {
+    var projects: [APIProjectRecord] { get }
+}
+
 @Observable
 @MainActor
 public final class ChatScreenViewModel {
     public private(set) var agents: [APIAgentRecord] = []
     public private(set) var selectedAgent: APIAgentRecord?
-    public private(set) var projects: [APIProjectRecord] = []
+    public weak var projectSource: (any ChatProjectSource)?
+    private var standaloneProjects: [APIProjectRecord] = []
+    public var projects: [APIProjectRecord] { projectSource?.projects ?? standaloneProjects }
     public var selectedProjectId: String? { activeProjectId }
     public var selectedProjectName: String? { projects.first { $0.id == activeProjectId }?.name }
     public private(set) var sessions: [ChatSessionSummary] = []
@@ -92,7 +124,7 @@ public final class ChatScreenViewModel {
     @ObservationIgnored private var sessionStatusTask: Task<Void, Never>?
     @ObservationIgnored private var streamingFlushTask: Task<Void, Never>?
     @ObservationIgnored private var pendingStreamingSessionId: String?
-    @ObservationIgnored private var pendingStreamingAssistantText: String?
+    @ObservationIgnored private var pendingStreamingAssistantText = ""
     @ObservationIgnored private var pendingNavigationRequest: ChatNavigationRequest?
     @ObservationIgnored private var lastAppliedNavigationRequestId: Int?
     private var activeProjectId: String?
@@ -135,43 +167,46 @@ public final class ChatScreenViewModel {
                 isLoadingInitialData = false
             }
 
+            async let projectList: Void = loadStandaloneProjects()
             let fetched = (try? await apiClient.fetchAgents()) ?? []
             guard !Task.isCancelled else { return }
             agents = fetched
-            projects = (try? await apiClient.fetchProjects()) ?? []
-            guard !Task.isCancelled else { return }
 
             let lastId = settings.lastAgentId
-            let agent = fetched.first(where: { $0.id == lastId }) ?? fetched.first
-            if let agent {
-                selectedAgent = agent
-                await loadSessions(for: agent)
-                guard !Task.isCancelled else { return }
-
-                if restoresLastSession, let lastSessionId = settings.lastSessionId,
-                   sessions.contains(where: { $0.id == lastSessionId }) {
-                    selectSession(lastSessionId)
-                } else {
-                    selectedSessionId = nil
-                    transcript.clear()
-                    activeContextTitle = nil
-                    activeProjectId = nil
-                    if restoresLastSession { settings.lastSessionId = nil }
-                }
-            }
-
-            if let pendingNavigationRequest {
-                applyNavigationRequest(pendingNavigationRequest)
-            }
+            selectedAgent = fetched.first(where: { $0.id == lastId }) ?? fetched.first
             if let pendingSession {
                 self.pendingSession = nil
                 openSession(pendingSession)
+                if let agent = selectedAgent { await loadSessions(for: agent) }
+            } else if let pendingNavigationRequest {
+                // Routing loads the appropriate agent/project list itself.
+                applyNavigationRequest(pendingNavigationRequest)
+            } else if let agent = selectedAgent {
+                let lastSessionId = settings.lastSessionId
+                await loadSessions(for: agent)
+                if !Task.isCancelled, restoresLastSession, selectedAgent?.id == agent.id,
+                   selectedSessionId == nil, lastAppliedNavigationRequestId == nil {
+                    if let lastSessionId, let session = sessions.first(where: { $0.id == lastSessionId }) {
+                        selectSession(lastSessionId, projectId: session.projectId)
+                    } else {
+                        settings.lastSessionId = nil
+                    }
+                }
             }
+
+            await projectList
         }
     }
 
+    private func loadStandaloneProjects() async {
+        guard projectSource == nil else { return }
+        let loaded = (try? await apiClient.fetchProjects()) ?? []
+        guard !Task.isCancelled else { return }
+        standaloneProjects = loaded
+    }
+
     public func openSessionWhenReady(_ session: ChatSessionSummary) {
-        if didLoadInitialData {
+        if didLoadInitialData || !agents.isEmpty {
             openSession(session)
         } else {
             pendingSession = session
@@ -525,12 +560,11 @@ public final class ChatScreenViewModel {
                 Task { await manager.disconnect() }
             }
 
-            if let detail = try? await apiClient.fetchAgentSession(agentId: agentId, sessionId: sessionId) {
-                guard isCurrentSession(agentId: agentId, sessionId: sessionId) else { return }
-                transcript.replaceAll(detail.messages)
-            }
-
+            // Buffer events while REST history is loading so early response chunks are not lost.
             let stream = await manager.connect()
+            let detail = try? await apiClient.fetchAgentSession(agentId: agentId, sessionId: sessionId)
+            guard isCurrentSession(agentId: agentId, sessionId: sessionId) else { return }
+            if let detail { transcript.hydrate(detail.messages) }
 
             for await update in stream {
                 guard isCurrentSession(agentId: agentId, sessionId: sessionId) else { return }
@@ -539,7 +573,7 @@ public final class ChatScreenViewModel {
         }
     }
 
-    private func handleStreamUpdate(
+    func handleStreamUpdate(
         _ update: ChatStreamUpdate,
         agentId: String,
         sessionId: String
@@ -548,7 +582,8 @@ public final class ChatScreenViewModel {
         case .sessionReady:
             guard transcript.isEmpty else { break }
             if let detail = try? await apiClient.fetchAgentSession(agentId: agentId, sessionId: sessionId) {
-                transcript.replaceAll(detail.messages)
+                guard isCurrentSession(agentId: agentId, sessionId: sessionId) else { return }
+                transcript.hydrate(detail.messages)
             }
         case .sessionEvent, .sessionDelta:
             if update.kind == .sessionDelta, let text = update.messageText {
@@ -564,7 +599,7 @@ public final class ChatScreenViewModel {
     }
 
     private func isCurrentSession(agentId: String, sessionId: String) -> Bool {
-        selectedAgent?.id == agentId && selectedSessionId == sessionId
+        !Task.isCancelled && !isStopped && selectedAgent?.id == agentId && selectedSessionId == sessionId
     }
 
     private func upsertMessage(_ message: ChatMessage, sessionId: String) {
@@ -579,9 +614,12 @@ public final class ChatScreenViewModel {
     }
 
     private func scheduleStreamingAssistantText(_ text: String, sessionId: String) {
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        pendingStreamingSessionId = sessionId
-        pendingStreamingAssistantText = text
+        guard !text.isEmpty else { return }
+        if pendingStreamingSessionId != sessionId {
+            cancelPendingStreamingAssistantText()
+            pendingStreamingSessionId = sessionId
+        }
+        pendingStreamingAssistantText.append(text)
 
         guard streamingFlushTask == nil else {
             return
@@ -590,21 +628,16 @@ public final class ChatScreenViewModel {
         streamingFlushTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 100_000_000)
             guard !Task.isCancelled else { return }
+            streamingFlushTask = nil
             flushPendingStreamingAssistantText()
         }
     }
 
-    private func flushPendingStreamingAssistantText() {
-        guard let sessionId = pendingStreamingSessionId,
-              let text = pendingStreamingAssistantText else {
-            streamingFlushTask = nil
-            return
-        }
-
-        pendingStreamingSessionId = nil
-        pendingStreamingAssistantText = nil
-        streamingFlushTask = nil
-        applyStreamingAssistantText(text, sessionId: sessionId)
+    func flushPendingStreamingAssistantText() {
+        guard let sessionId = pendingStreamingSessionId else { return }
+        let text = pendingStreamingAssistantText
+        cancelPendingStreamingAssistantText()
+        transcript.appendAssistantDelta(text, id: streamingAssistantMessageId(for: sessionId))
     }
 
     private func cancelPendingStreamingAssistantText(for sessionId: String? = nil) {
@@ -615,18 +648,7 @@ public final class ChatScreenViewModel {
         streamingFlushTask?.cancel()
         streamingFlushTask = nil
         pendingStreamingSessionId = nil
-        pendingStreamingAssistantText = nil
-    }
-
-    private func applyStreamingAssistantText(_ text: String, sessionId: String) {
-        let id = streamingAssistantMessageId(for: sessionId)
-        let message = ChatMessage(
-            id: id,
-            role: .assistant,
-            segments: [ChatMessageSegment(kind: .text, text: text)]
-        )
-
-        transcript.upsert(message)
+        pendingStreamingAssistantText = ""
     }
 
     private func streamingAssistantMessageId(for sessionId: String) -> String {

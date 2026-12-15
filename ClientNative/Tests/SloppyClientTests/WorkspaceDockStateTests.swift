@@ -135,6 +135,34 @@ struct WorkspaceDockStateTests {
 #endif
     }
 
+    @Test func inspectorYieldsBeforeChatAndSplitPanesBecomeTooNarrow() {
+        for split in [false, true] {
+            for width in stride(from: CGFloat(320), through: 1800, by: 4) {
+                let layout = DesktopWorkspaceLayout(width: width, dockPresented: true, split: split)
+                let available = width - layout.inspector
+                let dock = WorkspaceDockState.visibleWidth(preferred: 900, available: available,
+                    minimum: DesktopWorkspaceLayout.minimumDockWidth, contentMinimum: layout.contentMinimum)
+                if width >= 800 {
+                    #expect(dock >= 320)
+                    #expect(available - dock >= 480)
+                } else {
+                    #expect(layout.inspector == 0)
+                }
+                if split && width >= 984 {
+                    let chat = available - dock
+                    for fraction in [0.12, 0.5, 0.88] {
+                        let first = DesktopWorkspaceLayout.primaryWidth(in: chat, fraction: fraction)
+                        #expect(first >= 320)
+                        #expect(chat - first - DesktopWorkspaceLayout.splitHandleWidth >= 320)
+                    }
+                }
+            }
+        }
+        #expect(DesktopWorkspaceLayout(width: 1080, dockPresented: false, split: false).inspector == 304)
+        #expect(DesktopWorkspaceLayout(width: 1080, dockPresented: true, split: false).inspector == 280)
+        #expect(DesktopWorkspaceLayout(width: 1320, dockPresented: true, split: true).inspector == 304)
+    }
+
     @Test func widthCanGrowBeyondOldLimitAndFitsSmallWindows() {
         #expect(WorkspaceDockState.visibleWidth(preferred: 900, available: 1600) == 900)
         #expect(WorkspaceDockState.visibleWidth(preferred: 900, available: 700) < 700)

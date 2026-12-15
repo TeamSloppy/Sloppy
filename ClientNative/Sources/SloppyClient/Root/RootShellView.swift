@@ -56,7 +56,8 @@ struct RootShellView: View {
             .theme(viewModel.settings.colorScheme.appTheme)
 #if os(iOS)
             .modifier(MobileBrowserChromeSchemeModifier(fallback: viewModel.settings.colorScheme.systemColorScheme,
-                allowsPageScheme: viewModel.presentedSettings == nil && viewModel.presentedProactivity == nil && viewModel.consoleConnectionCode == nil))
+                allowsPageScheme: viewModel.presentedSettings == nil && viewModel.presentedProactivity == nil
+                    && viewModel.consoleConnectionCode == nil && !viewModel.showsCloudConnectionSetup))
 #else
             .preferredColorScheme(viewModel.settings.colorScheme.systemColorScheme)
 #endif
@@ -74,6 +75,16 @@ struct RootShellView: View {
                     viewModel.consoleConnectionCode = nil
                     viewModel.startCloudConnected(url: url)
                 }, onSelfHosted: { viewModel.consoleConnectionCode = nil })
+            }
+            .sheet(isPresented: $viewModel.showsCloudConnectionSetup) {
+                ConsoleConnectionSetupView(settings: viewModel.settings, autoConnect: false, isWorkspaceSheet: true,
+                    onConnected: { url in
+                        viewModel.showsCloudConnectionSetup = false
+                        viewModel.startCloudConnected(url: url)
+                    }, onSelfHosted: { viewModel.showsCloudConnectionSetup = false })
+#if os(macOS)
+                    .frame(width: 520, height: 660)
+#endif
             }
             .onOpenURL { url in
                 viewModel.handleDeepLink(url)
@@ -205,7 +216,7 @@ private struct RootShellContent: View {
                         rootViewModel.presentSettings(destination)
                     },
                     onOpenWorkspace: {
-                        rootViewModel.showConnectionSetup()
+                        rootViewModel.showsCloudConnectionSetup = true
                     },
                     menuBarQuickActionRequest: rootViewModel.menuBarQuickActionRequest,
                     onConsumeMenuBarQuickAction: rootViewModel.consumeMenuBarAction,

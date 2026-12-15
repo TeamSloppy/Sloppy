@@ -62,7 +62,9 @@ def validate(assets):
     require(isinstance(manifest["permissions"], list) and len(manifest["permissions"]) <= 24, "invalid permissions")
     for permission in manifest["permissions"]:
         capability = permission["capability"]
-        require(capability in {"core.health.read", "background.schedule"} and capability not in permissions,
+        require(capability in {"core.health.read", "background.schedule", "planner.items.read",
+                               "planner.items.create", "planner.items.complete", "planner.items.reschedule",
+                               "planner.reminders.read"} and capability not in permissions,
                 f"unsupported or repeated capability: {capability}")
         require(type(permission["required"]) is bool and isinstance(permission["reason"], str)
                 and permission["reason"].strip(), f"invalid permission: {capability}")

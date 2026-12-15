@@ -67,6 +67,7 @@ struct ToolContext: @unchecked Sendable {
     let codexImageOAuth: OpenAIOAuthService?
     let skillsService: (any SkillsToolService)?
     let memoryImportService: (any MemoryImportToolService)?
+    let plannerAccess: (@Sendable (String, String) async -> (PersonalPlanner, String)?)?
     let siteService: (any SiteToolService)?
     let sessionService: (any SessionToolService)?
     let uiService: (any UIToolService)?
@@ -110,6 +111,7 @@ struct ToolContext: @unchecked Sendable {
         codexImageOAuth: OpenAIOAuthService? = nil,
         skillsService: (any SkillsToolService)?,
         memoryImportService: (any MemoryImportToolService)? = nil,
+        plannerAccess: (@Sendable (String, String) async -> (PersonalPlanner, String)?)? = nil,
         siteService: (any SiteToolService)? = nil,
         sessionService: (any SessionToolService)? = nil,
         uiService: (any UIToolService)? = nil,
@@ -155,6 +157,7 @@ struct ToolContext: @unchecked Sendable {
         self.codexImageOAuth = codexImageOAuth
         self.skillsService = skillsService
         self.memoryImportService = memoryImportService
+        self.plannerAccess = plannerAccess
         self.siteService = siteService
         self.sessionService = sessionService
         self.uiService = uiService

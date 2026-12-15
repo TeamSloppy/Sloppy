@@ -165,6 +165,16 @@ actor UIPluginRegistry {
         })
     }
 
+    func authorizePlanner(_ capability: UIPluginManifest.PlannerCapability, id: String, owner: String) throws {
+        let slot = try requireSlot(.init(owner: owner, id: id))
+        let manifest = slot.package.manifest
+        guard manifest.permissions.contains(where: { $0.capability == capability.rawValue }),
+              slot.record.grants.contains(capability.rawValue),
+              manifest.permissions.filter(\.required).allSatisfy({ slot.record.grants.contains($0.capability) }) else {
+            throw UIPluginError.permissionDenied
+        }
+    }
+
     func health(id: String, owner: String) throws -> Health {
         let slot = try requireSlot(.init(owner: owner, id: id))
         guard slot.record.grants.contains(UIPluginManifest.health) else { throw UIPluginError.permissionDenied }

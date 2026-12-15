@@ -149,6 +149,7 @@ let package = Package(
             name: "SloppyDesktopCompanion",
             dependencies: [
                 "SloppyClientCore",
+                "SloppyClientUI",
                 .product(name: "SloppyComputerControl", package: "SloppyComputerControl")
             ],
             path: "Sources/SloppyDesktopCompanion",

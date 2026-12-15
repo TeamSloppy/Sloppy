@@ -12,6 +12,18 @@ struct WorkspaceDraftTests {
                              onOpenSettings: {}, onOpenWorkspace: {})
     }
 
+    @Test("open and new tabs follow the same workspace project list")
+    func sharesProjectsBetweenTabs() throws {
+        let model = try makeModel()
+        let initial = model.chatViewModel
+        model.projects = [APIProjectRecord(id: "project", name: "Original")]
+        model.selectNewChat()
+        #expect(model.chatViewModel.projects.first?.name == "Original")
+        model.projects[0].name = "Edited"
+        #expect(initial.projects.first?.name == "Edited")
+        #expect(model.chatViewModel.projects.first?.name == "Edited")
+    }
+
     @Test("tabs preserve independent drafts when switching back and forth")
     func preservesIndependentDrafts() throws {
         let model = try makeModel()

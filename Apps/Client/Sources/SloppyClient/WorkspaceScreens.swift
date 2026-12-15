@@ -333,7 +333,11 @@ struct WorkspaceScreens: View {
                                             Spacer()
                                             Text(run.startedAt.formatted()).font(.system(size: 11))
                                         }
-                                        if let summary = run.summary { Text(markdown: summary).textSelection(.enabled).font(.system(size: 12)) }
+                                        if let summary = run.summary {
+                                            MarkdownView(summary, style: theme.colors.markdownStyle)
+                                                .font(.system(size: 12))
+                                                .foregroundColor(theme.colors.textPrimary)
+                                        }
                                         if let task = run.taskId { Text("Task: \(task)").textSelection(.enabled).font(.system(size: 11)) }
                                         Text(run.id).textSelection(.enabled).font(.system(size: 10)).foregroundColor(theme.colors.textMuted)
                                     }.padding(10).background(theme.colors.surfaceRaised)

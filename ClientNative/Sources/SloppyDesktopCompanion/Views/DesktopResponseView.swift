@@ -3,11 +3,12 @@ import SloppyClientCore
 
 struct DesktopResponseView: View {
     @Bindable var model: DesktopCompanionModel
+    var requestsOnly = false
     @State private var approvalContentHeight: CGFloat = 44
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if model.showsResponseContent {
+            if !requestsOnly && model.showsResponseContent {
                 HStack(alignment: .top, spacing: 12) {
                     VStack(alignment: .leading, spacing: 3) {
                         if model.showHistory && !model.messages.isEmpty {
@@ -84,7 +85,7 @@ struct DesktopResponseView: View {
                     }
                 }.frame(maxHeight: 120)
             }
-            if let image = model.image {
+            if !requestsOnly, let image = model.image {
                 HStack {
                     if let preview = NSImage(data: image.png) {
                         Image(nsImage: preview).resizable().scaledToFit().frame(width: 72, height: 44)
@@ -109,7 +110,7 @@ struct DesktopResponseView: View {
         .fixedSize(horizontal: false, vertical: true)
         .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 28))
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-            if model.responsePanelHeight != height { model.responsePanelHeight = height; model.onLayoutChanged?() }
+            if !requestsOnly, model.responsePanelHeight != height { model.responsePanelHeight = height; model.onLayoutChanged?() }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("pointer.response")

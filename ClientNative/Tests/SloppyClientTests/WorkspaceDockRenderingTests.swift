@@ -15,6 +15,62 @@ private final class CanvasTestNotifications: AgentResponseNotificationScheduling
     func schedule(_ notification: AgentResponseCompletionNotification) async {}
 }
 
+@Suite("Desktop workspace layout", .appKitUI, .appKitIsolation)
+@MainActor
+struct WorkspaceLayoutTests {
+    @Test func compactDockOverlaysTheWorkspaceAndResizingRestoresTheSplit() async throws {
+        let state = WorkspaceDockState()
+        let tab = state.open(.terminal)
+        var primary = CGRect.zero
+        var secondary = CGRect.zero
+        var panel = CGRect.zero
+        let host = NSHostingView(rootView: GeometryReader { proxy in
+            let layout = DesktopWorkspaceLayout(width: proxy.size.width, dockPresented: state.isPresented, split: true)
+            WorkspaceResizableSidePanel(state: state, reservedContentWidth: layout.inspector,
+                minimumPanelWidth: DesktopWorkspaceLayout.minimumDockWidth, minimumContentWidth: layout.contentMinimum) {
+                HStack(spacing: 0) {
+                    DesktopSplitContentView(fraction: 0.12, secondarySelected: true, onFractionChange: { _ in }, onClearSplit: {}) {
+                        Color.gray.onGeometryChange(for: CGRect.self) { $0.frame(in: .named("layout")) } action: { primary = $0 }
+                    } secondary: {
+                        Color.blue.onGeometryChange(for: CGRect.self) { $0.frame(in: .named("layout")) } action: { secondary = $0 }
+                    }
+                    if layout.inspector > 0 { Color.gray.frame(width: layout.inspector) }
+                }
+            } panel: {
+                WorkspaceDockView(state: state, onOpen: { state.open($0) }) { _ in Color.black }
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("layout")) } action: { panel = $0 }
+            }
+        }.coordinateSpace(name: "layout").environment(\.theme, .sloppyDark))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1080, height: 600),
+            styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+        for width: CGFloat in [1080, 640, 920, 1320] {
+            window.setContentSize(NSSize(width: width, height: 600))
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(150))
+            #expect(abs(panel.maxX - width) < 1)
+            #expect(panel.width >= 320)
+            if width == 640 {
+                #expect(abs(secondary.width - width) < 1)
+                #expect(panel.minX < secondary.maxX)
+            } else {
+                #expect(secondary.maxX <= panel.minX + 1)
+                if width >= 984 {
+                    #expect(primary.width >= 320)
+                    #expect(secondary.width >= 320)
+                    #expect(abs(secondary.minX - primary.maxX - 24) < 1)
+                } else {
+                    #expect(secondary.width >= 480)
+                }
+            }
+            #expect(state.selectedID == tab.id)
+            #expect(state.preferredWidth == 480)
+        }
+    }
+}
+
 @Suite("Workspace dock rendering", .serialized, .appKitUI, .appKitIsolation)
 @MainActor
 struct WorkspaceDockRenderingTests {

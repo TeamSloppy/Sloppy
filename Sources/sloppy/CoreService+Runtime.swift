@@ -11,8 +11,13 @@ extension CoreService {
         await sessionOrchestrator.setPendingMessageIDsProvider { [weak self] agentID, sessionID in
             await self?.pendingSessionMessageIDs(agentID: agentID, sessionID: sessionID) ?? []
         }
-        await sessionOrchestrator.setToolExclusionProvider { [weak self] agentID in
-            await self?.policyForbiddenToolIDs(agentID: agentID) ?? []
+        await sessionOrchestrator.setToolExclusionProvider { [weak self] agentID, sessionID in
+            guard let self else { return [] }
+            var excluded = await self.policyForbiddenToolIDs(agentID: agentID)
+            if !(await self.toolExecution.desktopComputerBridge.isAssigned(agentID: agentID, sessionID: sessionID)) {
+                excluded.insert(ComputerOpenAppTool.id)
+            }
+            return excluded
         }
         await recoveryManager.recoverIfNeeded()
         await startEventPersistence()
@@ -33,9 +38,7 @@ extension CoreService {
     /// Tools the agent's saved policy forbids. They are withheld from model-visible schemas because they
     /// would be rejected at execution anyway.
     func policyForbiddenToolIDs(agentID: String) async -> Set<String> {
-        guard let policy = try? await toolsAuthorization.policy(agentID: agentID) else { return [] }
-        let known = await ToolCatalog.knownToolIDs(mcpRegistry: mcpRegistry)
-        return known.filter { !SubagentDelegation.isToolAllowedByPolicy(toolID: $0, policy: policy) }
+        (try? await toolsAuthorization.forbiddenNativeTools(agentID: agentID)) ?? []
     }
 
     func dispatchStartupReadyTasksIfNeeded() async {

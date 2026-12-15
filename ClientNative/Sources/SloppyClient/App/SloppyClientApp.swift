@@ -283,6 +283,10 @@ struct SloppyClientApp: App {
         .defaultSize(width: 1360, height: 880)
         .windowResizability(.contentMinSize)
         .commands {
+            CommandGroup(after: .newItem) {
+                Button("Open Sloppy Live", action: SloppyLiveLauncher.open)
+                    .keyboardShortcut("l", modifiers: [.control, .shift])
+            }
             WorkspaceCommands()
             AuthenticationCommands(viewModel: viewModel)
         }

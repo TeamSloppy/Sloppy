@@ -79,6 +79,21 @@ extension CoreService {
         return session
     }
 
+    static func hasPlannerAccess(_ turn: LongChatFileStore.Turn, conversation: LongChatConversation) -> Bool {
+        guard let owner = turn.authenticatedPlannerOwner, !owner.isEmpty else { return false }
+        return conversation.projectId == nil && turn.peerOrigin == nil && turn.goalId == nil && !turn.isNotification
+            && turn.request.userId == owner && conversation.userId == owner
+            && turn.agentId == conversation.agentId && turn.sessionId == conversation.sessionId
+    }
+
+    func authenticatedPlannerAccess(agentID: String, sessionID: String) -> (PersonalPlanner, String)? {
+        guard let turnID = longChatCurrentTurns[sessionID], let storage = try? longChats(),
+              let turn = storage.state.turns.first(where: { $0.id == turnID && $0.agentId == agentID && $0.sessionId == sessionID }),
+              let conversation = try? storage.conversation(sessionId: sessionID),
+              Self.hasPlannerAccess(turn, conversation: conversation), let owner = turn.authenticatedPlannerOwner else { return nil }
+        return (personalPlanner, owner)
+    }
+
     public func getLongChat(agentID: String, sessionID: String) throws -> LongChatConversation {
         let detail = try getAgentSession(agentID: agentID, sessionID: sessionID)
         guard detail.summary.kind == .longChat else { throw AgentSessionError.invalidPayload }
@@ -98,7 +113,7 @@ extension CoreService {
     }
 
     /// Receipts are immediate; model turns are serialized in a durable inbox.
-    func enqueueLongChatMessage(agentID: String, sessionID: String, request: AgentSessionPostMessageRequest, peerOrigin: AgentSessionPeerOrigin? = nil, goalID: String? = nil, allowsMachineBuild: Bool = false) throws
+    func enqueueLongChatMessage(agentID: String, sessionID: String, request: AgentSessionPostMessageRequest, peerOrigin: AgentSessionPeerOrigin? = nil, goalID: String? = nil, allowsMachineBuild: Bool = false, authenticatedPlannerOwner: String? = nil) throws
         -> AgentSessionMessageResponse
     {
         let conversation = try getLongChat(agentID: agentID, sessionID: sessionID)
@@ -119,7 +134,8 @@ extension CoreService {
             try storage.transaction {
                 $0.turns.append(
                     .init(id: id, agentId: agentID, sessionId: sessionID, request: request, isNotification: false, peerOrigin: peerOrigin, goalId: goalID,
-                          allowsMachineBuild: allowsMachineBuild ? true : nil))
+                          allowsMachineBuild: allowsMachineBuild ? true : nil,
+                          authenticatedPlannerOwner: authenticatedPlannerOwner))
             }
         }
         let event = try persistLongChatTurnIfNeeded(
@@ -225,7 +241,8 @@ extension CoreService {
                             channelId: sessionChannelID(agentID: turn.agentId, sessionID: sessionID),
                             toolIDs: LongChatCoordinatorPolicy.readTools.union(
                                 LongChatCoordinatorPolicy.managementTools.union(SessionCommunicationPolicy.tools)
-                            ).union(LongChatCoordinatorPolicy.canvasCreationTools).union(["memory.save", "agent.documents.set_memory_markdown"]).union(
+                            ).union(Self.hasPlannerAccess(turn, conversation: conversation) ? PlannerTool.ids : [])
+                            .union(LongChatCoordinatorPolicy.canvasCreationTools).union(["memory.save", "agent.documents.set_memory_markdown"]).union(
                                 await readOnlyLongChatMCPTools()))
                         let executingGoal = try await getAgentSessionGoal(agentID: turn.agentId, sessionID: sessionID)
                         let response = try await sessionOrchestrator.postMessage(

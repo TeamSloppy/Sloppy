@@ -37,10 +37,15 @@ struct MagicPointerVoiceActivity {
     enum Boundary: Equatable { case recording, speechEnded, emptyLimit }
     private(set) var firstSpeechAt: TimeInterval?
     private var voicedSince: TimeInterval?
-    private var lastVoiceAt: TimeInterval?
+    private(set) var lastVoiceAt: TimeInterval?
     var silenceDuration: TimeInterval = 0.8
     var maximumDuration: TimeInterval = 60
     var threshold: Double = 0.075
+
+    init(silenceDuration: TimeInterval = 0.8, maximumDuration: TimeInterval = 60) {
+        self.silenceDuration = silenceDuration
+        self.maximumDuration = maximumDuration
+    }
 
     mutating func update(elapsed: TimeInterval, level: Double, powerDBFS: Double? = nil) -> Boundary {
         guard elapsed.isFinite, level.isFinite, elapsed >= 0 else { return .recording }
@@ -48,8 +53,12 @@ struct MagicPointerVoiceActivity {
         let voiced = powerDBFS.flatMap { $0.isFinite ? $0 >= -42 : nil } ?? (level >= threshold)
         if voiced {
             if voicedSince == nil { voicedSince = elapsed }
-            if let voicedSince, elapsed - voicedSince >= 0.12 {
-                if firstSpeechAt == nil { firstSpeechAt = voicedSince }
+            if firstSpeechAt != nil {
+                // Once speech is established, even a short returning syllable
+                // resets the silence timer. The onset gate only filters startup noise.
+                lastVoiceAt = elapsed
+            } else if let voicedSince, elapsed - voicedSince >= 0.12 {
+                firstSpeechAt = voicedSince
                 lastVoiceAt = elapsed
             }
         } else {

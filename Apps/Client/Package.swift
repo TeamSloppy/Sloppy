@@ -4,13 +4,16 @@ import PackageDescription
 
 let environment = ProcessInfo.processInfo.environment
 let packageDirectory = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+let workspaceEngine = packageDirectory.appendingPathComponent(".swiftpm/AdaEngine").resolvingSymlinksInPath()
 let siblingEngine = packageDirectory.appendingPathComponent("../../../AdaEngine").standardizedFileURL
 let adaEnginePath: String
 if let override = environment["ADAENGINE_PATH"], !override.isEmpty {
     adaEnginePath = override
 } else if environment["ADAENGINE_LOCAL"] != "0",
-          FileManager.default.fileExists(atPath: siblingEngine.appendingPathComponent("Package.swift").path) {
-    adaEnginePath = siblingEngine.path
+          let localEngine = [workspaceEngine, siblingEngine].first(where: {
+              FileManager.default.fileExists(atPath: $0.appendingPathComponent("Package.swift").path)
+          }) {
+    adaEnginePath = localEngine.path
 } else {
     adaEnginePath = "../../Vendor/AdaEngine"
 }

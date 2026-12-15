@@ -7,7 +7,7 @@ import SloppyComputerControl
 struct DesktopComputerInput {
     var post: (CGEvent) -> Void = { $0.post(tap: .cghidEventTap) }
 
-    func click(_ input: DesktopComputerCommand.Input) throws {
+    func clickPoint(_ input: DesktopComputerCommand.Input) throws -> CGPoint {
         guard let x = input.x, let y = input.y,
               x.isFinite, y.isFinite, (input.width ?? 0).isFinite, (input.height ?? 0).isFinite,
               (input.width ?? 0) >= 0, (input.height ?? 0) >= 0 else {
@@ -17,6 +17,11 @@ struct DesktopComputerInput {
         guard point.x.isFinite, point.y.isFinite else {
             throw ComputerControlError.invalidArguments("The click lies outside the valid coordinate range.")
         }
+        return point
+    }
+
+    func click(_ input: DesktopComputerCommand.Input) throws {
+        let point = try clickPoint(input)
         guard let down = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left),
               let up = CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left) else {
             throw ComputerControlError.operationFailed("Could not create mouse events.")

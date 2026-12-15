@@ -34,6 +34,7 @@ jobs:
       - name: Install build tools
         run: |
           brew install xcodegen
+          command -v cmake || brew install cmake
           npm install -g xcodebuildmcp@2.3.2
       - name: Test Companion
         working-directory: ClientNative
@@ -50,5 +51,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: desktop-companion-macos
-          path: ${{ steps.package.outputs.archive_path }}
+          path: |
+            ${{ steps.package.outputs.archive_path }}
+            ${{ runner.temp }}/SloppyLive-macos-universal-*.zip
           if-no-files-found: error

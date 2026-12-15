@@ -21,6 +21,7 @@ struct WorkspaceBrowserPanelView: View {
     var onAnnotateSelection: BrowserTextAnnotationTarget?
     @FocusState private var isAddressFocused: Bool
 #if os(macOS)
+    @State private var compactAddress = false
     @State private var showsPlugins = false
     @Environment(RootShellViewModel.self) private var root: RootShellViewModel?
 #endif
@@ -66,7 +67,9 @@ struct WorkspaceBrowserPanelView: View {
                 annotationButton
 
                 HStack(spacing: 4) {
-                    TextField("Search or enter address", text: $viewModel.addressText)
+                    TextField("Search or enter address", text: $viewModel.addressText,
+                              prompt: compactAddress ? Text("Search") : Text("Search or enter address"))
+                        .onGeometryChange(for: Bool.self) { $0.size.width < 160 } action: { compactAddress = $0 }
                         .textFieldStyle(.plain)
                         .font(.system(size: 13))
                         .foregroundStyle(theme.colors.textPrimary)

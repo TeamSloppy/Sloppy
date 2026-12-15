@@ -3,6 +3,39 @@ import Foundation
 import Protocols
 import SloppyComputerControl
 
+struct ComputerOpenAppTool: CoreTool {
+    static let id = "computer.open_app"
+    let domain = "computer"
+    let title = "Open Mac application"
+    let status = "preview"
+    let name = Self.id
+    let description = "Open or activate an installed application on the user's connected Mac. Prefer this for launching apps. Supply its exact application name (e.g. Calendar) or bundle identifier. No paths, arguments or URLs."
+
+    var parameters: GenerationSchema {
+        .objectSchema([
+            .init(name: "application", description: "Exact app name or bundle identifier.",
+                  schema: DynamicGenerationSchema(type: String.self))
+        ])
+    }
+
+    func invoke(arguments: [String: JSONValue], context: ToolContext) async -> ToolInvocationResult {
+        guard let app = arguments["application"]?.asString?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !app.isEmpty, app.count <= 160, !app.contains("/"), !app.contains(":"),
+              app.rangeOfCharacter(from: .controlCharacters) == nil else {
+            return toolFailure(tool: name, code: "invalid_arguments", message: "Expected an application name or bundle ID.", retryable: false)
+        }
+        do {
+            let result = try await context.desktopComputerBridge.run(
+                agentID: context.agentID, sessionID: context.sessionID, name: name,
+                input: .object(["application": .string(app)])
+            )
+            return toolSuccess(tool: name, data: result)
+        } catch {
+            return toolFailure(tool: name, code: "desktop_app_open_failed", message: error.localizedDescription, retryable: false)
+        }
+    }
+}
+
 struct ComputerClickTool: CoreTool {
     let domain = "computer"
     let title = "Click screen"

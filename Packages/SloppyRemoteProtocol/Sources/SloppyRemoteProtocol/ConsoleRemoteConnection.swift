@@ -65,6 +65,10 @@ public actor ConsoleRemoteConnection {
         let id: UUID
         let task: Task<Void, any Error>
     }
+    // HTTP responses are correlated by request ID. Keep stream frames on the
+    // ordered receive loop and bound independent requests across all peers.
+    private var activeHTTPRequests = 0
+    private static let maximumHTTPRequests = 32
     private var pendingSends: [UUID: PendingSend] = [:]
     /// Relay error frames name only the rejected envelope, so remember which
     /// peer and TLS session each recent envelope was addressed to.
@@ -76,6 +80,7 @@ public actor ConsoleRemoteConnection {
     private var receiveTask: Task<Void, Never>?
     private var expiryTask: Task<Void, Never>?
     private var handler: PacketHandler?
+    private var peerDisconnectHandler: (@Sendable (UUID) async -> Void)?
     private var disconnectHandler: (@Sendable () async -> Void)?
     private var eventHandler: (@Sendable (ConsoleRemoteEvent) -> Void)?
     private var closeReason = "local_disconnect"
@@ -92,14 +97,15 @@ public actor ConsoleRemoteConnection {
     public var isConnected: Bool { socket != nil }
     public func setEventHandler(_ handler: @escaping @Sendable (ConsoleRemoteEvent) -> Void) { eventHandler = handler }
     public func setHandler(_ handler: @escaping PacketHandler) { self.handler = handler }
+    public func setPeerDisconnectHandler(_ handler: @escaping @Sendable (UUID) async -> Void) {
+        peerDisconnectHandler = handler
+    }
     public func setDisconnectHandler(_ handler: @escaping @Sendable () async -> Void) { disconnectHandler = handler }
     public func updatePins(_ pins: [UUID: Data]) async {
         self.pins = pins
         retiredPeerSessions = retiredPeerSessions.filter { pins[$0.key] != nil }
         for (id, peer) in peers where pins[id] != peer.certificate {
-            peers[id] = nil
-            pendingSends.removeValue(forKey: id)?.task.cancel()
-            await closePeer(peer)
+            await resetPeer(id)
         }
     }
     public func connect() async throws {
@@ -170,7 +176,21 @@ public actor ConsoleRemoteConnection {
         await previous?.close()
         for peer in previousPeers.values { await closePeer(peer) }
     }
+    /// Restart just this TLS session. The shared socket and other peers stay live.
+    public func resetPeer(_ peerID: UUID) async {
+        pendingSends.removeValue(forKey: peerID)?.task.cancel()
+        peerFailures[peerID] = nil
+        guard let peer = peers.removeValue(forKey: peerID) else { return }
+        retirePeerSession(peer.sessionID, peerID: peerID)
+        if peer.ready { await peerDisconnectHandler?(peerID) }
+        await closePeer(peer)
+    }
+
     public func send(_ packet: ConsoleRemotePacket, to peerID: UUID) async throws {
+        try await send(packet, to: peerID, replyingOn: nil)
+    }
+
+    private func send(_ packet: ConsoleRemotePacket, to peerID: UUID, replyingOn sessionID: UUID?) async throws {
         // Actor reentrancy otherwise lets concurrent requests initialize different
         // sessions or emit encrypted records out of order for the same peer.
         let previous = pendingSends[peerID]?.task
@@ -178,7 +198,7 @@ public actor ConsoleRemoteConnection {
         let task = Task {
             _ = try? await previous?.value
             try Task.checkCancellation()
-            try await sendOnce(packet, to: peerID)
+            try await sendOnce(packet, to: peerID, replyingOn: sessionID)
         }
         pendingSends[peerID] = PendingSend(id: id, task: task)
         do {
@@ -194,8 +214,12 @@ public actor ConsoleRemoteConnection {
             throw error
         }
     }
-    private func sendOnce(_ packet: ConsoleRemotePacket, to peerID: UUID) async throws {
-        try await connect()
+    private func sendOnce(_ packet: ConsoleRemotePacket, to peerID: UUID, replyingOn sessionID: UUID?) async throws {
+        if let sessionID {
+            guard peers[peerID]?.sessionID == sessionID else { throw PeerSessionError.superseded }
+        } else {
+            try await connect()
+        }
         try Task.checkCancellation()
         if peers[peerID] == nil {
             guard let certificate = pins[peerID], peers.count < 20 else { throw RemoteTLSError.invalidPeer }
@@ -227,6 +251,7 @@ public actor ConsoleRemoteConnection {
             try await Task.sleep(for: .milliseconds(20))
         }
         guard let peer = peers[peerID] else { throw RemoteTLSError.closed }
+        if let sessionID, peer.sessionID != sessionID { throw PeerSessionError.superseded }
         let tls = try await peer.tls.value
         try Task.checkCancellation()
         try await emit(tls.send(ConsoleWire.encode(packet)), to: peerID, sessionID: peer.sessionID)
@@ -258,6 +283,7 @@ public actor ConsoleRemoteConnection {
             retirePeerSession(previous.sessionID, peerID: frame.from)
             peerFailures[frame.from] = nil
             peers[frame.from] = makePeer(sessionID: frame.sessionID, certificate: certificate, isClient: false)
+            if previous.ready { await peerDisconnectHandler?(frame.from) }
             await closePeer(previous)
         }
         if peers[frame.from] == nil {
@@ -279,29 +305,52 @@ public actor ConsoleRemoteConnection {
                 eventHandler?(.packetFailed(kind: "unknown", peerID: frame.from, reason: "invalid_packet"))
                 continue
             }
-            let reply: ConsoleRemotePacket?
-            do { reply = try await handler?(frame.from, certificate, packet) }
-            catch {
-                try await failPacket(packet, from: frame.from, status: 500, code: "remote_request_failed")
-                continue
-            }
-            if let reply {
-                do { try await send(reply, to: frame.from) }
-                catch RemoteTLSError.oversizedMessage {
-                    // This limit is checked before TLS writes any bytes. The peer
-                    // session is still valid; fail only the matching HTTP request.
-                    try await failPacket(packet, from: frame.from, status: 413, code: "remote_response_too_large")
+            let sender = frame.from
+            let sessionID = frame.sessionID
+            if packet.kind == "core.http" {
+                guard activeHTTPRequests < Self.maximumHTTPRequests else {
+                    try await failPacket(packet, from: sender, sessionID: sessionID, status: 503, code: "remote_busy")
+                    continue
                 }
+                activeHTTPRequests += 1
+                Task {
+                    defer { activeHTTPRequests -= 1 }
+                    do {
+                        try await dispatch(packet, from: sender, certificate: certificate, sessionID: sessionID)
+                    } catch {
+                        guard peers[sender]?.sessionID == sessionID else { return }
+                        eventHandler?(.packetFailed(kind: packet.kind, peerID: sender, reason: "response_send_failed"))
+                    }
+                }
+            } else {
+                try await dispatch(packet, from: sender, certificate: certificate, sessionID: sessionID)
             }
         }
     }
-    private func failPacket(_ packet: ConsoleRemotePacket, from peerID: UUID, status: Int, code: String) async throws {
+
+    private func dispatch(_ packet: ConsoleRemotePacket, from sender: UUID, certificate: Data, sessionID: UUID) async throws {
+        guard peers[sender]?.sessionID == sessionID, pins[sender] == certificate else { return }
+        let reply: ConsoleRemotePacket?
+        do { reply = try await handler?(sender, certificate, packet) }
+        catch {
+            try await failPacket(packet, from: sender, sessionID: sessionID, status: 500, code: "remote_request_failed")
+            return
+        }
+        guard let reply, peers[sender]?.sessionID == sessionID else { return }
+        do { try await send(reply, to: sender, replyingOn: sessionID) }
+        catch RemoteTLSError.oversizedMessage {
+            try await failPacket(packet, from: sender, sessionID: sessionID, status: 413, code: "remote_response_too_large")
+        }
+    }
+
+    private func failPacket(_ packet: ConsoleRemotePacket, from peerID: UUID, sessionID: UUID, status: Int, code: String) async throws {
+        guard peers[peerID]?.sessionID == sessionID else { return }
         eventHandler?(.packetFailed(kind: packet.kind, peerID: peerID, reason: code))
         guard packet.kind == "core.http",
               let request = try? ConsoleWire.decode(RemoteCoreRequest.self, from: packet.payload) else { return }
         let body = try ConsoleWire.encode(["error": code])
         let response = RemoteCoreResponse(requestID: request.requestID, status: status, body: body)
-        try await send(ConsoleRemotePacket(kind: "core.http.response", payload: ConsoleWire.encode(response)), to: peerID)
+        try await send(ConsoleRemotePacket(kind: "core.http.response", payload: ConsoleWire.encode(response)), to: peerID, replyingOn: sessionID)
     }
     private func handleRelayError(_ control: RemoteRelayControlFrame) async {
         guard let sent = envelopePeers.removeValue(forKey: control.envelopeID),
@@ -310,8 +359,12 @@ public actor ConsoleRemoteConnection {
         eventHandler?(.relayError(code: control.code, peerID: peerID))
         peerFailures[peerID] = control.code == "host_offline" ? .hostOffline : .relayRejected
         // The peer never saw this TLS flight, so its session cannot continue.
-        if let peer = peers.removeValue(forKey: peerID) { await closePeer(peer) }
         pendingSends.removeValue(forKey: peerID)?.task.cancel()
+        if let peer = peers.removeValue(forKey: peerID) {
+            retirePeerSession(peer.sessionID, peerID: peerID)
+            if peer.ready { await peerDisconnectHandler?(peerID) }
+            await closePeer(peer)
+        }
     }
     private func makePeer(sessionID: UUID, certificate: Data, isClient: Bool) -> Peer {
         let identity = identity

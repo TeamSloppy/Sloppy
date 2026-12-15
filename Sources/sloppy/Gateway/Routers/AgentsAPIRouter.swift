@@ -680,7 +680,8 @@ struct AgentsAPIRouter: APIRouter {
                     agentID: agentId,
                     sessionID: sessionId,
                     request: payload,
-                    allowOperatorVerification: request.consoleContext == nil && actor?.user.role == .admin
+                    allowOperatorVerification: request.consoleContext == nil && actor?.user.role == .admin,
+                    authenticatedPlannerOwner: request.consoleContext == nil ? (await service.sitePrincipal(for: request))?.id : nil
                 )
                 return CoreRouter.encodable(status: HTTPStatus.ok, payload: response)
             } catch PeerSessionMessageError.conflict {

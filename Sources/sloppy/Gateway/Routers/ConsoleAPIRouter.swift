@@ -111,6 +111,17 @@ struct ConsoleAPIRouter: APIRouter {
             do {
                 let local = await store.identity()
                 let certificate = try await service.consoleTLSIdentity()
+                if let value = request.queryParam("challenge") {
+                    guard let challenge = UUID(uuidString: value) else {
+                        return CoreRouter.json(status: 400, payload: ["error": "invalid_challenge"])
+                    }
+                    let proof = try ConsoleLocalIdentityProof(instanceID: local.instanceID, deviceID: local.deviceID,
+                        certificateFingerprint: ConsoleTrust.fingerprint(certificate.certificateDER),
+                        challenge: challenge, privateKey: local.signingPrivateKey)
+                    var response = CoreRouterResponse(status: 200, body: try ConsoleWire.encode(proof), contentType: "application/json")
+                    response.headers["cache-control"] = "no-store"
+                    return response
+                }
                 struct Identity: Encodable { var instanceID: UUID; var deviceID: UUID; var signingPublicKey: Data; var certificateDER: Data }
                 return CoreRouter.encodable(status: 200, payload: Identity(instanceID: local.instanceID, deviceID: local.deviceID, signingPublicKey: local.signingPublicKey, certificateDER: certificate.certificateDER))
             } catch { return denied() }

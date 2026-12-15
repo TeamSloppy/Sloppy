@@ -52,4 +52,26 @@ import Testing
         #expect(local.status == 409)
         #expect(String(decoding: local.body, as: UTF8.self).contains("console_instance_not_bound"))
     }
+
+    @Test func loopbackOwnerCanProveConsoleIdentityForAFreshChallenge() async throws {
+        let service = CoreService(config: .test)
+        let router = CoreRouter(service: service)
+        let challenge = UUID()
+        let path = "/v1/console/identity?challenge=\(challenge.uuidString)"
+        let remote = await router.handle(method: "GET", path: path, body: nil, remoteAddress: "192.168.1.20")
+        #expect(remote.status == 403)
+        let local = await router.handle(method: "GET", path: path, body: nil, remoteAddress: "127.0.0.1")
+        try #require(local.status == 200)
+        #expect(local.headers["cache-control"] == "no-store")
+        let proof = try ConsoleWire.decode(ConsoleLocalIdentityProof.self, from: local.body)
+
+        let store = try #require(await service.consoleTrustStore)
+        let identity = await store.identity()
+        let certificate = try await service.consoleTLSIdentity()
+        let binding = InstanceBinding(id: identity.instanceID, ownerID: UUID(), spaceID: UUID(), name: "Local Core",
+            authorityPublicKey: identity.signingPublicKey, hostDeviceID: identity.deviceID,
+            hostCertificateFingerprint: ConsoleTrust.fingerprint(certificate.certificateDER), status: .active)
+        #expect(proof.matches(binding, challenge: challenge))
+        #expect(!proof.matches(binding, challenge: UUID()))
+    }
 }

@@ -54,6 +54,7 @@ final class RootShellViewModel {
     var lastConnectionError: String?
     var appState: AppState = .splash
     var autoConnectCloud = true
+    var showsCloudConnectionSetup = false
     var consoleConnectionCode: ConsoleConnectionCode?
     var connectionMonitor: ConnectionMonitor
     var activeBanner: NotificationBannerItem?
@@ -197,7 +198,7 @@ final class RootShellViewModel {
                 settings.installManagedHosts(hosts, relayURL: credential.relayURL)
                 try await ManagedRemoteConnection.shared.connect()
                 guard acceptsConnectionResult(revision) else { return }
-                connectionMonitor.start(baseURL: credential.relayURL)
+                connectionMonitor.start(endpoint: settings.activeInstanceEndpoint)
                 didConnectInstance()
                 appState = .chat(credential.relayURL)
             } catch {
@@ -316,6 +317,9 @@ final class RootShellViewModel {
         startNotificationListener(baseURL: url)
         settings.installLocalInstance(baseURL: url)
         Task { @MainActor in
+            _ = try? await settings.refreshConsoleDirectory()
+        }
+        Task { @MainActor in
             do {
                 let topology = try await SloppyAPIClient(baseURL: url).fetchMeshTopology()
                 guard !Task.isCancelled else { return }
@@ -333,8 +337,9 @@ final class RootShellViewModel {
         didConnectInstance()
         mobileConnectionRevision = UUID()
         logger.info("app.connection.cloud-connected")
-        connectionMonitor.start(endpoint: settings.activeInstanceEndpoint)
-        appState = .chat(url)
+        let endpoint = settings.activeInstanceEndpoint
+        connectionMonitor.start(endpoint: endpoint)
+        appState = .chat(endpoint.isDirect ? endpoint.coordinatorBaseURL : url)
     }
 
     func connect(to url: URL) {
@@ -436,7 +441,7 @@ final class RootShellViewModel {
     private func resetRemoteTransportIfNeeded() async {
         guard case .managed(_, let hostID) = settings.activeInstanceEndpoint else { return }
         if await ConsoleRemoteClientRegistry.shared.contains(hostID: hostID) {
-            await ConsoleRemoteClientRegistry.shared.disconnectAll()
+            await ConsoleRemoteClientRegistry.shared.recoverAfterHealthFailure(hostID: hostID)
         } else {
             await ManagedRemoteConnection.shared.disconnect()
         }
@@ -875,12 +880,8 @@ final class RootShellViewModel {
         guard acceptsConnectionResult(revision) else { return }
         if signedIn {
             logger.info("app.connection.restore-route", metadata: ["route": "console"])
-            let snapshot = try await ConsoleAccountClient.shared.snapshot()
+            guard let snapshot = try await settings.refreshConsoleDirectory() else { return }
             guard acceptsConnectionResult(revision) else { return }
-            let unverified = await ConsoleRemoteClientRegistry.shared.installDirectory(snapshot)
-            guard acceptsConnectionResult(revision) else { return }
-            settings.installConsoleInstances(snapshot.instances, unverifiedHostIDs: unverified,
-                relayURL: ManagedRemoteClient.productionURL)
             let servers = CloudServerSelection.activeInstances(snapshot.instances)
             let preferred = servers.first {
                 settings.instanceSelection.instanceID == "managed:\($0.spaceID):\($0.hostDeviceID)"
@@ -897,9 +898,7 @@ final class RootShellViewModel {
                 try await ConsoleRemoteClientRegistry.shared.connect(instance: instance, hostCertificate: host.certificateDER,
                     expectedFingerprint: instance.hostCertificateFingerprint, organizationID: grant.organizationID)
                 guard acceptsConnectionResult(revision) else { return }
-                if let selected = settings.discoveredInstances.first(where: {
-                    if case .managed(_, let id) = $0.endpoint { id == instance.hostDeviceID } else { false }
-                }) { settings.instanceSelection = .instance(selected.id) }
+                settings.selectConsoleInstance(hostID: instance.hostDeviceID)
                 startCloudConnected(url: ManagedRemoteClient.productionURL)
                 return
             }

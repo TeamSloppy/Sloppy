@@ -153,7 +153,7 @@ public final class LanguageModelSession: @unchecked Sendable {
         let session = self
         let relay = AsyncThrowingStream<ResponseStream<Content>.Snapshot, any Error> { continuation in
             let stream = upstream
-            Task {
+            let task = Task {
                 session.beginResponding()
                 var lastSnapshot: ResponseStream<Content>.Snapshot?
                 do {
@@ -161,6 +161,7 @@ public final class LanguageModelSession: @unchecked Sendable {
                         lastSnapshot = snapshot
                         continuation.yield(snapshot)
                     }
+                    try Task.checkCancellation()
                     continuation.finish()
 
                     // Add response to transcript after stream completes
@@ -187,6 +188,9 @@ public final class LanguageModelSession: @unchecked Sendable {
                     continuation.finish(throwing: error)
                 }
                 session.endResponding()
+            }
+            continuation.onTermination = { termination in
+                if case .cancelled = termination { task.cancel() }
             }
         }
         return ResponseStream(stream: relay)

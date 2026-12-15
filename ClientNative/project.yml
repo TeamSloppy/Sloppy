@@ -39,6 +39,8 @@ targets:
     dependencies:
       - package: SloppyClient
         product: SloppyClientCore
+      - package: SloppyClient
+        product: SloppyClientUI
       - package: SloppyComputerControl
         product: SloppyComputerControl
       - package: Sparkle
@@ -47,6 +49,9 @@ targets:
       path: SupportingFiles/DesktopCompanion/Info.plist
       properties:
         CFBundleDisplayName: Sloppy Desktop Companion
+        CFBundleURLTypes:
+          - CFBundleURLName: team.sloppy.desktop-companion.live
+            CFBundleURLSchemes: [sloppy-live]
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSUIElement: true

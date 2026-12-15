@@ -34,6 +34,11 @@ public enum SloppyInstanceEndpoint: Codable, Equatable, Sendable {
         return targetNodeID
     }
 
+    var managedHostID: UUID? {
+        guard case .managed(_, let hostID) = self else { return nil }
+        return hostID
+    }
+
     public var isDirect: Bool {
         if case .direct = self { return true }
         return false

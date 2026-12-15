@@ -5,6 +5,11 @@ import Logging
 import FoundationNetworking
 #endif
 
+/// Signal provider progress that is not visible as assistant text to the runtime.
+package enum ModelStreamActivity {
+    @TaskLocal package static var onProgress: (@Sendable () async -> Void)?
+}
+
 /// OpenAI OAuth model implementation.
 public struct OpenAIOAuthModel: LanguageModel {
     public typealias UnavailableReason = String
@@ -332,6 +337,10 @@ private extension OpenAIOAuthModel {
         let bearerToken = bearerTokenProvider()
         var request = URLRequest(url: responsesEndpoint)
         request.httpMethod = "POST"
+        // Let the runtime's idle watchdog decide when an agent stream has stalled.
+        if ModelStreamActivity.onProgress != nil {
+            request.timeoutInterval = max(httpSession.configuration.timeoutIntervalForRequest, 150)
+        }
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         request.setValue("Bearer \(bearerToken)", forHTTPHeaderField: "Authorization")
@@ -345,72 +354,13 @@ private extension OpenAIOAuthModel {
         return request
     }
 
-    func collectStreamingResponseWithTools(body: Data, retryAfterInvalidToken: Bool = true) async throws -> StreamResult {
-        let request = try await buildHTTPRequest(body: body)
-
-        #if canImport(FoundationNetworking)
-        let (asyncBytes, response) = try await httpSession.linuxBytes(for: request)
-        #else
-        let (asyncBytes, response) = try await httpSession.bytes(for: request)
-        #endif
-
-        guard let httpResponse = response as? HTTPURLResponse else {
-            throw OpenAIError.invalidResponse
-        }
-
-        guard 200...299 ~= httpResponse.statusCode else {
-            var errorText = ""
-            for try await line in asyncBytes.lines {
-                errorText += line
-            }
-            let error = classifyHTTPError(statusCode: httpResponse.statusCode, body: errorText)
-            if retryAfterInvalidToken, case .invalidToken = error, let bearerTokenForceRefresh {
-                try await bearerTokenForceRefresh()
-                return try await collectStreamingResponseWithTools(body: body, retryAfterInvalidToken: false)
-            }
-            throw error.surfaced
-        }
-
-        var accumulated = ""
-        var functionCallAccumulator = ResponsesFunctionCallAccumulator()
-        var outputAccumulator = ResponsesOutputAccumulator()
-        var responseId: String?
-        var usage: UsageInfo?
-
-        for try await line in asyncBytes.lines {
-            outputAccumulator.consume(line: line)
-            if let delta = parseSSEOutputDelta(line) {
-                accumulated += delta
-            } else if let reasoning = parseSSEReasoningDelta(line) {
-                reasoningCapture?.append(reasoning)
-            } else if functionCallAccumulator.consume(line: line) {
-                continue
-            } else if let completed = parseSSEResponseCompleted(line) {
-                responseId = completed.responseId
-                usage = UsageInfo(
-                    inputTokens: completed.inputTokens,
-                    outputTokens: completed.outputTokens,
-                    cachedInputTokens: completed.cachedInputTokens,
-                    reasoningTokens: completed.reasoningTokens
-                )
-            }
-        }
-
-        if let usage {
-            tokenUsageCapture?.store(
-                promptTokens: usage.inputTokens,
-                completionTokens: usage.outputTokens,
-                cachedInputTokens: usage.cachedInputTokens,
-                reasoningTokens: usage.reasoningTokens
-            )
-        }
-
-        return StreamResult(text: accumulated, functionCalls: functionCallAccumulator.calls, outputItems: outputAccumulator.items, responseId: responseId, usage: usage)
+    func collectStreamingResponseWithTools(body: Data) async throws -> StreamResult {
+        try await performStreamingRequestWithTools(body: body, continuation: nil, contentType: String.self)
     }
 
     func performStreamingRequestWithTools<Content>(
         body: Data,
-        continuation: AsyncThrowingStream<LanguageModelSession.ResponseStream<Content>.Snapshot, Error>.Continuation,
+        continuation: AsyncThrowingStream<LanguageModelSession.ResponseStream<Content>.Snapshot, Error>.Continuation?,
         contentType: Content.Type,
         retryAfterInvalidToken: Bool = true
     ) async throws -> StreamResult where Content: Generable {
@@ -471,11 +421,14 @@ private extension OpenAIOAuthModel {
         var usage: UsageInfo?
 
         for try await line in asyncBytes.lines {
+            try Task.checkCancellation()
             lastLineAt = .now
+            // Drain the transport so usage observation finishes before tool execution.
+            guard responseId == nil else { continue }
             outputAccumulator.consume(line: line)
             if let delta = parseSSEOutputDelta(line) {
                 accumulated += delta
-                if Content.self == String.self {
+                if let continuation, Content.self == String.self {
                     let snapshot = LanguageModelSession.ResponseStream<Content>.Snapshot(
                         content: accumulated as! Content.PartiallyGenerated,
                         rawContent: GeneratedContent(accumulated)
@@ -484,9 +437,10 @@ private extension OpenAIOAuthModel {
                 }
             } else if let reasoning = parseSSEReasoningDelta(line) {
                 reasoningCapture?.append(reasoning)
+                await ModelStreamActivity.onProgress?()
             } else if functionCallAccumulator.consume(line: line) {
-                continue
-            } else if let completed = parseSSEResponseCompleted(line) {
+                await ModelStreamActivity.onProgress?()
+            } else if let completed = try parseSSEResponseCompleted(line) {
                 responseId = completed.responseId
                 usage = UsageInfo(
                     inputTokens: completed.inputTokens,
@@ -496,6 +450,10 @@ private extension OpenAIOAuthModel {
                 )
             }
         }
+        try Task.checkCancellation()
+        // EOF can be clean at the HTTP layer with only a draft or half a tool call.
+        // Never hand those calls to the delegate without a terminal Responses event.
+        guard responseId != nil else { throw URLError(.networkConnectionLost) }
         finishedAt = .now
 
         if let usage {
@@ -964,7 +922,7 @@ extension OpenAIOAuthModel {
         return delta
     }
 
-    func parseSSEResponseCompleted(_ line: String) -> (
+    func parseSSEResponseCompleted(_ line: String) throws -> (
         responseId: String,
         inputTokens: Int,
         outputTokens: Int,
@@ -975,11 +933,23 @@ extension OpenAIOAuthModel {
         let payload = String(line.dropFirst(6))
         guard let data = payload.data(using: .utf8),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let type = obj["type"] as? String,
-              type == "response.completed",
-              let resp = obj["response"] as? [String: Any],
-              let id = resp["id"] as? String
+              let type = obj["type"] as? String
         else { return nil }
+        let response = obj["response"] as? [String: Any]
+        switch type {
+        case "response.failed", "response.incomplete", "error":
+            let failure = response?["error"] as? [String: Any] ?? obj
+            let details = response?["incomplete_details"] as? [String: Any]
+            let reason = details?["reason"] as? String ?? failure["code"] as? String ?? "unknown"
+            throw OpenAIError.streamFailure(type, reason)
+        case "response.completed":
+            break
+        default:
+            return nil
+        }
+        guard let resp = response, let id = resp["id"] as? String, !id.isEmpty else {
+            throw OpenAIError.invalidResponse
+        }
 
         var inputTokens = 0
         var outputTokens = 0
@@ -1102,6 +1072,7 @@ private final class LinuxStreamingDelegate: NSObject, URLSessionDataDelegate, @u
 enum OpenAIError: Error, LocalizedError {
     case invalidToken(String)
     case invalidResponse
+    case streamFailure(String, String)
     case httpError(Int, String)
     case decodingError(String)
     case modelNotSupported(String)
@@ -1120,6 +1091,8 @@ enum OpenAIError: Error, LocalizedError {
             return "HTTP Error 400: \(detail)"
         case .invalidToken(let message):
             return "OAuth Authentication Error: \(message)"
+        case .streamFailure(let event, let reason):
+            return "OpenAI stream ended with \(event) (\(reason))"
         case .invalidResponse:
             return "Invalid response from OpenAI API"
         case .httpError(let code, let message):

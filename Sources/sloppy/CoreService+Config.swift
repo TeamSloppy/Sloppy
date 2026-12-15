@@ -98,7 +98,17 @@ extension CoreService {
             longChatStorage = nil
             longChatRecoveryCompleted = false
         }
-        workspaceRootURL = nextWorkspaceRoot
+        if workspaceRootURL != nextWorkspaceRoot {
+            let previousPlanner = personalPlanner
+            let previousPluginRegistry = uiPluginRegistry
+            workspaceRootURL = nextWorkspaceRoot
+            personalPlanner = makePersonalPlanner()
+            uiPluginRegistry = makeUIPluginRegistry()
+            await previousPlanner.stop()
+            await previousPluginRegistry.stop()
+            await personalPlanner.start()
+            await uiPluginRegistry.start()
+        }
         agentsRootURL = workspaceRootURL
             .appendingPathComponent("agents", isDirectory: true)
         agentCatalogStore.updateAgentsRootURL(agentsRootURL)

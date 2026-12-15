@@ -1,11 +1,13 @@
 import Foundation
 import Logging
+import Protocols
 
 /// Authenticated management and JSON asset transport only. Never serve package content as a document.
 struct UIPluginsAPIRouter: APIRouter {
     private struct Archive: Codable { let archiveBase64: String }
     private struct Activation: Decodable { let previewId: UUID; let grants: [String] }
     private struct Grants: Decodable { let grants: [String] }
+    private struct PlannerCreate: Decodable { let title: String }
     private let logger = Logger.sloppy(label: "sloppy.ui-plugins.api")
     let service: CoreService
 
@@ -61,6 +63,54 @@ struct UIPluginsAPIRouter: APIRouter {
                 try await registry.refresh(id: request.pathParam("id") ?? "", owner: owner)
             }
         }
+        let planner = prefix + "/:id/planner"
+        router.get(planner + "/items") { request in
+            await plannerRequest(request, capability: .read) { planner, owner in
+                try await planner.snapshot(owner: owner).items
+            }
+        }
+        router.post(planner + "/items") { request in
+            await plannerRequest(request, capability: .create) { planner, owner in
+                guard let payload = request.decode(PlannerCreate.self) else { throw PersonalPlanner.Failure.invalidItem }
+                return try await planner.create(.init(title: payload.title), owner: owner)
+            }
+        }
+        router.post(planner + "/items/:itemId/completion") { request in
+            await plannerRequest(request, capability: .complete) { planner, owner in
+                guard let id = itemID(request), let payload = request.decode(PlannerCompletion.self) else {
+                    throw PersonalPlanner.Failure.invalidItem
+                }
+                return try await planner.complete(payload, id: id, owner: owner)
+            }
+        }
+        router.post(planner + "/items/:itemId/slot") { request in
+            await plannerRequest(request, capability: .reschedule) { planner, owner in
+                guard let id = itemID(request), let payload = request.decode(PlannerReschedule.self) else {
+                    throw PersonalPlanner.Failure.invalidItem
+                }
+                return try await planner.reschedule(payload, id: id, owner: owner)
+            }
+        }
+        router.get(planner + "/reminders") { request in
+            await plannerRequest(request, capability: .reminders) { planner, owner in
+                try await planner.snapshot(owner: owner).reminders
+            }
+        }
+    }
+
+    private func itemID(_ request: HTTPRequest) -> UUID? {
+        request.pathParam("itemId").flatMap(UUID.init(uuidString:))
+    }
+
+    private func plannerRequest<Value: Encodable & Sendable>(
+        _ request: HTTPRequest, capability: UIPluginManifest.PlannerCapability,
+        operation: (PersonalPlanner, String) async throws -> Value
+    ) async -> CoreRouterResponse {
+        await respond(request) { _, owner in
+            let (registry, planner) = await service.plannerHostServices()
+            try await registry.authorizePlanner(capability, id: request.pathParam("id") ?? "", owner: owner)
+            return try await operation(planner, owner)
+        }
     }
 
     private func respond<Value: Encodable & Sendable>(
@@ -87,6 +137,14 @@ struct UIPluginsAPIRouter: APIRouter {
             case .notFound: 404
             case .permissionDenied: 403
             case .stalePreview: 409
+            case .capacity: 429
+            }
+            return error(status, failure.rawValue)
+        } catch let failure as PersonalPlanner.Failure {
+            let status = switch failure {
+            case .invalidItem: 400
+            case .notFound: 404
+            case .conflict: 409
             case .capacity: 429
             }
             return error(status, failure.rawValue)
