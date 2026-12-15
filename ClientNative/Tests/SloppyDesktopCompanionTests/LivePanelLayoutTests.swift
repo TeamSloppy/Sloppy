@@ -80,6 +80,17 @@ struct LivePanelLayoutTests {
     }
 
     @Test func loadingAndScrollableWindowListUseSameSize() async throws {
+        try await checkWindowList(useWheel: false)
+    }
+
+    // Synthetic NSEvents require an interactive WindowServer. Keep actual
+    // wheel delivery as a separate desktop check, like the audio fixtures.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["SLOPPY_TEST_WINDOW_WHEEL"] == "1"))
+    func wheelScrollsWindowList() async throws {
+        try await checkWindowList(useWheel: true)
+    }
+
+    private func checkWindowList(useWheel: Bool) async throws {
         let pid = NSRunningApplication.runningApplications(withBundleIdentifier: "team.sloppy.client").first?.processIdentifier ?? -1
         let windows = (0..<22).map { index in
             LiveWindow(id: UInt32(100 + index), pid: pid,
@@ -104,21 +115,33 @@ struct LivePanelLayoutTests {
         let document = try #require(scroll.documentView)
         #expect(scroll.contentSize.height >= 240)
         #expect(document.frame.height > scroll.contentSize.height * 3)
-        try snapshot(view, name: "windows")
-        // Deliver a wheel event only to the fixture, never to the desktop.
-        let event = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel,
-                                         wheelCount: 1, wheel1: -150, wheel2: 0, wheel3: 0))
-        scroll.scrollWheel(with: try #require(NSEvent(cgEvent: event)))
-        for _ in 0..<20 {
-            if scroll.contentView.bounds.origin.y > 0 { break }
-            try await Task.sleep(for: .milliseconds(20))
+        let viewport = scroll.convert(scroll.bounds, to: view)
+        try snapshot(view, name: useWheel ? "windows-wheel" : "windows")
+        if useWheel {
+            // Deliver to the fixture only, never to another window.
+            let event = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel,
+                                             wheelCount: 1, wheel1: -150, wheel2: 0, wheel3: 0))
+            scroll.scrollWheel(with: try #require(NSEvent(cgEvent: event)))
+            for _ in 0..<20 {
+                if scroll.documentVisibleRect.minY > 0 { break }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+        } else {
+            // Exercise the real document view without relying on pointer
+            // location, hardware scroll direction, or an active desktop.
+            let middle = CGRect(x: 0, y: document.bounds.midY, width: 1, height: 20)
+            #expect(!scroll.documentVisibleRect.intersects(middle))
+            document.scrollToVisible(middle)
+            view.layoutSubtreeIfNeeded()
+            #expect(scroll.documentVisibleRect.contains(middle))
         }
-        #expect(scroll.contentView.bounds.origin.y > 0)
+        #expect(scroll.documentVisibleRect.minY > 0)
+        #expect(scroll.convert(scroll.bounds, to: view) == viewport)
         try scrollToBottom(scroll)
         view.layoutSubtreeIfNeeded()
         #expect(scroll.contentView.bounds.origin.y > 0)
         #expect(scroll.contentView.bounds.maxY >= document.frame.height - 2)
-        try snapshot(view, name: "windows-end")
+        try snapshot(view, name: useWheel ? "windows-wheel-end" : "windows-end")
     }
 
     @Test func workingPanelResizesForTheFullSpokenRequest() async throws {
