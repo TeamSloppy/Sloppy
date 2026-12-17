@@ -62,10 +62,12 @@ final class DesktopCompanionModel {
     @ObservationIgnored private var liveCatalogTask: Task<Void, Never>?
     private(set) var offersLiveSetup = false
     private let liveRouter = LiveAppRouter()
-    private var liveLaunchAnswer: String?
+    private var liveLocalAnswer: String?
+    @ObservationIgnored private let liveWindowKeyboard: LiveWindowKeyboard
     var liveWindow: LiveWindow? {
         didSet {
             lastLiveFrame = nil
+            liveLocalAnswer = nil
             liveWindowGeneration = UUID()
             // A pending utterance must never be attached to a different window.
             if liveVisible && liveVoice.enabled {
@@ -112,8 +114,10 @@ final class DesktopCompanionModel {
     @ObservationIgnored private var captureID = UUID()
     @ObservationIgnored private var workID = UUID()
 
-    init(defaults: UserDefaults = .standard, liveSetup: LiveSetup? = nil) {
+    init(defaults: UserDefaults = .standard, liveSetup: LiveSetup? = nil,
+         liveWindowKeyboard: LiveWindowKeyboard? = nil) {
         self.liveSetup = liveSetup ?? LiveSetup()
+        self.liveWindowKeyboard = liveWindowKeyboard ?? LiveWindowKeyboard()
         self.liveModels = LiveModelPreferences(defaults: defaults)
         self.defaults = defaults
         liveSendMode = defaults.string(forKey: "companion.live-send-mode")
@@ -193,7 +197,7 @@ final class DesktopCompanionModel {
 
     var liveAnswer: String? {
         guard liveVisible else { return nil }
-        if let liveLaunchAnswer { return liveLaunchAnswer }
+        if let liveLocalAnswer { return liveLocalAnswer }
         return messages.last {
             $0.role == .assistant && !liveBaseline.contains($0.id)
                 && !$0.textContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -266,7 +270,22 @@ final class DesktopCompanionModel {
         ))
     }
 
-    private func submitLiveSpeech(_ text: String) async throws {
+    func submitLiveSpeech(_ text: String) async throws {
+        try Task.checkCancellation()
+        guard liveVisible, !isStopping, pendingInput == nil, pendingApproval == nil else {
+            throw LiveSpeechError.unavailable
+        }
+        if let window = liveWindow, let arrows = LiveArrowCommand.parse(text, locale: voiceLocaleIdentifier) {
+            liveLocalAnswer = nil
+            do {
+                try liveWindowKeyboard.press(arrows, in: window)
+                error = nil
+                liveLocalAnswer = "Pressed " + arrows.map(\.symbol).joined(separator: " ")
+            } catch {
+                self.error = error.localizedDescription
+            }
+            return
+        }
         // Serialize HTTP submissions, not agent runs. Core can steer a running
         // turn through the same message endpoint used by the desktop chat.
         while isSending { try await Task.sleep(for: .milliseconds(40)) }
@@ -279,7 +298,7 @@ final class DesktopCompanionModel {
         let agent = connectedAgentID
         defer { isSending = false }
         onWillSubmit?()
-        liveLaunchAnswer = nil
+        liveLocalAnswer = nil
         try await bindComputer()
         try Task.checkCancellation()
         guard generation == workID, liveVisible, pendingInput == nil, pendingApproval == nil else {
@@ -294,7 +313,7 @@ final class DesktopCompanionModel {
             // Do not run the same request a second time via the full agent.
             let name = try await computer.launchApplication(bundleID: bundleID)
             guard generation == workID, liveVisible, !Task.isCancelled else { return }
-            liveLaunchAnswer = "Opened " + name
+            liveLocalAnswer = "Opened " + name
             lastSubmittedPrompt = text
             error = nil
             status = "Done"
@@ -355,7 +374,7 @@ final class DesktopCompanionModel {
     func endLive(stop: Bool) {
         guard liveVisible else { return }
         liveVisible = false
-        liveLaunchAnswer = nil
+        liveLocalAnswer = nil
         liveWindow = nil
         resumeAfterInput = false
         listenWhenConnected = false
@@ -416,7 +435,7 @@ final class DesktopCompanionModel {
     }
 
     func didSubmitPrompt(_ prompt: String, baseline: Set<String>? = nil) {
-        liveLaunchAnswer = nil
+        liveLocalAnswer = nil
         responseDismissed = false
         responseBaseline = baseline ?? Set(messages.map(\.id))
         liveBaseline = responseBaseline
