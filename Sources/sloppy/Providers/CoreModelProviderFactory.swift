@@ -15,6 +15,7 @@ struct ModelProviderBuildConfig: @unchecked Sendable {
     var oauthAccountId: String?
     var oauthTokenRefresh: (@Sendable () async throws -> Void)?
     var oauthTokenForceRefresh: (@Sendable () async throws -> Void)?
+    var chatGPTPlan: ChatGPTPlanOAuthService?
     var anthropicOAuthTokenProvider: (@Sendable () -> String?)?
     var anthropicOAuthTokenRefresh: (@Sendable () async throws -> Void)?
     var anthropicSettingsProvider: (@Sendable () -> ClaudeSettingsEnvironment)?
@@ -42,6 +43,7 @@ enum CoreModelProviderFactory {
         GeminiModelProviderFactory(),
         AnthropicModelProviderFactory(),
         ClaudeCodeModelProviderFactory(),
+        ChatGPTPlanModelProviderFactory(),
     ]
 
     static func buildModelProvider(
@@ -52,6 +54,7 @@ enum CoreModelProviderFactory {
         oauthAccountId: String? = nil,
         oauthTokenRefresh: (@Sendable () async throws -> Void)? = nil,
         oauthTokenForceRefresh: (@Sendable () async throws -> Void)? = nil,
+        chatGPTPlan: ChatGPTPlanOAuthService? = nil,
         anthropicOAuthTokenProvider: (@Sendable () -> String?)? = nil,
         anthropicOAuthTokenRefresh: (@Sendable () async throws -> Void)? = nil,
         anthropicSettingsProvider: (@Sendable () -> ClaudeSettingsEnvironment)? = nil,
@@ -72,6 +75,7 @@ enum CoreModelProviderFactory {
             oauthAccountId: oauthAccountId,
             oauthTokenRefresh: oauthTokenRefresh,
             oauthTokenForceRefresh: oauthTokenForceRefresh,
+            chatGPTPlan: chatGPTPlan,
             anthropicOAuthTokenProvider: anthropicOAuthTokenProvider,
             anthropicOAuthTokenRefresh: anthropicOAuthTokenRefresh,
             anthropicSettingsProvider: anthropicSettingsProvider,
@@ -120,6 +124,8 @@ enum CoreModelProviderFactory {
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
 
         if !config.disableModelInference {
+            let planModels = ChatGPTPlanOAuthService.models(workspaceRootURL: config.resolvedWorkspaceRootURL(currentDirectory: currentDirectory))
+            identifiers.append(contentsOf: planModels.map(\.id).filter { !identifiers.contains($0) })
             if !hasOpenAIAPI, !environmentKey.isEmpty {
                 identifiers.append("openai-api:gpt-5.4-mini")
             }
@@ -168,6 +174,7 @@ enum CoreModelProviderFactory {
             return nil
         }
 
+        if modelValue.hasPrefix(ChatGPTPlanOAuthService.modelPrefix) { return modelValue }
         if modelValue.hasPrefix("sloppy:") || modelValue.hasPrefix("openai-api:") || modelValue.hasPrefix("openai-oauth:")
             || modelValue.hasPrefix("openrouter:") || modelValue.hasPrefix(KimiModelProviderFactory.prefix)
             || modelValue.hasPrefix("ollama:")
@@ -202,6 +209,8 @@ enum CoreModelProviderFactory {
     private static func inferredProvider(model: CoreConfig.ModelConfig) -> String? {
         if let catalog = model.providerCatalogId?.trimmingCharacters(in: .whitespacesAndNewlines), !catalog.isEmpty {
             switch catalog {
+            case ChatGPTPlanOAuthService.providerID:
+                return ChatGPTPlanOAuthService.providerID
             case "openai-api":
                 return "openai-api"
             case "openai-oauth":

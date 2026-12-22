@@ -203,6 +203,7 @@ let package = Package(
                 .product(name: "MCP", package: "swift-sdk"),
                 .product(name: "Yams", package: "Yams"),
                 .product(name: "Crypto", package: "swift-crypto"),
+                .product(name: "CryptoExtras", package: "swift-crypto"),
                 .product(name: "ACP", package: "swift-acp"),
                 .product(name: "ACPModel", package: "swift-acp"),
                 .product(name: "ACPHTTP", package: "swift-acp"),
@@ -297,6 +298,7 @@ let package = Package(
             dependencies: [
                 "sloppy",
                 .product(name: "SloppyMessageContent", package: "SloppyMessageContent"),
+                .product(name: "CryptoExtras", package: "swift-crypto"),
                 "AgentRuntime",
                 "SloppyRuntime",
                 "ChannelPluginDiscord",

@@ -30,7 +30,7 @@ enum WorkspaceBrowserBridgeError: Error, LocalizedError, Equatable {
     case unavailable, conflict, unknownCommand, timedOut, commandFailed(String)
     var errorDescription: String? {
         switch self {
-        case .unavailable: "The task's in-app browser is disconnected. Reopen this task in Sloppy."
+        case .unavailable: "The task's in-app browser is disconnected. Keep the chat open in Sloppy and check browser.status before issuing another command."
         case .conflict: "This task already has a browser connected in another client."
         case .unknownCommand: "The browser command is expired or belongs to another client."
         case .timedOut: "The in-app browser command timed out. Read the page before retrying an action."

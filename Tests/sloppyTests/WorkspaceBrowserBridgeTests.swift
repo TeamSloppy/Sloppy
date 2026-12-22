@@ -92,6 +92,30 @@ struct WorkspaceBrowserBridgeTests {
         await #expect(throws: CancellationError.self) { try await task.value }
     }
 
+    @Test func disablingCDPPreservesInAppBrowserAndPendingCommand() async throws {
+        let workspace = FileManager.default.temporaryDirectory
+        let config = CoreConfig.Browser(enabled: false)
+        let service = BrowserCDPService(config: config, workspaceRootURL: workspace)
+        let bridge = service.workspaceBridge
+        let owner = binding()
+        try await bridge.register(owner)
+        let task = Task { try await service.open(sessionID: owner.sessionId, url: "https://example.com") }
+        let command = try await next(bridge, owner)
+
+        await service.updateConfig(config, workspaceRootURL: workspace)
+
+        #expect(await service.status(sessionID: owner.sessionId).asObject?["connected"]?.asBool == true)
+        try await bridge.complete(.init(binding: owner, commandId: command.id,
+            data: .object(["pageId": .string("page")]), imageBase64: nil, error: nil))
+        #expect(try await task.value.asObject?["surface"]?.asString == "in_app")
+        await #expect(throws: BrowserCDPError.disabled) {
+            try await service.open(sessionID: "without-in-app-browser", url: nil)
+        }
+
+        await service.shutdown()
+        #expect(await service.status(sessionID: owner.sessionId).asObject?["connected"]?.asBool == false)
+    }
+
     @Test func servicePrefersInAppBrowserEvenWithoutChromium() async throws {
         let service = BrowserCDPService(workspaceRootURL: FileManager.default.temporaryDirectory)
         let owner = binding()

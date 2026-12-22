@@ -1,3 +1,4 @@
+import { ChatGPTPlanConnection } from "./components/ChatGPTPlanConnection";
 import { ChatApprovalDefaultsEditor } from "./components/ChatApprovalDefaultsEditor";
 import { MigrationWizard } from "../migrations/MigrationWizard";
 import React, { useEffect, useMemo, useRef, useState } from "react";
@@ -1746,6 +1747,7 @@ export function ConfigView({
             parseConfigList={parseConfigList}
             providerIsConfigured={providerIsConfigured}
           />
+          <ChatGPTPlanConnection />
           <GitHubAccessCard
             gitHubAuthStatus={gitHubAuthStatus}
             gitHubToken={gitHubToken}

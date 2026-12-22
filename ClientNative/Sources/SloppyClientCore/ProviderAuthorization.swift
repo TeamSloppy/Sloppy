@@ -75,3 +75,22 @@ public enum ModelConnectionPreset: String, CaseIterable, Identifiable, Sendable 
         return updated
     }
 }
+
+public struct ChatGPTPlanAuthorization: Codable, Sendable {
+    public let id: UUID
+    public let authorizationURL: URL
+    public let expiresIn: Int
+}
+
+public struct ChatGPTPlanConnectionStatus: Codable, Sendable {
+    public enum Phase: String, Codable, Sendable {
+        case waiting, connected, disconnected, failed
+    }
+
+    public let phase: Phase
+    public let attemptID: UUID?
+    public let email: String?
+    public let models: [ChatModelOption]
+    public let usageURL: URL
+    public let message: String?
+}

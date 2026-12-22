@@ -171,13 +171,13 @@ struct ChatNativeTextEditorTests {
         )
 
         #expect(
-            ComposerNSTextView.shouldEnableAttachmentPaste(
+            ComposerNSTextView.shouldEnableCustomPaste(
                 action: pasteMenuItem.action,
                 pasteboard: pasteboard
             )
         )
         #expect(
-            !ComposerNSTextView.shouldEnableAttachmentPaste(
+            !ComposerNSTextView.shouldEnableCustomPaste(
                 action: #selector(NSText.copy(_:)),
                 pasteboard: pasteboard
             )
@@ -186,11 +186,85 @@ struct ChatNativeTextEditorTests {
         pasteboard.clearContents()
         pasteboard.setString("plain text", forType: .string)
         #expect(
-            !ComposerNSTextView.shouldEnableAttachmentPaste(
+            !ComposerNSTextView.shouldEnableCustomPaste(
                 action: #selector(NSText.paste(_:)),
                 pasteboard: pasteboard
             )
         )
+    }
+
+    @Test("pasting a website at the caret inserts a compact Markdown link")
+    func appKitPasteWebsiteUsesTitleOrHost() throws {
+        let editor = makeStyledEditor("See ")
+        editor.setSelectedRange(NSRange(location: 4, length: 0))
+        let pasteboard = NSPasteboard.withUniqueName()
+        pasteboard.setString("https://example.com/guide?q=setup#start", forType: .string)
+
+        #expect(editor.paste(from: pasteboard))
+        #expect(editor.string == "See \u{FFFC}")
+        #expect(editor.rawText == "See [example.com](https://example.com/guide?q=setup#start)")
+        #expect(editor.selectedRange() == NSRange(location: 5, length: 0))
+
+        pasteboard.clearContents()
+        let item = NSPasteboardItem()
+        item.setString("https://example.com/wiki/Guide_(setup)", forType: .URL)
+        item.setString("Setup [Guide]", forType: ComposerWebsitePaste.titleType)
+        pasteboard.writeObjects([item])
+
+        #expect(ComposerNSTextView.shouldEnableCustomPaste(action: #selector(NSText.paste(_:)), pasteboard: pasteboard))
+        #expect(editor.paste(from: pasteboard))
+        #expect(editor.rawText.hasSuffix(#"[Setup \[Guide\]](<https://example.com/wiki/Guide_(setup)>)"#))
+        #expect(editor.inlineReferences.last?.title == "Setup [Guide]")
+        let url = try #require(URL(string: "https://example.com/wiki/Guide_(setup)"))
+        #expect(editor.inlineReferences.last?.target == .website(url))
+    }
+
+    @Test("pasting a website over a selection uses the selected text as its label")
+    func appKitPasteWebsiteWrapsSelection() {
+        let original = "🙂 See @docs [Swift] *setup* `review` now"
+        let editor = makeStyledEditor(original)
+        let selection = (original as NSString).range(of: "@docs [Swift] *setup* `review`")
+        editor.setSelectedRange(selection)
+        let pasteboard = NSPasteboard.withUniqueName()
+        pasteboard.setString("https://example.com/guide", forType: .string)
+
+        #expect(editor.paste(from: pasteboard))
+        #expect(editor.string == "🙂 See \u{FFFC} now")
+        #expect(editor.rawText == #"🙂 See [@docs \[Swift\] \*setup\* \`review\`](https://example.com/guide) now"#)
+        #expect(editor.inlineReferences.first?.title == "@docs [Swift] *setup* `review`")
+        #expect(editor.selectedRange() == NSRange(location: selection.location + 1, length: 0))
+    }
+
+    @Test("mixed text, Markdown, non-web URLs and code keep native paste behavior")
+    func appKitOtherPasteUsesNativeBehavior() {
+        let editor = makeStyledEditor("")
+        let pasteboard = NSPasteboard.withUniqueName()
+        for text in ["See https://example.com", "[Guide](https://example.com)",
+                     "https://example.com\nhttps://example.org", "file:///tmp/guide", "https:///"] {
+            pasteboard.clearContents()
+            pasteboard.setString(text, forType: .string)
+            #expect(!editor.paste(from: pasteboard))
+        }
+
+        let codeEditor = makeStyledEditor("```text\n")
+        codeEditor.setSelectedRange(NSRange(location: codeEditor.string.utf16.count, length: 0))
+        pasteboard.clearContents()
+        pasteboard.setString("https://example.com", forType: .string)
+        #expect(!codeEditor.paste(from: pasteboard))
+    }
+
+    private func makeStyledEditor(_ text: String) -> ComposerNSTextView {
+        let editor = AppKitChatComposerTextEditor.makeTextView()
+        editor.setStyledText(text, style: AppKitComposerTextStyle(
+            font: .systemFont(ofSize: 14),
+            primaryColor: .labelColor,
+            placeholderColor: .secondaryLabelColor,
+            commandColor: .linkColor,
+            mentionColor: .linkColor,
+            tagColor: .linkColor,
+            codeBackgroundColor: .clear
+        ))
+        return editor
     }
     #endif
 }

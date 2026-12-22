@@ -6,15 +6,16 @@ import Testing
 import SloppyUITestSupport
 @testable import SloppyClient
 
-@Suite("Workspace browser connection", .serialized, .appKitUI, .appKitIsolation)
+@Suite("Workspace browser connection", .serialized, .appKitIsolation)
 @MainActor
 struct WorkspaceBrowserSessionTests {
-    @Test func pollsExecutesAndReturnsPageAndScreenshot() async throws {
+    @Test(.appKitUI) func pollsExecutesAndReturnsPageAndScreenshot() async throws {
         let site = try BrowserHTTPFixture()
         let url = try await site.start()
         let probe = BrowserBridgeProbe(url: url.absoluteString)
         BrowserBridgeURLProtocol.install { request, body in
-            await probe.respond(path: request.url?.path ?? "", token: request.value(forHTTPHeaderField: "Authorization"), body: body)
+            let data = await probe.respond(path: request.url?.path ?? "", token: request.value(forHTTPHeaderField: "Authorization"), body: body)
+            return (200, data)
         }
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [BrowserBridgeURLProtocol.self]
@@ -69,6 +70,43 @@ struct WorkspaceBrowserSessionTests {
         #expect(newPage.automationUses == 0)
         withExtendedLifetime(site) {}
     }
+
+    @Test func reconnectsAfterBridgeFailuresWithoutResendingCommands() async throws {
+        let probe = BrowserBridgeRecoveryProbe()
+        BrowserBridgeURLProtocol.install { request, body in
+            await probe.respond(path: request.url?.path ?? "", body: body)
+        }
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [BrowserBridgeURLProtocol.self]
+        let session = URLSession(configuration: config)
+        let api = SloppyAPIClient(baseURL: try #require(URL(string: "https://browser-test.invalid")), session: session)
+        let page = WorkspaceWebViewModel()
+        let browser = WorkspaceBrowserSession(apiClient: api, agentID: "agent", sessionID: "session", viewModel: page) {}
+        defer {
+            browser.stop()
+            session.invalidateAndCancel()
+            BrowserBridgeURLProtocol.install(nil)
+        }
+
+        browser.start()
+        for _ in 0..<240 {
+            if await probe.polls >= 4 { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+
+        #expect(await probe.polls >= 4)
+        #expect(await probe.completionIDs == ["before-reconnect", "after-reconnect"])
+        let registrations = await probe.registrations
+        #expect(registrations.count == 4)
+        #expect(registrations.allSatisfy {
+            $0.bridgeId == browser.binding.bridgeId && $0.sessionId == browser.binding.sessionId && $0.agentId == browser.binding.agentId
+        })
+        #expect(browser.viewModel === page)
+        #expect(page.automationUses == 1)
+        await browser.stopAndWait()
+        #expect(await probe.disconnects == 1)
+        #expect(page.automationUses == 0)
+    }
 }
 
 private actor BrowserBridgeProbe {
@@ -104,8 +142,42 @@ private actor BrowserBridgeProbe {
     }
 }
 
+private actor BrowserBridgeRecoveryProbe {
+    private(set) var registrations: [WorkspaceBrowserBinding] = []
+    private(set) var completionIDs: [String] = []
+    private(set) var disconnects = 0
+    private(set) var polls = 0
+
+    func respond(path: String, body: Data) -> (Int, Data) {
+        let empty = Data("{}".utf8)
+        switch path {
+        case "/v1/workspace-browser/register":
+            guard let binding = try? JSONDecoder().decode(WorkspaceBrowserBinding.self, from: body) else { return (400, empty) }
+            registrations.append(binding)
+            return (registrations.count == 1 ? 503 : 200, empty)
+        case "/v1/workspace-browser/poll":
+            polls += 1
+            switch polls {
+            case 1: return (404, Data(#"{"error":"browser_binding_unavailable"}"#.utf8))
+            case 2: return (200, Data(#"{"commands":[{"id":"before-reconnect","name":"devices","input":{}}]}"#.utf8))
+            case 3: return (200, Data(#"{"commands":[{"id":"after-reconnect","name":"devices","input":{}}]}"#.utf8))
+            default: return (200, Data(#"{"commands":[]}"#.utf8))
+            }
+        case "/v1/workspace-browser/complete":
+            guard let result = try? JSONDecoder().decode(WorkspaceBrowserCompletion.self, from: body) else { return (400, empty) }
+            completionIDs.append(result.commandId)
+            return (result.commandId == "before-reconnect" ? 503 : 200, empty)
+        case "/v1/workspace-browser/disconnect":
+            disconnects += 1
+            return (200, empty)
+        default:
+            return (404, empty)
+        }
+    }
+}
+
 private final class BrowserBridgeURLProtocol: URLProtocol, @unchecked Sendable {
-    typealias Handler = @Sendable (URLRequest, Data) async -> Data
+    typealias Handler = @Sendable (URLRequest, Data) async -> (Int, Data)
     private static let lock = NSLock()
     nonisolated(unsafe) private static var handler: Handler?
 
@@ -128,12 +200,15 @@ private final class BrowserBridgeURLProtocol: URLProtocol, @unchecked Sendable {
         }
         let requestBody = body
         Task { @Sendable [self, handler, requestBody] in
-            guard let handler, let url = request.url,
-                  let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"]) else {
+            guard let handler, let url = request.url else {
                 client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
                 return
             }
-            let data = await handler(request, requestBody)
+            let (status, data) = await handler(request, requestBody)
+            guard let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: ["Content-Type": "application/json"]) else {
+                client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+                return
+            }
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: data)
             client?.urlProtocolDidFinishLoading(self)

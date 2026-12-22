@@ -402,16 +402,19 @@ final class ComposerNSTextView: NSTextView {
         ) {
             return true
         }
+        // The pasteboard's aggregate types also include synthesized legacy URL formats.
+        let types = pasteboard.pasteboardItems?.flatMap(\.types) ?? pasteboard.types ?? []
         return ChatComposerPasteboard.containsAttachmentType(
-            pasteboard.types?.map(\.rawValue) ?? []
+            types.filter { $0 != ComposerWebsitePaste.titleType }.map(\.rawValue)
         )
     }
 
-    static func shouldEnableAttachmentPaste(
+    static func shouldEnableCustomPaste(
         action: Selector?,
         pasteboard: NSPasteboard
     ) -> Bool {
-        action == #selector(paste(_:)) && pasteboardContainsAttachment(pasteboard)
+        action == #selector(paste(_:))
+            && (pasteboardContainsAttachment(pasteboard) || pasteboard.types?.contains(.URL) == true)
     }
 
     let placeholderLabel = ComposerPlaceholderLabel(labelWithString: "")
@@ -543,25 +546,53 @@ final class ComposerNSTextView: NSTextView {
     }
 
     override func paste(_ sender: Any?) {
-        let pasteboard = NSPasteboard.general
+        if !paste(from: .general) {
+            super.paste(sender)
+        }
+    }
+
+    func paste(from pasteboard: NSPasteboard) -> Bool {
+        guard isEditable else { return false }
         if let data = pasteboard.data(forType: Self.referencePasteboardType),
            let references = try? JSONDecoder().decode([ChatComposerReference].self, from: data),
+           !references.isEmpty,
            let text = pasteboard.string(forType: .string),
            let style = appliedStyle {
             onImportReferences?(references.filter { !$0.isMessageReference })
             let attributed = ComposerReferencePresentation.attributed(text, references: references, style: style)
-            let range = selectedRange()
-            guard shouldChangeText(in: range, replacementString: attributed.string) else { return }
-            textStorage?.replaceCharacters(in: range, with: attributed)
-            setSelectedRange(NSRange(location: range.location + attributed.length, length: 0))
-            didChangeText()
-            return
+            replaceSelection(with: attributed)
+            return true
         }
-        if Self.pasteboardContainsAttachment(.general),
-           onPasteAttachment?() == true {
-            return
+        if Self.pasteboardContainsAttachment(pasteboard) {
+            return onPasteAttachment?() == true
         }
-        super.paste(sender)
+        guard !hasMarkedText(), selectedRanges.count == 1,
+              let style = appliedStyle, let website = ComposerWebsitePaste(pasteboard) else { return false }
+
+        let selection = selectedRange()
+        let projection = ComposerReferenceProjection(attributedString())
+        guard !projection.spans.contains(where: {
+            NSIntersectionRange($0.displayRange, selection).length > 0
+        }) else { return false }
+        let rawSelection = projection.rawRange(selection)
+        let source = projection.rawText as NSString
+        let markdown = website.markdown(selectedText: source.substring(with: rawSelection))
+        let draft = source.replacingCharacters(in: rawSelection, with: markdown)
+        let insertedRange = NSRange(location: rawSelection.location, length: markdown.utf16.count)
+        guard !ComposerReferencePresentation.codeRanges(in: draft).contains(where: {
+            NSIntersectionRange($0, insertedRange).length > 0
+        }) else { return false }
+
+        replaceSelection(with: ComposerReferencePresentation.attributed(markdown, references: [], style: style))
+        return true
+    }
+
+    private func replaceSelection(with attributed: NSAttributedString) {
+        let range = selectedRange()
+        guard shouldChangeText(in: range, replacementString: attributed.string) else { return }
+        textStorage?.replaceCharacters(in: range, with: attributed)
+        setSelectedRange(NSRange(location: range.location + attributed.length, length: 0))
+        didChangeText()
     }
 
     static let referencePasteboardType = NSPasteboard.PasteboardType("team.sloppy.composer-references")
@@ -601,14 +632,14 @@ final class ComposerNSTextView: NSTextView {
     }
 
     override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
-        if Self.shouldEnableAttachmentPaste(action: item.action, pasteboard: .general) {
+        if isEditable, Self.shouldEnableCustomPaste(action: item.action, pasteboard: .general) {
             return true
         }
         return super.validateUserInterfaceItem(item)
     }
 
     override func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        if Self.shouldEnableAttachmentPaste(action: menuItem.action, pasteboard: .general) {
+        if isEditable, Self.shouldEnableCustomPaste(action: menuItem.action, pasteboard: .general) {
             return true
         }
         return super.validateMenuItem(menuItem)

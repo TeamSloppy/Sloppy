@@ -399,7 +399,7 @@ public actor BrowserCDPService {
         self.config = config
         self.workspaceRootURL = workspaceRootURL
         if !config.enabled {
-            await shutdown()
+            closeCDPSessions()
         }
     }
 
@@ -632,6 +632,10 @@ public actor BrowserCDPService {
 
     func shutdown() async {
         await workspaceBridge.shutdown()
+        closeCDPSessions()
+    }
+
+    private func closeCDPSessions() {
         for (_, session) in sessionsByAgentSession {
             if session.process?.isRunning == true {
                 session.process?.terminate()

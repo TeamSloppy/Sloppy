@@ -162,7 +162,8 @@ struct ProvidersOpenAICommand: SloppyGroupCommand {
         subcommands: [
             ProvidersOpenAIStatusCommand.self,
             ProvidersOpenAIConnectCommand.self,
-            ProvidersOpenAIDisconnectCommand.self
+            ProvidersOpenAIDisconnectCommand.self,
+            ProvidersChatGPTPlanCommand.self
         ]
     )
 }

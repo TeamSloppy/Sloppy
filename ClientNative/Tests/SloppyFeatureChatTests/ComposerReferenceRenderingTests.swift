@@ -119,6 +119,18 @@ struct ComposerReferenceRenderingTests {
             try #require(bitmap.representation(using: .png, properties: [:]))
                 .write(to: URL(fileURLWithPath: directory).appendingPathComponent("composer-reference-inserts.png"))
         }
+
+        editor.setSelectedRange(NSRange(location: 0, length: 5))
+        let website = NSPasteboard.withUniqueName()
+        website.setString("https://example.com/guide", forType: .string)
+        #expect(editor.paste(from: website))
+        let linked = "[Check](https://example.com/guide)" + String(raw.dropFirst(5))
+        #expect(model.composerDraft.text == linked)
+        #expect(editor.inlineReferences.count == 5)
+        editor.undoManager?.undo()
+        #expect(model.composerDraft.text == raw)
+        editor.undoManager?.redo()
+        #expect(model.composerDraft.text == linked)
     }
 
     @Test func draftsAndQueuedMessagesKeepTypedDestinations() {

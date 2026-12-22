@@ -1,4 +1,5 @@
 import Foundation
+import Logging
 import SloppyClientCore
 
 /// One connection and page per task, using the task's own Core endpoint and credentials.
@@ -18,6 +19,7 @@ final class WorkspaceBrowserSession {
     private var boundPage: WorkspaceWebViewModel?
     let binding: WorkspaceBrowserBinding
     private let apiClient: SloppyAPIClient
+    private let logger = Logger(label: "sloppy.workspace-browser")
     private var task: Task<Void, Never>?
     private let present: @MainActor () -> Void
     private let devices: WorkspaceDeviceToolRuntime?
@@ -49,21 +51,31 @@ final class WorkspaceBrowserSession {
         viewModel.beginAutomation()
         task = Task { [weak self] in
             guard let self else { return }
-            do {
-                try await apiClient.registerWorkspaceBrowser(binding)
-                while !Task.isCancelled {
-                    let response = try await apiClient.pollWorkspaceBrowser(binding)
-                    for command in response.commands {
-                        try Task.checkCancellation()
-                        let result = await execute(command)
-                        // Delivery failures must never replay a click or form submission.
-                        try await apiClient.completeWorkspaceBrowser(result)
+            var retryDelay = Duration.seconds(1)
+            while !Task.isCancelled {
+                do {
+                    try await apiClient.registerWorkspaceBrowser(binding)
+                    while !Task.isCancelled {
+                        let response = try await apiClient.pollWorkspaceBrowser(binding)
+                        for command in response.commands {
+                            try Task.checkCancellation()
+                            let result = await execute(command)
+                            // Reconnect by polling for new commands, without replaying this action.
+                            try await apiClient.completeWorkspaceBrowser(result)
+                        }
+                        retryDelay = .seconds(1)
+                        try await Task.sleep(for: .seconds(1))
                     }
-                    try await Task.sleep(for: .seconds(1))
+                } catch {
+                    guard !Task.isCancelled else { break }
+                    logger.warning("Workspace browser connection interrupted", metadata: [
+                        "session_id": .string(binding.sessionId),
+                        "error": .string(error.localizedDescription),
+                        "retry_delay": .stringConvertible(retryDelay),
+                    ])
+                    try? await Task.sleep(for: retryDelay)
+                    retryDelay = min(retryDelay * 2, .seconds(15))
                 }
-            } catch is CancellationError {
-            } catch {
-                viewModel.lastError = "Browser connection: \(error.localizedDescription)"
             }
             devices?.stop()
             // Cleanup needs its own uncancelled task after the polling task is stopped.

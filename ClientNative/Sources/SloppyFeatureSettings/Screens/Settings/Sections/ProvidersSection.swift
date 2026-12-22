@@ -44,6 +44,10 @@ struct ProvidersSection: View {
         let ty = theme.typography
 
         return VStack(alignment: .leading, spacing: 24) {
+            if let apiClient {
+                ChatGPTPlanAuthorizationView(apiClient: apiClient)
+            }
+
             SettingsCollectionHeader(
                 title: "Configured providers", count: draft.count,
                 actionTitle: "Add Provider", onAdd: addProvider

@@ -76,6 +76,18 @@ public actor SloppyAPIClient {
         await http.setAuthToken(token)
     }
 
+    public func fetchChatGPTPlanStatus() async throws -> ChatGPTPlanConnectionStatus {
+        try await http.get("/v1/providers/openai/chatgpt/status")
+    }
+
+    public func startChatGPTPlanAuthorization(newAccount: Bool = false) async throws -> ChatGPTPlanAuthorization {
+        try await http.post("/v1/providers/openai/chatgpt/start", body: ["newAccount": newAccount])
+    }
+
+    public func disconnectChatGPTPlan() async throws -> ChatGPTPlanConnectionStatus {
+        try await http.post("/v1/providers/openai/chatgpt/disconnect", body: [String: String]())
+    }
+
     public func fetchCodexAuthorizationStatus() async throws -> CodexAuthorizationStatus {
         try await http.get("/v1/providers/openai/status")
     }

@@ -22,6 +22,8 @@ export function modelPickerProviderTitle(provider: string): string {
       return "OpenAI API";
     case "openai-oauth":
       return "OpenAI Codex";
+    case "openai-chatgpt":
+      return "ChatGPT plan";
     case "opencode":
       return "OpenCode";
     case "openrouter":

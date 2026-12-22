@@ -213,6 +213,7 @@ public actor CoreService {
     var store: any PersistenceStore
     let openAIProviderCatalog: OpenAIProviderCatalogService
     let openAIOAuthService: OpenAIOAuthService
+    let chatGPTPlanOAuthService: ChatGPTPlanOAuthService
     let anthropicOAuthService: AnthropicOAuthService
     let geminiOAuthService: GeminiOAuthService
     let githubAuthService: GitHubAuthService
@@ -465,6 +466,8 @@ public actor CoreService {
         self.workspaceCurrentDirectory = currentDirectory
         let workspaceRootURL = config.resolvedWorkspaceRootURL(currentDirectory: currentDirectory)
         self.openAIOAuthService = OpenAIOAuthService(workspaceRootURL: workspaceRootURL)
+        let chatGPTPlanOAuthService = ChatGPTPlanOAuthService(workspaceRootURL: workspaceRootURL)
+        self.chatGPTPlanOAuthService = chatGPTPlanOAuthService
         self.anthropicOAuthService = AnthropicOAuthService(workspaceRootURL: workspaceRootURL)
         self.geminiOAuthService = GeminiOAuthService(workspaceRootURL: workspaceRootURL)
         self.githubAuthService = GitHubAuthService(workspaceRootURL: workspaceRootURL)
@@ -496,6 +499,7 @@ public actor CoreService {
             oauthAccountId: oauthService.currentAccountId(),
             oauthTokenRefresh: { try await oauthService.ensureValidToken() },
             oauthTokenForceRefresh: { try await oauthService.ensureValidToken(forceRefresh: true) },
+            chatGPTPlan: chatGPTPlanOAuthService,
             anthropicOAuthTokenProvider: { anthropicOAuthService.currentAccessToken() },
             anthropicOAuthTokenRefresh: { try await anthropicOAuthService.ensureValidToken() },
             anthropicSettingsProvider: anthropicSettingsProvider,

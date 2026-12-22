@@ -165,6 +165,11 @@ export function AggregatedModelPicker({
         picker
       )}
 
+      {value.startsWith("openai-chatgpt:") && (
+        <span className="entry-form-hint">
+          Using ChatGPT plan · <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noreferrer">Manage usage</a>
+        </span>
+      )}
       {floating && menuOpen && menuRect
         ? createPortal(renderMenu(menuRect), document.body)
         : null}

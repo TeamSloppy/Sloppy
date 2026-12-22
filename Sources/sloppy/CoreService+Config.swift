@@ -39,6 +39,7 @@ extension CoreService {
             oauthAccountId: oauthSvc.currentAccountId(),
             oauthTokenRefresh: { try await oauthSvc.ensureValidToken() },
             oauthTokenForceRefresh: { try await oauthSvc.ensureValidToken(forceRefresh: true) },
+            chatGPTPlan: chatGPTPlanOAuthService,
             anthropicOAuthTokenProvider: { anthropicOAuthSvc.currentAccessToken() },
             anthropicOAuthTokenRefresh: { try await anthropicOAuthSvc.ensureValidToken() },
             anthropicSettingsProvider: anthropicSettingsProvider,

@@ -28,6 +28,7 @@ public struct OpenAIModelProvider: ModelProvider {
         public var useOpenResponsesLanguageModel: Bool
         public var matchesConfiguredModelsOnly: Bool
         public var preserveToolCallReasoning: Bool
+        public var useChatGPTPlan: Bool
 
         public init(
             apiKey: @escaping @Sendable () -> String,
@@ -42,7 +43,8 @@ public struct OpenAIModelProvider: ModelProvider {
             allowResponsesAPIFallback: Bool = true,
             useOpenResponsesLanguageModel: Bool = false,
             matchesConfiguredModelsOnly: Bool = false,
-            preserveToolCallReasoning: Bool = false
+            preserveToolCallReasoning: Bool = false,
+            useChatGPTPlan: Bool = false
         ) {
             self.apiKey = apiKey
             self.baseURL = baseURL
@@ -57,6 +59,7 @@ public struct OpenAIModelProvider: ModelProvider {
             self.useOpenResponsesLanguageModel = useOpenResponsesLanguageModel
             self.matchesConfiguredModelsOnly = matchesConfiguredModelsOnly
             self.preserveToolCallReasoning = preserveToolCallReasoning
+            self.useChatGPTPlan = useChatGPTPlan
         }
     }
 
@@ -116,8 +119,9 @@ public struct OpenAIModelProvider: ModelProvider {
                                    captureLegacyUsage: Bool = true, promptCacheScope: String? = nil) async throws -> any LanguageModel {
         let resolved = normalizeModelName(modelName)
         let token = settings.apiKey()
-        if settings.useOpenAICodexOAuthPath, isOAuthToken(token) {
+        if settings.useChatGPTPlan || (settings.useOpenAICodexOAuthPath && isOAuthToken(token)) {
             return OpenAIOAuthModel(
+                baseURL: settings.useChatGPTPlan ? settings.baseURL : OpenAIOAuthModel.defaultBaseURL,
                 bearerTokenProvider: settings.apiKey,
                 bearerTokenRefresh: settings.refreshTokenIfNeeded,
                 bearerTokenForceRefresh: settings.refreshTokenAfterInvalidToken,
@@ -128,7 +132,8 @@ public struct OpenAIModelProvider: ModelProvider {
                 tokenUsageCapture: captureLegacyUsage ? _tokenUsageCapture : nil,
                 parallelToolCalls: _parallelToolCalls,
                 promptCacheScope: promptCacheScope,
-                session: sessionOverride ?? settings.session ?? .shared
+                session: sessionOverride ?? settings.session ?? .shared,
+                useChatGPTPlan: settings.useChatGPTPlan
             )
         }
         if settings.useOpenResponsesLanguageModel {

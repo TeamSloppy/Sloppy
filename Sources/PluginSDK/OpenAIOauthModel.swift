@@ -26,6 +26,7 @@ public struct OpenAIOAuthModel: LanguageModel {
     private let modelName: String
     private let accountId: String?
     private let instructions: String
+    private let useChatGPTPlan: Bool
     let reasoningCapture: ReasoningContentCapture?
     let tokenUsageCapture: TokenUsageCapture?
     /// Controls `parallel_tool_calls`; flips to sequential after a batch arrives with unusable arguments.
@@ -63,6 +64,7 @@ public struct OpenAIOAuthModel: LanguageModel {
         self.tokenUsageCapture = tokenUsageCapture
         self.parallelToolCalls = parallelToolCalls
         self.promptCacheScope = nil
+        self.useChatGPTPlan = false
     }
 
     public init(
@@ -77,7 +79,8 @@ public struct OpenAIOAuthModel: LanguageModel {
         tokenUsageCapture: TokenUsageCapture? = nil,
         parallelToolCalls: ParallelToolCallsControl = ParallelToolCallsControl(),
         promptCacheScope: String? = nil,
-        session: URLSession = .shared
+        session: URLSession = .shared,
+        useChatGPTPlan: Bool = false
     ) {
         self.httpSession = session
         self.baseURL = baseURL
@@ -91,6 +94,7 @@ public struct OpenAIOAuthModel: LanguageModel {
         self.tokenUsageCapture = tokenUsageCapture
         self.parallelToolCalls = parallelToolCalls
         self.promptCacheScope = promptCacheScope
+        self.useChatGPTPlan = useChatGPTPlan
     }
 }
 
@@ -401,6 +405,9 @@ private extension OpenAIOAuthModel {
                 errorText += line
             }
             finishedAt = .now
+            if useChatGPTPlan, httpResponse.statusCode == 429 {
+                throw OpenAIError.httpError(429, "ChatGPT plan usage limit reached. Manage usage at https://chatgpt.com/settings/usage.")
+            }
             let error = classifyHTTPError(statusCode: httpResponse.statusCode, body: errorText)
             if retryAfterInvalidToken, case .invalidToken = error, let bearerTokenForceRefresh {
                 try await bearerTokenForceRefresh()
@@ -666,10 +673,23 @@ private extension OpenAIOAuthModel {
         }
         body["input"] = input
         if !tools.isEmpty {
-            body["tools"] = tools
+            if useChatGPTPlan {
+                body["tools"] = [[
+                    "type": "namespace", "name": "sloppy", "description": "Tools provided by Sloppy.",
+                    "tools": tools
+                ]]
+                body["input"] = input.map { item in
+                    guard item["type"] as? String == "function_call", item["namespace"] == nil else { return item }
+                    var namespaced = item
+                    namespaced["namespace"] = "sloppy"
+                    return namespaced
+                }
+            } else {
+                body["tools"] = tools
+            }
             body["parallel_tool_calls"] = parallelToolCalls.isEnabled
         }
-        if let temperature = options.temperature {
+        if !useChatGPTPlan, let temperature = options.temperature {
             body["temperature"] = temperature
         }
         applyReasoningOptions(options, to: &body)
@@ -815,7 +835,7 @@ private extension OpenAIOAuthModel {
     /// repeated requests with an identical prefix are routed independently and almost never hit the cache
     /// (measured: ~0% cached input without, ~99% with).
     var affinityHeaders: [String: String] {
-        guard let promptCacheScope, !promptCacheScope.isEmpty else { return [:] }
+        guard !useChatGPTPlan, let promptCacheScope, !promptCacheScope.isEmpty else { return [:] }
         let conversationID = Self.stableUUIDString(promptCacheScope)
         return ["session_id": conversationID, "conversation_id": conversationID]
     }

@@ -120,3 +120,27 @@ struct OpenAIModelProviderFactory: ModelProviderFactory {
         return title.contains("oauth") || title.contains("deeplink")
     }
 }
+
+struct ChatGPTPlanModelProviderFactory: ModelProviderFactory {
+    func buildProvider(from config: ModelProviderBuildConfig) -> (any ModelProvider)? {
+        guard !config.coreConfig.disableModelInference, let connection = config.chatGPTPlan,
+              connection.currentAccessToken() != nil else { return nil }
+        let models = config.resolvedModels.filter { $0.hasPrefix(ChatGPTPlanOAuthService.modelPrefix) }
+        guard !models.isEmpty else { return nil }
+        let settings = OpenAIModelProvider.Settings(
+            apiKey: { connection.currentAccessToken() ?? "" },
+            baseURL: ChatGPTPlanOAuthService.resource,
+            refreshTokenIfNeeded: { try await connection.ensureValidToken() },
+            modelIdentifierPrefix: ChatGPTPlanOAuthService.modelPrefix,
+            matchesConfiguredModelsOnly: true,
+            useChatGPTPlan: true
+        )
+        return OpenAIModelProvider(
+            id: ChatGPTPlanOAuthService.providerID,
+            supportedModels: models,
+            settings: settings,
+            tools: config.tools,
+            systemInstructions: config.systemInstructions
+        )
+    }
+}

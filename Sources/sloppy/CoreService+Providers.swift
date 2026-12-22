@@ -213,6 +213,7 @@ extension CoreService {
             oauthAccountId: oauthService.currentAccountId(),
             oauthTokenRefresh: { try await oauthService.ensureValidToken() },
             oauthTokenForceRefresh: { try await oauthService.ensureValidToken(forceRefresh: true) },
+            chatGPTPlan: chatGPTPlanOAuthService,
             anthropicOAuthTokenProvider: { anthropicOAuthService.currentAccessToken() },
             anthropicOAuthTokenRefresh: { try await anthropicOAuthService.ensureValidToken() },
             anthropicSettingsProvider: { ClaudeSettingsEnvironment.load(workspaceRootURL: workspaceRootURL) },
@@ -507,6 +508,9 @@ extension CoreService {
         var seen: Set<String> = []
         var options: [ProviderModelOption] = []
 
+        let planModels = Dictionary(ChatGPTPlanOAuthService.models(
+            workspaceRootURL: config.resolvedWorkspaceRootURL(currentDirectory: currentDirectory)
+        ).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let candidates = CoreModelProviderFactory.resolveModelIdentifiers(
             config: config,
             hasOAuthCredentials: hasOAuthCredentials,
@@ -520,8 +524,10 @@ extension CoreService {
                 continue
             }
 
+            if value.hasPrefix(ChatGPTPlanOAuthService.modelPrefix),
+               config.disableModelInference || planModels[value] == nil { continue }
             if seen.insert(value).inserted {
-                let option = Self.providerModelOption(for: value)
+                let option = planModels[value] ?? Self.providerModelOption(for: value)
                 let entry = config.effectiveModels(currentDirectory: currentDirectory).first {
                     CoreModelProviderFactory.resolvedIdentifier(for: $0) == value
                 }
@@ -599,6 +605,9 @@ extension CoreService {
             if !env.isEmpty { return true }
             guard knowsProvider else { return false }
             return openAIHasApiKey(config: config)
+        case ChatGPTPlanOAuthService.providerID:
+            return !config.disableModelInference && ChatGPTPlanOAuthService.models(workspaceRootURL: config.resolvedWorkspaceRootURL())
+                .contains(where: { $0.id == trimmed })
         case "openai-oauth":
             guard knowsProvider else { return false }
             return hasOAuthCredentials || openAIOAuthHasToken(config: config)

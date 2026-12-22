@@ -76,6 +76,37 @@ struct ProvidersAPIRouter: APIRouter {
             return CoreRouter.encodable(status: HTTPStatus.ok, payload: status)
         }
 
+        router.get("/v1/providers/openai/chatgpt/status", metadata: RouteMetadata(summary: "ChatGPT plan status", tags: ["Providers"])) { request in
+            guard await authorizeChatGPTPlan(request) else { return chatGPTPlanDenied() }
+            let status = await service.chatGPTPlanOAuthService.status()
+            return CoreRouter.encodable(status: 200, payload: status)
+        }
+        router.post("/v1/providers/openai/chatgpt/start", metadata: RouteMetadata(summary: "Start Sign in with ChatGPT", tags: ["Providers"])) { request in
+            guard await authorizeChatGPTPlan(request) else { return chatGPTPlanDenied() }
+            do {
+                struct StartRequest: Decodable { let newAccount: Bool? }
+                let newAccount = request.decode(StartRequest.self)?.newAccount ?? false
+                let login = try await service.chatGPTPlanOAuthService.start(newAccount: newAccount) { [service] in
+                    await service.refreshModelProviderAfterCredentialChange()
+                }
+                var response = CoreRouter.encodable(status: 200, payload: login)
+                response.headers["cache-control"] = "no-store"
+                return response
+            } catch {
+                return CoreRouter.json(status: 409, payload: ["error": "chatgpt_sign_in_unavailable", "message": error.localizedDescription])
+            }
+        }
+        router.post("/v1/providers/openai/chatgpt/disconnect", metadata: RouteMetadata(summary: "Disconnect the ChatGPT plan", tags: ["Providers"])) { request in
+            guard await authorizeChatGPTPlan(request) else { return chatGPTPlanDenied() }
+            do {
+                try await service.chatGPTPlanOAuthService.disconnect()
+                await service.refreshModelProviderAfterCredentialChange()
+                return CoreRouter.encodable(status: 200, payload: await service.chatGPTPlanOAuthService.status())
+            } catch {
+                return CoreRouter.json(status: 500, payload: ["error": "chatgpt_disconnect_failed"])
+            }
+        }
+
         router.get("/v1/providers/anthropic/status", metadata: RouteMetadata(summary: "Anthropic status", description: "Returns the current status of the Anthropic provider", tags: ["Providers"])) { _ in
             let status = await service.anthropicProviderStatus()
             return CoreRouter.encodable(status: HTTPStatus.ok, payload: status)
@@ -347,4 +378,22 @@ struct ProvidersAPIRouter: APIRouter {
             return CoreRouter.encodable(status: HTTPStatus.ok, payload: response)
         }
     }
+    private func authorizeChatGPTPlan(_ request: HTTPRequest) async -> Bool {
+        guard CoreLocalClientCredential.isLoopbackAddress(request.remoteAddress) else { return false }
+        if let origin = request.header("origin") {
+            guard let host = URL(string: origin)?.host, ["127.0.0.1", "localhost", "::1", "[::1]"].contains(host) else { return false }
+        }
+        if await service.identityAuthEnabled() {
+            return await CoreRouter.identityActor(for: request, service: service)?.user.role == .admin
+        }
+        return await service.validateDashboardAuthorizationHeader(request.header("authorization"))
+    }
+
+    private func chatGPTPlanDenied() -> CoreRouterResponse {
+        CoreRouter.json(status: 403, payload: [
+            "error": "local_owner_required",
+            "message": "Connect the ChatGPT plan from the computer running Sloppy."
+        ])
+    }
+
 }

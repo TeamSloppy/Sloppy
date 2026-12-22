@@ -3580,3 +3580,35 @@ export async function requestTaskQueue(projectId: string, taskId: string, option
   if (!response.ok || !response.data?.id) throw new Error(formatHttpError(response.status, response.data));
   return response.data;
 }
+
+export type ChatGPTPlanStatus = {
+  phase: "waiting" | "connected" | "disconnected" | "failed";
+  email?: string;
+  models: Array<{ id: string; title: string }>;
+  message?: string;
+};
+
+async function chatGPTPlanRequest<T>(action: "start" | "status" | "disconnect", signal?: AbortSignal, body?: { newAccount: boolean }): Promise<T> {
+  const response = await requestJson<T & { message?: string }>({
+    path: `/v1/providers/openai/chatgpt/${action}`,
+    method: action === "status" ? "GET" : "POST",
+    body,
+    signal
+  });
+  if (!response.ok || !response.data) {
+    throw new Error(response.data?.message || formatHttpError(response.status, response.data));
+  }
+  return response.data;
+}
+
+export function fetchChatGPTPlan(signal?: AbortSignal): Promise<ChatGPTPlanStatus> {
+  return chatGPTPlanRequest("status", signal);
+}
+
+export function startChatGPTPlan(newAccount: boolean): Promise<{ authorizationURL: string }> {
+  return chatGPTPlanRequest("start", undefined, { newAccount });
+}
+
+export function disconnectChatGPTPlan(): Promise<ChatGPTPlanStatus> {
+  return chatGPTPlanRequest("disconnect");
+}

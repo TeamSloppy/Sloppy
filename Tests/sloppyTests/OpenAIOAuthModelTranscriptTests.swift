@@ -290,3 +290,31 @@ func unscopedOAuthModelKeepsModelLevelCacheKeyAndSendsNoAffinityHeaders() {
     #expect(model.affinityHeadersForTesting.isEmpty)
     #expect(model.promptCacheKeyForTesting() == "sloppy-openai-oauth-gpt-6-1-sol")
 }
+
+@Test
+func chatGPTPlanUsesPublicStreamingResponsesAndToolNamespace() async throws {
+    let baseURL = try #require(URL(string: "https://api.openai.com/v1"))
+    let model = OpenAIOAuthModel(
+        baseURL: baseURL, bearerTokenProvider: { "plan-token" }, model: "fixture",
+        promptCacheScope: "session", useChatGPTPlan: true
+    )
+    let bodyData = try model.buildRequestBodyForTesting(
+        transcript: Transcript(entries: []),
+        options: GenerationOptions(temperature: 0.4, maximumResponseTokens: 100),
+        tools: [["type": "function", "name": "lookup"]]
+    )
+    let request = try await model.buildHTTPRequestForTesting(body: bodyData)
+    #expect(request.url?.absoluteString == "https://api.openai.com/v1/responses")
+    #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer plan-token")
+    #expect(request.value(forHTTPHeaderField: "ChatGPT-Account-Id") == nil)
+    #expect(request.value(forHTTPHeaderField: "conversation_id") == nil)
+
+    let body = try #require(JSONSerialization.jsonObject(with: bodyData) as? [String: Any])
+    #expect(body["stream"] as? Bool == true)
+    #expect(body["store"] as? Bool == false)
+    #expect(body["temperature"] == nil)
+    #expect(body["max_output_tokens"] == nil)
+    let namespace = (body["tools"] as? [[String: Any]])?.first
+    #expect(namespace?["type"] as? String == "namespace")
+    #expect((namespace?["tools"] as? [[String: Any]])?.first?["name"] as? String == "lookup")
+}

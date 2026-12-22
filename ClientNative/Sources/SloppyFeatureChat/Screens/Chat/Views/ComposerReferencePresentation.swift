@@ -152,13 +152,19 @@ enum ComposerReferencePresentation {
         }
     }
 
+    static func codeRanges(in raw: String) -> [NSRange] {
+        var codeRanges = ChatComposerCodeFence.ranges(in: raw)
+        if let code = try? NSRegularExpression(pattern: #"\\[^\n]|(`[^`\n]*`)"#) {
+            codeRanges += code.matches(in: raw, range: NSRange(location: 0, length: raw.utf16.count))
+                .map { $0.range(at: 1) }.filter { $0.location != NSNotFound }
+        }
+        return codeRanges
+    }
+
     static func attributed(_ raw: String, references: [ChatComposerReference], style: AppKitComposerTextStyle) -> NSAttributedString {
         let source = raw as NSString
         var matches: [(NSRange, ChatComposerReference)] = []
-        var codeRanges = ChatComposerCodeFence.ranges(in: raw)
-        if let code = try? NSRegularExpression(pattern: #"`[^`\n]*`"#) {
-            codeRanges += code.matches(in: raw, range: NSRange(location: 0, length: source.length)).map(\.range)
-        }
+        let codeRanges = codeRanges(in: raw)
         for reference in references where !reference.rawText.isEmpty {
             if reference.isMessageReference {
                 if let range = reference.range(in: raw) { matches.append((NSRange(range, in: raw), reference)) }
@@ -177,21 +183,25 @@ enum ComposerReferencePresentation {
                 search = NSRange(location: end, length: source.length - end)
             }
         }
-        if let regex = try? NSRegularExpression(pattern: #"\[((?:\\.|[^\]\\])*)\]\((sloppy://session\?[^\s)]+|https?://[^\s)]+)\)"#) {
+        if let regex = try? NSRegularExpression(pattern: #"\[((?:\\.|[^\]\\])*)\]\((sloppy://session\?[^\s)]+|(?i:https?)://[^\s)]+|<(?i:https?)://[^\s<>]+>)\)"#) {
             for match in regex.matches(in: raw, range: NSRange(location: 0, length: source.length)) {
                 guard !matches.contains(where: { $0.0 == match.range }) else { continue }
-                let address = source.substring(with: match.range(at: 2))
+                let destination = source.substring(with: match.range(at: 2))
+                let address = destination.hasPrefix("<") ? String(destination.dropFirst().dropLast()) : destination
                 guard let url = URL(string: address) else { continue }
                 let label = source.substring(with: match.range(at: 1))
                     .replacingOccurrences(of: #"\\(.)"#, with: "$1", options: .regularExpression)
                 let target: ChatComposerReference.Target
+                let title: String
                 if case .session(let agent, let session) = DeepLink.parse(url) {
                     target = .session(agentId: agent, sessionId: session)
-                } else if url.scheme == "https" || url.scheme == "http" {
+                    title = label.hasPrefix("@") ? String(label.dropFirst()) : label
+                } else if let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" {
                     target = .website(url)
+                    title = label
                 } else { continue }
                 matches.append((match.range, .init(rawText: source.substring(with: match.range),
-                    title: label.hasPrefix("@") ? String(label.dropFirst()) : label, target: target)))
+                    title: title, target: target)))
             }
         }
         let result = NSMutableAttributedString(string: "")

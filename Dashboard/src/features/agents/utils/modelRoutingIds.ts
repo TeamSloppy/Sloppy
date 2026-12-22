@@ -2,6 +2,7 @@ const ROUTED_MODEL_PREFIXES = [
   "sloppy:",
   "openai-api:",
   "openai-oauth:",
+  "openai-chatgpt:",
   "openrouter:",
   "kimi:",
   "ollama:",
