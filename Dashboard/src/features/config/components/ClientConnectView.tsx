@@ -30,7 +30,8 @@ export function ClientConnectView({
   onSave,
   onFingerprintDetected
 }: ClientConnectViewProps) {
-  const [showLan, setShowLan] = useState(false);
+  const desktop = Boolean(globalThis.window?.__SLOPPY_CONFIG__?.desktopConnectionManaged);
+  const [showLan, setShowLan] = useState(desktop && !window.__SLOPPY_CONFIG__?.desktopRelay);
   const [pairing, setPairing] = useState<DevicePairingRecord | null>(null);
   const [pairingError, setPairingError] = useState("");
   const [isTokenMode, setIsTokenMode] = useState(false);
@@ -42,6 +43,7 @@ export function ClientConnectView({
 
   const issuePairing = useCallback(async (signal?: AbortSignal) => {
     setIsLoading(true);
+    setCopied(false);
     setPairingError("");
     setPairing(null);
     setIsTokenMode(false);
@@ -117,25 +119,50 @@ export function ClientConnectView({
     }
   }
 
-  function handleCopy() {
+  async function handleCopy() {
     if (!deepLink) return;
-    navigator.clipboard.writeText(deepLink).catch(() => {});
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    try {
+      await navigator.clipboard.writeText(deepLink);
+      setPairingError("");
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch { setPairingError("Could not copy the temporary link. Scan the code or try again."); }
   }
 
   if (!showLan) return <RelayClientConnectView onLan={() => setShowLan(true)} />;
   return (
-    <section className="entry-editor-card">
+    <section className={desktop ? "entry-editor-card desktop-connect-client" : "entry-editor-card"}>
+      {desktop ? <>
+        <p className="placeholder-text">Pair another client with your Sloppy server.</p>
+        <h3>{isTokenMode ? "Connect manually" : "Scan with another Sloppy client"}</h3>
+        {pairing && deepLink && <div className="desktop-pairing">
+          <QRCodeSVG value={deepLink} size={186} bgColor="#ffffff" fgColor="#000000" level="M" marginSize={4}
+            aria-label="One-time pairing code" />
+          <div>
+            <strong>Connect as {pairing.user.name} (@{pairing.user.login})</strong>
+            <p>{connectionLink.serverURL}</p>
+            <p>One scan only. Expires at <time dateTime={pairing.expiresAt}>{new Date(pairing.expiresAt).toLocaleTimeString()}</time>.</p>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={handleCopy}>{copied ? "Copied" : "Copy link"}</button>
+          </div>
+        </div>}
+        {connectionError && <p role="alert">{connectionError}</p>}
+        <div className="desktop-pref-actions">
+          {!isTokenMode && <button type="button" className="btn btn-primary" onClick={() => void issuePairing()} disabled={isLoading}>
+            {isLoading ? "Generating…" : "Generate new QR"}
+          </button>}
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => setShowLan(false)}>Use Console Relay</button>
+        </div>
+      </> : <>
       <h3>Connect Sloppy Client</h3>
       <button type="button" className="btn btn-secondary btn-sm" onClick={() => setShowLan(false)}>Use Console Relay</button>
       <p className="placeholder-text">
         Scan this short-lived QR code with Sloppy Client. The app will connect as the
         Dashboard user shown below; no password is placed in the QR code.
       </p>
+      </>}
 
       <div style={{ display: "flex", gap: 32, flexWrap: "wrap", alignItems: "flex-start", marginTop: 20 }}>
-        <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 12, width: 234 }}>
+        {!desktop && <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 12, width: 234 }}>
           <div style={{
             width: 234,
             height: 234,
@@ -164,16 +191,16 @@ export function ClientConnectView({
           <button type="button" className="btn btn-secondary btn-sm" onClick={() => void issuePairing()} disabled={isLoading || isTokenMode}>
             {isLoading ? "Generating…" : "Generate new QR"}
           </button>
-        </div>
+        </div>}
 
         <div style={{ flex: 1, minWidth: 260, display: "flex", flexDirection: "column", gap: 16 }}>
-          {connectionError ? (
+          {!desktop && connectionError ? (
             <div className="entry-form-hint" role="alert" style={{ color: "var(--danger, #ef5350)" }}>
               {connectionError}
             </div>
           ) : null}
 
-          {connectionLink.serverURL ? (
+          {!desktop && connectionLink.serverURL ? (
             <p className="entry-form-hint" role="status">Client address: <code>{connectionLink.serverURL}</code></p>
           ) : null}
 
@@ -248,11 +275,11 @@ export function ClientConnectView({
 
           <div>
             <button type="button" className="btn btn-primary" onClick={() => void saveAndGenerate()} disabled={isSaving || isLoading}>
-              {isSaving ? "Saving…" : "Save connection settings & generate QR"}
+              {isSaving ? "Saving…" : isTokenMode && desktop ? "Save connection settings" : "Save connection settings & generate QR"}
             </button>
           </div>
 
-          {pairing ? (
+          {!desktop && pairing ? (
             <div>
               <p className="placeholder-text" style={{ marginBottom: 6, fontSize: "0.78rem" }}>Temporary pairing link</p>
               <div style={{
@@ -273,7 +300,7 @@ export function ClientConnectView({
             </div>
           ) : null}
 
-          <div style={{
+          {!desktop && <div style={{
             background: "color-mix(in srgb, var(--warn, #e8a000) 10%, transparent)",
             border: "1px solid color-mix(in srgb, var(--warn, #e8a000) 30%, transparent)",
             padding: "10px 14px",
@@ -283,7 +310,7 @@ export function ClientConnectView({
           }}>
             <strong>One scan, two minutes.</strong> The code is bound to the currently authenticated user and becomes invalid after its first successful use. Generate a new code if it expires.
             {connectionLink.serverURL.startsWith("http:") ? " HTTP is intended only for trusted local development networks." : ""}
-          </div>
+          </div>}
         </div>
       </div>
     </section>

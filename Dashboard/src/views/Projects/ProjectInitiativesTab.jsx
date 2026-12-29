@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   fetchInitiativeActivities,
   createProjectInitiative,
@@ -158,6 +158,9 @@ function ProjectInitiativeCard({
 }
 
 export function ProjectInitiativesTab({ project }) {
+  const desktop = Boolean(globalThis.window?.__SLOPPY_CONFIG__?.desktopConnectionManaged);
+  const editor = useRef(null);
+  const [formError, setFormError] = useState("");
   const projectId = asString(project?.id);
   const [initiatives, setInitiatives] = useState([]);
   const [selectedInitiativeId, setSelectedInitiativeId] = useState("");
@@ -305,23 +308,26 @@ export function ProjectInitiativesTab({ project }) {
     };
   }, [projectId, selectedInitiative?.id]);
 
-  async function handleCreateInitiative() {
+  async function handleCreateInitiative(values) {
     if (!projectId || isCreating) {
       return;
     }
     setIsCreating(true);
     try {
       const created = await createProjectInitiative(projectId, {
-        title: "New initiative",
-        goal: "Describe the goal and refine it from the Dashboard.",
+        title: values?.title || "New initiative",
+        goal: values?.goal || "Describe the goal and refine it from the Dashboard.",
         successMetrics: [],
-        constraints: []
+        constraints: [],
+        metadata: {}
       });
       if (!created) {
+        setFormError("Could not save your initiative. Try again.");
         setStatusText("Failed to create initiative.");
         return;
       }
       const normalized = normalizeInitiative(created, initiatives.length);
+      editor.current?.close();
       setInitiatives((current) => [...current, normalized]);
       setSelectedInitiativeId(normalized.id);
       setStatusText(`Created initiative ${normalized.title}`);
@@ -422,12 +428,36 @@ export function ProjectInitiativesTab({ project }) {
             <h4>Initiatives</h4>
             <p className="placeholder-text">Long-lived goals with explicit phase, execution mode, and decision packets.</p>
           </div>
-          <button type="button" className="project-pane-link" onClick={handleCreateInitiative} disabled={isCreating}>
+          <button type="button" className="project-pane-link" onClick={() => {
+            if (!desktop) return handleCreateInitiative();
+            setFormError("");
+            editor.current.showModal();
+          }} disabled={isCreating}>
             {isCreating ? "Creating..." : "New Initiative"}
           </button>
         </div>
-        <p className="placeholder-text">{statusText}</p>
+        {(!desktop || initiatives.length > 0) && <p className="placeholder-text">{statusText}</p>}
       </section>
+      {desktop && <dialog className="desktop-project-dialog" ref={editor} aria-label="New initiative"
+        onClose={() => editor.current?.querySelector("form")?.reset()}>
+        <form onSubmit={event => {
+          event.preventDefault();
+          const data = new FormData(event.currentTarget);
+          const title = data.get("title").trim();
+          const goal = data.get("goal").trim();
+          if (!title || !goal) { setFormError("Enter a title and a goal."); return; }
+          void handleCreateInitiative({ title, goal });
+        }}>
+          <h2>New initiative</h2>
+          <label>Title<input name="title" autoFocus required /></label>
+          <label>Goal<textarea name="goal" rows={4} required /></label>
+          {formError && <p role="alert">{formError}</p>}
+          <footer>
+            <button type="button" onClick={() => editor.current.close()} disabled={isCreating}>Cancel</button>
+            <button type="submit" className="project-primary" disabled={isCreating}>Create initiative</button>
+          </footer>
+        </form>
+      </dialog>}
 
       {isLoading ? (
         <LoadingSkeleton label="Loading initiatives…" variant="cards" cards={3} />

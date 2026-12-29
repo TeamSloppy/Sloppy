@@ -11,6 +11,14 @@ const ROUTING_MODES = [
 function ChoicePicker({ label, value, options, onChange }) {
   const [open, setOpen] = useState(false);
   const active = options.find((option) => option.value === value) || options[0];
+  if (globalThis.window?.__SLOPPY_CONFIG__?.desktopConnectionManaged && options === ROUTING_MODES) {
+    return <div className="desktop-pref-row">
+      <span>{label}</span>
+      <div role="group" aria-label={label} className="desktop-filter">{options.map(option => <button type="button"
+        key={option.value} title={option.description} aria-pressed={option.value === value}
+        onClick={() => onChange(option.value)}>{option.label}</button>)}</div>
+    </div>;
+  }
   return (
     <label>
       {label}
@@ -120,9 +128,9 @@ export function SemanticDecisionsEditor({
   const profiles = Object.entries(config.modelProfiles || {});
 
   return (
-    <div>
+    <div className={globalThis.window?.__SLOPPY_CONFIG__?.desktopConnectionManaged ? "desktop-semantic" : undefined}>
       <section className="entry-editor-card">
-        <h3>Semantic decisions</h3>
+        {!globalThis.window?.__SLOPPY_CONFIG__?.desktopConnectionManaged && <h3>Semantic decisions</h3>}
         <p className="placeholder-text">
           Choose Jev or Laya for automatic executor selection. Sloppy uses the configured executor model whenever the provider is unavailable, confidence is low, or routing is disabled.
         </p>

@@ -84,6 +84,8 @@
 }
 
 .artifact-document-row {
+  color: var(--text);
+  text-decoration: none;
   display: grid;
   grid-template-columns: 24px minmax(0, 1fr) auto;
   align-items: center;
@@ -92,6 +94,10 @@
   padding: 11px 4px;
   border-bottom: 1px solid var(--line);
 }
+.artifact-document-row:hover { background: var(--surface-2); }
+.artifact-document { font: 15px/1.6 var(--font-ui, system-ui); overflow-wrap: anywhere; }
+.artifact-document pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.artifact-detail-image { width: auto; max-width: 100%; max-height: 70vh; object-fit: contain; align-self: center; }
 
 .artifact-document-row > .material-symbols-rounded {
   color: var(--muted);

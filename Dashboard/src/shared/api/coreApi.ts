@@ -1,3 +1,4 @@
+import { createCoreSocket, type CoreSocket } from "./coreSocket";
 export { createUIPluginsClient, type UIPluginInstallation, type UIPluginPreview, type UIPluginPermission } from "./uiPlugins";
 import type { TextSearchMode, TextSearchResponse, TextSearchDocument } from "./textSearchTypes";
 import type { UsageBreakdown, UsageQuery } from "../../features/usage/usageModel";
@@ -2686,7 +2687,7 @@ export function createCoreApi(): CoreApi {
     },
 
     subscribeAgentSessionStream: (agentId, sessionId, handlers = {}) => {
-      let socket: WebSocket | null = null;
+      let socket: CoreSocket | null = null;
       let reconnectTimer: number | null = null;
       let disposed = false;
 
@@ -2695,7 +2696,7 @@ export function createCoreApi(): CoreApi {
           return;
         }
 
-        socket = new WebSocket(
+        socket = createCoreSocket(
           buildWebSocketURL(`/v1/agents/${encodeURIComponent(agentId)}/sessions/${encodeURIComponent(sessionId)}/ws`)
         );
 
@@ -2751,13 +2752,13 @@ export function createCoreApi(): CoreApi {
     },
 
     subscribeDashboardTerminal: (handlers = {}) => {
-      let socket: WebSocket | null = null;
+      let socket: CoreSocket | null = null;
       let authenticated = false;
       let closedExplicitly = false;
       let auth: DashboardAuthSnapshot | null = null;
       const socketURL = buildWebSocketURL("/v1/dashboard/terminal/ws");
 
-      socket = new WebSocket(socketURL);
+      socket = createCoreSocket(socketURL);
 
       socket.onopen = () => {
         try {

@@ -1,5 +1,6 @@
 import React, { useMemo, useState, useCallback } from "react";
-import { DiffView, DiffModeEnum, DiffFile } from "@git-diff-view/react";
+import { DiffView, DiffModeEnum } from "@git-diff-view/react";
+import { createDiffFileFromPatch } from "../../features/agents/components/workingTreeDiff/parseSourceControlDiff";
 import "@git-diff-view/react/styles/diff-view.css";
 import { ReviewCommentWidget, ReviewCommentBadge } from "./ReviewLineComments";
 
@@ -38,7 +39,7 @@ function parseDiffIntoFiles(rawDiff) {
     files.push({
       oldFileName,
       newFileName,
-      hunks,
+      patch: section,
       additions,
       deletions
     });
@@ -93,15 +94,7 @@ export function ReviewDiffPanel({ rawDiff, hasChanges, branchName, comments, onA
   const diffFile = useMemo(() => {
     if (!activeFile) return null;
     try {
-      const instance = DiffFile.createInstance({
-        oldFile: { fileName: activeFile.oldFileName },
-        newFile: { fileName: activeFile.newFileName },
-        hunks: activeFile.hunks
-      });
-      instance.init();
-      instance.buildSplitDiffLines();
-      instance.buildUnifiedDiffLines();
-      return instance;
+      return createDiffFileFromPatch(activeFile.newFileName, activeFile.patch);
     } catch {
       return null;
     }

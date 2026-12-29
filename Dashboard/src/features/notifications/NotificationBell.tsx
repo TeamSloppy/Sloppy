@@ -143,6 +143,7 @@ export function NotificationBell({
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   const toggle = useCallback(() => setOpen((v) => !v), []);
+  const desktop = Boolean(globalThis.window?.__SLOPPY_CONFIG__?.desktopConnectionManaged);
 
   useEffect(() => {
     if (!open) return;
@@ -157,8 +158,18 @@ export function NotificationBell({
         setOpen(false);
       }
     }
+    function onEscape(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setOpen(false);
+        containerRef.current?.querySelector("button")?.focus();
+      }
+    }
     document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
+    document.addEventListener("keydown", onEscape);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      document.removeEventListener("keydown", onEscape);
+    };
   }, [open]);
 
   const requestBrowserPermission = useCallback(async () => {
@@ -218,7 +229,7 @@ export function NotificationBell({
 
   return (
     <div className="notif-bell-container" ref={containerRef}>
-      <button type="button" className="notif-bell-button" onClick={toggle} aria-label="Notifications" title="Notifications">
+      <button type="button" className="notif-bell-button" onClick={toggle} aria-label="Notifications" title="Notifications" aria-expanded={open}>
         <span className="material-symbols-rounded">notifications</span>
         {unreadCount > 0 && <span className="notif-bell-badge">{unreadCount > 99 ? "99+" : unreadCount}</span>}
         {!isCompact && <span className="notif-bell-label">ALERTS</span>}
@@ -227,9 +238,9 @@ export function NotificationBell({
       {open && (
         <div className="notif-dropdown" ref={dropdownRef}>
           <div className="notif-dropdown-header">
-            <span className="notif-dropdown-title">[NOTIFICATIONS]</span>
+            <span className="notif-dropdown-title">{desktop ? "Notifications" : "[NOTIFICATIONS]"}</span>
             <div className="notif-dropdown-actions">
-              <button
+              {!desktop && <button
                 type="button"
                 className="notif-dropdown-action"
                 onClick={requestBrowserPermission}
@@ -245,15 +256,15 @@ export function NotificationBell({
                 }
               >
                 {browserPermissionLabel}
-              </button>
+              </button>}
               {unreadCount > 0 && (
                 <button type="button" className="notif-dropdown-action" onClick={markAllRead}>
-                  READ ALL
+                  {desktop ? "Mark all read" : "READ ALL"}
                 </button>
               )}
               {notifications.length > 0 && (
                 <button type="button" className="notif-dropdown-action" onClick={clearAll}>
-                  CLEAR
+                  {desktop ? "Clear" : "CLEAR"}
                 </button>
               )}
             </div>
@@ -261,7 +272,7 @@ export function NotificationBell({
 
           <div className="notif-dropdown-list">
             {notifications.length === 0 ? (
-              <div className="notif-dropdown-empty">NO NOTIFICATIONS</div>
+              <div className="notif-dropdown-empty">{desktop ? "No notifications" : "NO NOTIFICATIONS"}</div>
             ) : (
               notifications.map((n) => (
                 <NotificationItem

@@ -64,6 +64,8 @@ export function ApprovalsView() {
 
   return (
     <section className="entry-editor-card">
+      {globalThis.window?.__SLOPPY_CONFIG__?.desktopConnectionManaged &&
+        <p className="placeholder-text">People with access through your connected channels.</p>}
       <div className="approvals-view-header">
         <h3>Channel Access Users</h3>
         <button type="button" className="tg-token-reveal" onClick={load} disabled={loading}>
@@ -73,6 +75,7 @@ export function ApprovalsView() {
 
       <input
         className="settings-search"
+        aria-label="Search channel users"
         style={{ marginBottom: 16 }}
         value={filter}
         onChange={(e) => setFilter(e.target.value)}

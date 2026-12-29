@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChatApprovalModePicker } from "../agents/components/ChatApprovalModePicker";
+import { resolveApiBase } from "../../shared/api/httpClient";
 
 type Choice = { id: string; label: string; icon: string };
 
@@ -74,8 +75,18 @@ export function WorkComposerControls({
     const dismiss = (event: PointerEvent) => {
       if (!root.current?.contains(event.target as Node)) setOpen(false);
     };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented && !root.current?.contains(event.target as Node)) {
+        setOpen(false);
+        trigger.current?.focus();
+      }
+    };
     document.addEventListener("pointerdown", dismiss);
-    return () => document.removeEventListener("pointerdown", dismiss);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("keydown", escape);
+    };
   }, [open]);
 
   function choose(action: () => void) {
@@ -118,10 +129,20 @@ export function WorkComposerControls({
         {extraOptions ? <div className="work-composer-menu-group work-composer-extra-options">{extraOptions}</div> : null}
       </div> : null}
     </div>
+    <div className="work-composer-meta">
+    {window.sloppyDesktop && <button type="button" className="desktop-composer-server"
+      title={window.__SLOPPY_CONFIG__?.desktopInstance || resolveApiBase()} aria-label="Change server"
+      onClick={window.__SLOPPY_CONFIG__?.desktopRelay ? window.sloppyDesktop.openConsole : window.sloppyDesktop.chooseServer}>
+      <span className="material-symbols-rounded" aria-hidden="true">computer</span>
+      <span>{window.__SLOPPY_CONFIG__?.desktopInstance || new URL(resolveApiBase()).hostname}</span>
+      <span className="material-symbols-rounded" aria-hidden="true">expand_more</span>
+    </button>}
     <ChatApprovalModePicker mode={approvalPolicy.mode} busy={approvalPolicy.busy} disabled={stopping}
+      align={window.sloppyDesktop ? "start" : "end"}
       error={approvalPolicy.error} unavailable={!approvalPolicy.known} onSelect={(value) => void approvalPolicy.select(value)} onRetry={approvalPolicy.retry} />
     <div className="work-composer-model">{modelPicker}<span className="material-symbols-rounded work-model-chevron" aria-hidden="true">expand_more</span></div>
     {contextIndicator}
+    </div>
     {busy && action !== "stop" ? <button type="button" className="work-composer-action recording"
       aria-label="Stop" title="Stop" onClick={onStop}>
       <span className="material-symbols-rounded" aria-hidden="true">stop</span>

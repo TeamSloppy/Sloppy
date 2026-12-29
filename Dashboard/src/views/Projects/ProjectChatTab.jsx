@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fetchAgents } from "../../api";
 import { AgentChatTab } from "../../features/agents/components/AgentChatTab";
+import { WorkPicker } from "../../features/work/WorkPicker";
 
 const PROJECT_CHAT_LAST_AGENT_STORAGE_PREFIX = "sloppy.projectChat.lastAgent:";
 
@@ -58,6 +59,8 @@ function projectInitials(name, id) {
 
 export function ProjectChatTab({
   project,
+  desktop = false,
+  desktopContext = null,
   chatAgentId = null,
   chatSessionId = null,
   onChatRouteChange = null
@@ -69,8 +72,11 @@ export function ProjectChatTab({
   const [localAgentId, setLocalAgentId] = useState("");
   const [localSessionId, setLocalSessionId] = useState("");
   const agentSearchRef = useRef(null);
-
-  const activeAgentId = normalizeId(chatAgentId) || localAgentId;
+  const preferred = useMemo(() => {
+    const stored = desktop ? readStoredAgentIdForProject(projectId) : null;
+    return agents.find((agent) => agent.id === stored) || agents[0];
+  }, [agents, desktop, projectId]);
+  const activeAgentId = normalizeId(chatAgentId) || localAgentId || (desktop ? preferred?.id : "");
   const activeSessionId = activeAgentId === normalizeId(chatAgentId)
     ? normalizeId(chatSessionId)
     : localSessionId;
@@ -137,24 +143,22 @@ export function ProjectChatTab({
   }, [activeAgentId, projectId]);
 
   useEffect(() => {
-    if (!projectId || agents.length === 0 || activeAgentId) {
+    if (desktop || !projectId || agents.length === 0 || activeAgentId) {
       return;
     }
     const stored = readStoredAgentIdForProject(projectId);
-    if (!stored || !agents.some((agent) => agent.id === stored)) {
-      return;
-    }
-    updateProjectChatRoute(stored, null);
-  }, [activeAgentId, agents, projectId, updateProjectChatRoute]);
+    const preferred = agents.find((agent) => agent.id === stored);
+    if (preferred) updateProjectChatRoute(preferred.id, null);
+  }, [activeAgentId, agents, projectId, desktop, updateProjectChatRoute]);
 
   const onActiveSessionIdChange = useCallback(
     (sessionId) => {
-      if (!activeAgentId) {
+      if (!activeAgentId || (desktop && !sessionId)) {
         return;
       }
       updateProjectChatRoute(activeAgentId, sessionId);
     },
-    [activeAgentId, updateProjectChatRoute]
+    [desktop, activeAgentId, updateProjectChatRoute]
   );
 
   const filteredAgents = useMemo(() => {
@@ -173,8 +177,8 @@ export function ProjectChatTab({
   }
 
   return (
-    <section className="project-tab-layout project-chats-shell" data-testid="project-chats-view">
-      <header className="project-chats-head">
+    <section className={`project-tab-layout project-chats-shell${desktop ? " work-shell desktop-project-chat" : ""}`} data-testid="project-chats-view">
+      {!desktop && <header className="project-chats-head">
         <div className="project-chats-title-row">
           <span className="project-chats-avatar" aria-hidden="true">
             {projectInitials(project?.name, projectId)}
@@ -231,7 +235,7 @@ export function ProjectChatTab({
             ) : null}
           </div>
         </label>
-      </header>
+      </header>}
 
       {activeAgentId ? (
         <AgentChatTab
@@ -239,11 +243,21 @@ export function ProjectChatTab({
           agentId={activeAgentId}
           initialSessionId={activeSessionId || null}
           projectId={projectId}
+          desktopWorkspaceName={desktop ? normalizeId(project?.name) || projectId : undefined}
+          desktopContext={desktopContext}
+          desktopAgentName={desktop ? agents.find((agent) => agent.id === activeAgentId)?.displayName || activeAgentId : undefined}
+          startBlank={desktop && !activeSessionId}
+          layout={desktop ? "work" : "default"}
+          showSessionSidebar={!desktop}
+          lockPageScroll={!desktop}
+          composerExtras={desktop ? <WorkPicker label="Agent" value={activeAgentId}
+            options={agents.map((agent) => ({ id: agent.id, label: agent.displayName }))}
+            onChange={(id) => updateProjectChatRoute(id, null)} /> : null}
           onActiveSessionIdChange={onActiveSessionIdChange}
           modeStorageScope={`project-chat:${projectId}:${activeAgentId}`}
         />
       ) : (
-        <p className="app-status-text">Choose an agent to load sessions and chat.</p>
+        <p className="app-status-text">{desktop ? "Create an agent in Agents to start chatting." : "Choose an agent to load sessions and chat."}</p>
       )}
     </section>
   );

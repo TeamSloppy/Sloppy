@@ -6,12 +6,13 @@ export interface WorkChat {
   title: string;
 }
 
-export type WorkPanel = "files" | "kanban" | "review";
+export type WorkPanel = "files" | "kanban" | "review" | "side-chat" | "devices";
 export interface WorkState {
   projectId: string | null;
   agentId: string | null;
   tabs: WorkChat[];
   activeKey: string | null;
+  showDesktopTabs?: boolean;
   panel: WorkPanel | null;
   terminalOpen: boolean;
 }
@@ -42,7 +43,9 @@ export function readWorkState(): WorkState {
       projectId: active ? active.projectId : (typeof value.projectId === "string" ? value.projectId : null),
       agentId: typeof value.agentId === "string" ? value.agentId : null,
       tabs, activeKey,
-      panel: ["files", "kanban", "review"].includes(value.panel) ? value.panel : null,
+      showDesktopTabs: value.showDesktopTabs === true,
+      panel: (["files", "kanban", "review"].includes(value.panel) ||
+        (globalThis.window?.__SLOPPY_CONFIG__?.desktopConnectionManaged && ["side-chat", "devices"].includes(value.panel))) ? value.panel : null,
       terminalOpen: value.terminalOpen === true
     };
   } catch {

@@ -3,7 +3,8 @@ import { CHAT_APPROVAL_MODES } from "../model/useChatApprovalPolicy";
 import type { SessionApprovalMode } from "../../../shared/api/coreApi";
 import "./chatApprovalMode.css";
 
-export function ChatApprovalModePicker({ mode, busy, disabled, error, unavailable, onSelect, onRetry }: {
+export function ChatApprovalModePicker({ mode, busy, disabled, error, unavailable, onSelect, onRetry, align = "end" }: {
+  align?: "start" | "end";
   mode: SessionApprovalMode;
   busy: boolean;
   disabled: boolean;
@@ -24,7 +25,8 @@ export function ChatApprovalModePicker({ mode, busy, disabled, error, unavailabl
       const bounds = button.current?.getBoundingClientRect();
       if (!bounds) return;
       const width = Math.min(320, window.innerWidth - 32);
-      setPosition({ left: Math.max(16, Math.min(bounds.right - width, window.innerWidth - width - 16)), bottom: window.innerHeight - bounds.top + 8 });
+      const anchor = align === "start" ? bounds.left : bounds.right - width;
+      setPosition({ left: Math.max(16, Math.min(anchor, window.innerWidth - width - 16)), bottom: window.innerHeight - bounds.top + 8 });
     }
     reposition();
     window.addEventListener("resize", reposition);
@@ -33,7 +35,7 @@ export function ChatApprovalModePicker({ mode, busy, disabled, error, unavailabl
       window.removeEventListener("resize", reposition);
       window.removeEventListener("scroll", reposition, true);
     };
-  }, [open]);
+  }, [open, align]);
 
   useEffect(() => {
     if (!open) return;

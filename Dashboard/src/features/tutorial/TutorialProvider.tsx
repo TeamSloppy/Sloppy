@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
-import { PROJECT_TUTORIAL_STORAGE_KEY, tutorialSteps, type TutorialStep } from "./tutorialSteps";
+import { PROJECT_TUTORIAL_STORAGE_KEY, tutorialSteps as dashboardSteps, desktopTutorialSteps, type TutorialStep } from "./tutorialSteps";
 
 interface TutorialStoredState {
   completed?: boolean;
@@ -43,6 +43,7 @@ function writeStoredState(next: TutorialStoredState) {
 }
 
 export function TutorialProvider({ children }: { children: React.ReactNode }) {
+  const tutorialSteps = globalThis.window?.__SLOPPY_CONFIG__?.desktopConnectionManaged ? desktopTutorialSteps : dashboardSteps;
   const [storedState, setStoredState] = useState<TutorialStoredState>(() => readStoredState());
   const [activeStepIndex, setActiveStepIndex] = useState(-1);
 
@@ -85,7 +86,7 @@ export function TutorialProvider({ children }: { children: React.ReactNode }) {
       }
       return current + 1;
     });
-  }, []);
+  }, [tutorialSteps]);
 
   const previousStep = useCallback(() => {
     setActiveStepIndex((current) => Math.max(0, current - 1));
@@ -115,6 +116,7 @@ export function TutorialProvider({ children }: { children: React.ReactNode }) {
     skipTutorial,
     finishTutorial
   }), [
+    tutorialSteps,
     activeStepIndex,
     finishTutorial,
     isActive,

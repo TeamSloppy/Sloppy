@@ -474,6 +474,8 @@ function isTypingTarget(target: EventTarget | null) {
 }
 
 export function ProjectWorkflowsTab({ project, selectedTask, routeWorkflowId = null, routeWorkflowRunId = null }: ProjectWorkflowsTabProps) {
+  const desktop = Boolean(globalThis.window?.__SLOPPY_CONFIG__?.desktopConnectionManaged);
+  const [stepsOpen, setStepsOpen] = useState(false);
   const arrowMarkerId = `workflow-arrow-${useId().replace(/:/g, "")}`;
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const draftRef = useRef<AnyRecord | null>(null);
@@ -1175,6 +1177,10 @@ export function ProjectWorkflowsTab({ project, selectedTask, routeWorkflowId = n
           {draft ? <span className="project-workflows-version">v{draft.version}</span> : null}
         </div>
         <div className="project-workflows-actions">
+          {desktop && <div role="group" aria-label="Workflow layout" className="desktop-workflow-layout">
+            <button type="button" aria-pressed={!stepsOpen} onClick={() => setStepsOpen(false)}>Graph</button>
+            <button type="button" aria-pressed={stepsOpen} onClick={() => setStepsOpen(true)}>Steps</button>
+          </div>}
           <button type="button" className="agents-secondary-button project-workflows-history" onClick={() => { setInspectorTab("activity"); setInspectorOpen(true); setLibraryPanel(null); }}>
             <span className="material-symbols-rounded" aria-hidden="true">history</span>
             Activity{actions.length > 0 ? <span className="project-workflows-action-count">{actions.length}</span> : null}
@@ -1234,7 +1240,19 @@ export function ProjectWorkflowsTab({ project, selectedTask, routeWorkflowId = n
           </> : null}
         </aside>
 
-        <section className="project-workflows-board-pane" aria-label="Workflow board" style={canvasViewportStyle}>
+        {stepsOpen && <section className="desktop-workflow-steps" aria-label="Workflow steps">
+          {(draft?.nodes || []).map((node: AnyRecord, index: number) => <button key={node.id} type="button"
+            aria-pressed={node.id === selectedNodeId} onClick={() => {
+              setSelectedNodeId(node.id);
+              setSelectedEdgeId(null);
+              inspectSelection();
+            }}>
+            <span>{index + 1}</span><strong>{node.title || node.name || node.id}</strong>
+            <small>{formatStatus(node.type)}</small>
+          </button>)}
+          <button type="button" onClick={() => { setLibraryPanel("blocks"); setInspectorOpen(false); }} disabled={!draft}>＋ Add step</button>
+        </section>}
+        <section className="project-workflows-board-pane" aria-label="Workflow board" hidden={stepsOpen} style={canvasViewportStyle}>
           <div
             className={`project-workflows-board-scroller ${panState ? "is-panning" : ""}`}
             ref={scrollerRef}
@@ -1392,7 +1410,11 @@ export function ProjectWorkflowsTab({ project, selectedTask, routeWorkflowId = n
               ) : (
                 <div className="project-workflows-empty-canvas">
                   <span className="material-symbols-rounded">account_tree</span>
-                  <p>Create a workflow to begin.</p>
+                  {desktop ? <>
+                    <h2>No workflows yet</h2>
+                    <p>Workflows created for this project will appear here.</p>
+                    <button type="button" disabled={isBusy} onClick={createBlankWorkflow}>New workflow</button>
+                  </> : <p>Create a workflow to begin.</p>}
                 </div>
               )}
             </div>

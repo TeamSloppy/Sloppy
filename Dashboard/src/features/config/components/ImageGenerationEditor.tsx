@@ -72,6 +72,7 @@ export function ImageGenerationEditor({ draftConfig, status, mutateDraft, openPr
             onKeyDown={(event) => {
               if (!event.currentTarget.open) return;
               if (event.key === "Escape") {
+                event.preventDefault();
                 event.currentTarget.open = false;
                 event.currentTarget.querySelector("summary")?.focus();
                 event.stopPropagation();

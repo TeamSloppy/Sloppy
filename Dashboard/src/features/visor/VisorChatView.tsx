@@ -147,6 +147,7 @@ export function VisorChatView() {
           <textarea
             ref={inputRef}
             className="visor-chat-textarea"
+            aria-label="Message Visor"
             placeholder="Ask Visor..."
             value={inputText}
             onChange={handleInputChange}
@@ -158,6 +159,7 @@ export function VisorChatView() {
             <button
               type="submit"
               className="agent-chat-icon-button agent-chat-send-button"
+              aria-label="Send to Visor"
               disabled={isSending || !inputText.trim()}
             >
               <span className="material-symbols-rounded" aria-hidden="true">arrow_upward</span>

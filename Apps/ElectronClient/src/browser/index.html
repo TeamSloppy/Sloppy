@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sloppy · Browse</title>
+  <link rel="stylesheet" href="/browser.css">
+  <script type="module" src="/browser.js"></script>
+</head>
+<body>
+  <aside aria-label="Browser sidebar">
+    <form id="quick"><span class="icon" aria-hidden="true">search</span>
+      <input type="text" aria-label="Search or enter an address" placeholder="Search…" autocomplete="off" spellcheck="false">
+    </form>
+    <button id="home"><span class="icon" aria-hidden="true">home</span>Home</button>
+    <h2>Favorites<button id="favorite" class="icon" aria-label="Pin current page" title="Pin current page">add</button></h2>
+    <div id="pins"></div>
+    <h2>Tabs<button id="new" class="icon" aria-label="New tab" title="New tab">add</button></h2>
+    <div id="tabs"></div>
+    <footer><button id="browse" class="icon" aria-label="Browse" title="Browse">language</button>
+      <button id="time" class="icon" aria-label="Time &amp; Focus" title="Time &amp; Focus">timer</button>
+      <button id="tasks" class="icon" aria-label="Tasks" title="Tasks">checklist</button>
+      <button id="notes" class="icon" aria-label="Notes" title="Notes">note</button>
+      <button id="history" class="icon" aria-label="History" title="Library and settings">more_horiz</button>
+    </footer>
+  </aside>
+  <main>
+    <header>
+      <div class="pill">
+        <button id="work" class="icon" aria-label="Work" title="Work">work_outline</button>
+        <button id="globe" class="icon" aria-label="Browse" title="Browse" aria-current="true">language</button>
+      </div>
+      <button id="sidebar" class="icon" aria-label="Toggle browser sidebar" title="Toggle sidebar">left_panel_open</button>
+      <div class="pill">
+        <button id="back" class="icon" aria-label="Back">chevron_left</button>
+        <button id="forward" class="icon" aria-label="Forward">chevron_right</button>
+      </div>
+      <span class="pill title" id="heading">Browse</span>
+      <form class="pill" id="address" hidden>
+        <span class="icon" id="security" aria-hidden="true">public</span>
+        <input aria-label="Address" type="text" autocomplete="off" spellcheck="false">
+        <button id="refresh" type="button" class="icon" aria-label="Reload">refresh</button>
+      </form>
+      <div class="page-actions">
+        <button class="icon" id="split" aria-label="Split view" title="Split view" hidden>vertical_split</button>
+        <button class="icon" id="annotate" aria-label="Annotate page" title="Annotate page" hidden>draw</button>
+        <button class="icon" id="settings" aria-label="Site settings" title="Site settings" hidden>tune</button>
+        <button class="pill" id="assistant"><span class="icon" aria-hidden="true">support_agent</span>Assistant</button>
+      </div>
+    </header>
+    <section id="start">
+      <canvas id="background" aria-hidden="true"></canvas>
+      <div class="welcome">
+        <h1>Where to next?</h1>
+        <form id="search">
+          <input type="text" aria-label="Web search" placeholder="Search or enter an address…" autocomplete="off" spellcheck="false">
+          <button class="icon" aria-label="Go">arrow_upward</button>
+        </form>
+        <h2>Frequently visited</h2>
+        <div id="frequent"></div>
+      </div>
+    </section>
+    <section id="library" hidden>
+      <h1>Library</h1>
+      <nav id="categories">
+        <button id="visits-tab">History</button><button id="favorites-tab">Favorites</button>
+        <button id="downloads-tab">Downloads</button><button id="extensions-tab">Extensions</button>
+      </nav>
+      <input id="filter" type="search" placeholder="Search library" aria-label="Search library">
+      <div id="visits"></div>
+      <div id="bookmarks" hidden></div>
+      <div id="downloads" hidden></div>
+      <div id="extensions" hidden>
+        <h2>Web extensions</h2>
+        <p>Load a compatible unpacked Chromium extension for this session. Extensions stay in Browse.</p>
+        <button id="add-extension" class="primary">Add extension…</button>
+        <div id="extension-list"></div>
+      </div>
+    </section>
+    <section id="organizer" hidden>
+      <div hidden id="notes-view">
+        <h1>Notes</h1>
+        <form id="new-note">
+          <textarea placeholder="Write a note…" aria-label="Note" required></textarea>
+          <button type="submit" class="primary">Save note</button>
+        </form>
+        <div id="note-list"></div>
+      </div>
+      <div hidden id="tasks-view">
+        <h1>Tasks</h1>
+        <form id="new-task">
+          <input type="text" placeholder="New task" aria-label="New task" required>
+          <button type="submit" class="primary">Add</button>
+        </form>
+        <div id="tasks-list"></div>
+      </div>
+      <div hidden id="time-view">
+        <h1>Time &amp; Focus</h1>
+        <p>Time in the active browser tab on this device.</p>
+        <div id="durations"></div>
+      </div>
+      <div hidden id="site-view">
+        <h1>Site settings</h1>
+        <h2 id="site-host"></h2>
+        <p id="site-transport"></p>
+        <p>Camera, microphone and location requests are blocked.</p>
+        <div class="row"><label for="zoom-level">Page zoom</label><input id="zoom-level" type="range" min="50" max="200" step="10"><output id="zoom-percent"></output></div>
+        <button id="forget-site">Clear site data…</button>
+      </div>
+      <div hidden id="annotate-view">
+        <h1>Annotate page</h1>
+        <canvas id="page-image"></canvas>
+        <div class="row"><button id="reset-annotation">Reset</button><button id="save-annotation" class="primary">Save to notes</button></div>
+      </div>
+      <div hidden id="assistant-view">
+        <h1>Assistant</h1>
+        <p id="context"></p>
+        <form id="question">
+          <textarea aria-label="Message an agent" placeholder="Message an agent…" required></textarea>
+          <button class="primary" type="submit">Continue in Work</button>
+        </form>
+        <p>Review your draft before sending it. Page contents are not shared.</p>
+      </div>
+      <button id="return">← Back to Browse</button>
+    </section>
+    <p id="error" role="alert"></p>
+  </main>
+</body>
+</html>

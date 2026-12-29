@@ -42,6 +42,7 @@ interface UIEditorProps {
 }
 
 export function UIEditor({ draftConfig, mutateDraft }: UIEditorProps) {
+  const desktop = Boolean(globalThis.window?.__SLOPPY_CONFIG__?.desktopConnectionManaged);
   const [selectedTheme, setSelectedTheme] = useState<DashboardThemeId>(loadDashboardTheme);
   const [accentColor, setAccentColor] = useState(() => resolveDashboardAccent(loadDashboardTheme()));
   const [hexInput, setHexInput] = useState(() => resolveDashboardAccent(loadDashboardTheme()));
@@ -135,12 +136,14 @@ export function UIEditor({ draftConfig, mutateDraft }: UIEditorProps) {
 
   return (
     <section className="entry-editor-card">
-      <h3>Appearance</h3>
+      <h3>{desktop ? "Interface" : "Appearance"}</h3>
       <p className="placeholder-text">
-        Choose a visual theme and accent color. Appearance settings are saved locally in this browser.
+        {desktop ? "Change your accent color and interface size in General."
+          : "Choose a visual theme and accent color. Appearance settings are saved locally in this browser."}
       </p>
 
       <div className="entry-form-grid">
+        {!desktop && <>
         <div className="ui-theme-section">
           <span className="ui-field-label" id="dashboard-theme-label">Theme</span>
           <div className="ui-theme-grid" role="radiogroup" aria-labelledby="dashboard-theme-label">
@@ -222,6 +225,7 @@ export function UIEditor({ draftConfig, mutateDraft }: UIEditorProps) {
             Reset to Default
           </button>
         </div>
+        </>}
 
         <div style={{ gridColumn: "1 / -1", marginTop: "20px" }}>
           <span style={{ fontSize: "0.85rem", color: "var(--muted)", display: "block", marginBottom: "8px" }}>

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   fetchActorsBoard,
   fetchChannelState,
@@ -67,6 +68,8 @@ import { ProjectFilesTab } from "./Projects/ProjectFilesTab";
 import { ProjectAnalyticsTab } from "./Projects/ProjectAnalyticsTab";
 import { ProjectWorkflowsTab } from "./Projects/ProjectWorkflowsTab";
 import { ProjectWorkspacesTab } from "./Projects/ProjectWorkspacesTab";
+import { WorkspacesView } from "../features/workspaces/WorkspacesView";
+import { DesktopAutomations } from "../features/desktop/DesktopAutomations";
 import { ProjectInitiativesTab } from "./Projects/ProjectInitiativesTab";
 import { WorkspaceDirectoriesEditor } from "./Projects/WorkspaceDirectoriesEditor";
 
@@ -1139,6 +1142,10 @@ function ProjectTabPlaceholder({ title, text }) {
 
 export function ProjectsView({
   embedded = false,
+  desktop = false,
+  desktopNavigationHost = null,
+  desktopContext = null,
+  desktopCoreApi = null,
   channelState,
   workers,
   bulletins = [],
@@ -1168,6 +1175,8 @@ export function ProjectsView({
   const [sideTask, setSideTask] = useState(null);
   const [editDraft, setEditDraft] = useState(emptyTaskDraft);
   const [projectNameDraft, setProjectNameDraft] = useState("");
+  const [canvasId, setCanvasId] = useState(null);
+  useEffect(() => { setCanvasId(null); }, [routeProjectId, routeProjectTab]);
   const [createModalActors, setCreateModalActors] = useState([]);
   const [createModalTeams, setCreateModalTeams] = useState([]);
   const [creatingTask, setCreatingTask] = useState(false);
@@ -1190,6 +1199,7 @@ export function ProjectsView({
       });
   }, [projects]);
   const archivedProjects = useMemo(() => projects.filter((p) => p.isArchived), [projects]);
+  const projectRevisions = useRef(new Map());
 
   const selectedProject = useMemo(() => {
     if (routeProjectId) {
@@ -1208,6 +1218,15 @@ export function ProjectsView({
   );
 
   useKanbanSocket(liveUpdatesProjectId, (event) => {
+    if (event.type === "project_updated") {
+      // Replacing every project with summaries here used to discard task data
+      // and could undo a later archive or favorite change in the list.
+      const version = projectRevisions.current.get(event.projectId);
+      void fetchProjectRequest(event.projectId).then((project) => {
+        if (project && version === projectRevisions.current.get(event.projectId)) replaceProjectInState(project);
+      }).catch(() => setStatusText("Could not refresh the project."));
+      return;
+    }
     setProjects((prev) => {
       const projectIndex = prev.findIndex((p) => p.id === event.projectId);
       if (projectIndex === -1) {
@@ -1248,11 +1267,6 @@ export function ProjectsView({
             }
           }
           break;
-        case "project_updated":
-          // For project updates, we might need a full re-fetch or just update meta
-          // Re-fetching specific project is safer
-          loadProjects();
-          return prev;
       }
 
       project.tasks = tasks;
@@ -1265,8 +1279,8 @@ export function ProjectsView({
       return "overview";
     }
     const candidate = String(routeProjectTab || "").trim().toLowerCase();
-    return PROJECT_TAB_SET.has(candidate) ? candidate : "overview";
-  }, [selectedProject, routeProjectTab]);
+    return PROJECT_TAB_SET.has(candidate) || candidate === "review" || (desktop && candidate === "automation") ? candidate : "overview";
+  }, [selectedProject, routeProjectTab, desktop]);
   const selectedTask = useMemo(() => {
     if (!selectedProject || selectedTab !== "tasks") {
       return null;
@@ -1380,9 +1394,10 @@ export function ProjectsView({
     }
 
     let isCancelled = false;
+    const version = projectRevisions.current.get(projectId);
     fetchProjectRequest(projectId)
       .then((project) => {
-        if (!isCancelled && project) {
+        if (!isCancelled && project && version === projectRevisions.current.get(projectId)) {
           replaceProjectInState(project);
         }
       })
@@ -1605,6 +1620,7 @@ export function ProjectsView({
     }
 
     const normalized = normalizeProject(rawProject);
+    if (syncSidebar) projectRevisions.current.set(normalized.id, (projectRevisions.current.get(normalized.id) || 0) + 1);
     setProjects((previous) => {
       const withoutCurrent = previous.filter((project) => project.id !== normalized.id);
       return [...withoutCurrent, normalized].sort((left, right) =>
@@ -1641,6 +1657,10 @@ export function ProjectsView({
 
   function openTaskSideView(task) {
     if (!selectedProject || !task) {
+      return;
+    }
+    if (desktop) {
+      openTaskDetails(task);
       return;
     }
     const taskReference = String(task.id || "").trim();
@@ -2297,6 +2317,9 @@ export function ProjectsView({
   }
 
   function renderProjectTab(project) {
+    if (desktop && selectedTab === "automation") {
+      return <DesktopAutomations key={project.id} project={project} openWorkflows={() => openProject(project.id, "workflows")} />;
+    }
     if (selectedTab === "review") {
       return (
         <TaskReviewView
@@ -2329,7 +2352,10 @@ export function ProjectsView({
     if (selectedTab === "chat") {
       return (
         <ProjectChatTab
+          key={project.id}
           project={project}
+          desktop={desktop}
+          desktopContext={desktopContext}
           chatAgentId={routeProjectChatAgentId}
           chatSessionId={routeProjectChatSessionId}
           onChatRouteChange={(agentId, sessionId) => {
@@ -2344,6 +2370,10 @@ export function ProjectsView({
     }
 
     if (selectedTab === "workspaces") {
+      if (desktop && desktopCoreApi) {
+        return <WorkspacesView key={project.id} coreApi={desktopCoreApi} fixedProject={project}
+          workspaceId={canvasId} onWorkspaceRouteChange={setCanvasId} />;
+      }
       return <ProjectWorkspacesTab project={project} />;
     }
 
@@ -2354,6 +2384,7 @@ export function ProjectsView({
     if (selectedTab === "tasks") {
       return (
         <ProjectTasksTab
+          desktop={desktop}
           project={project}
           onUpdateProject={async (payload) => {
             const updated = await updateProjectRequest(project.id, payload);
@@ -2450,20 +2481,39 @@ export function ProjectsView({
 
   function renderProjectDetails(project) {
     const isReviewMode = selectedTab === "review";
+    const tabs = PROJECT_TABS.filter((tab) => tab.id !== "review");
+    const desktopSections = [
+      { id: "tasks", title: "Kanban", icon: "view_kanban" },
+      { id: "workflows", title: "Workflows", icon: "account_tree" },
+      { id: "workspaces", title: "Canvases", icon: "grid_view" },
+      { id: "automation", title: "Automation", icon: "settings_suggest" },
+      { id: "chat", title: "Chats", icon: "chat_bubble_outline" }
+    ];
+    function tabButton(tab) {
+      return <button key={tab.id} type="button" className={`agent-tab ${selectedTab === tab.id ? "active" : ""}`}
+        aria-current={selectedTab === tab.id ? "page" : undefined} onClick={() => openProject(project.id, tab.id)}>
+        {tab.icon && <span className="material-symbols-rounded" aria-hidden="true">{tab.icon}</span>}
+        {tab.title}
+      </button>;
+    }
     return (
-      <section className="project-workspace" data-testid={`project-workspace-${project.id}`}>
-        {!isReviewMode && !embedded && (
+      <section className="project-workspace" data-testid={`project-workspace-${project.id}`}
+        data-tour-id={desktop ? `desktop-${selectedTab}` : undefined}>
+        {desktopNavigationHost ? createPortal(
+          <nav className="desktop-project-sections" aria-label="Project sections">
+            <h2><button className="desktop-project-overview" type="button" onClick={() => openProject(project.id, "overview")}
+              title="Project overview">{project.name}</button></h2>
+            {desktopSections.map(tabButton)}
+            <details>
+              <summary>More project sections</summary>
+              {tabs.filter((tab) => !desktopSections.some((item) => item.id === tab.id)).map(tabButton)}
+              {tabButton({ id: "memory", title: "Memory", icon: "neurology" })}
+              <button type="button" className="agent-tab" onClick={closeProject}>All projects</button>
+            </details>
+          </nav>, desktopNavigationHost
+        ) : !isReviewMode && !embedded && (
           <section className="agent-tabs" aria-label="Project sections">
-            {PROJECT_TABS.filter((tab) => tab.id !== "review").map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                className={`agent-tab ${selectedTab === tab.id ? "active" : ""}`}
-                onClick={() => openProject(project.id, tab.id)}
-              >
-                {tab.title}
-              </button>
-            ))}
+            {tabs.map(tabButton)}
           </section>
         )}
 
@@ -2473,16 +2523,16 @@ export function ProjectsView({
   }
 
   return (
-    <main className="projects-shell">
-      {!embedded && projects.length > 0 && (
+    <main className="projects-shell" data-page={desktop ? selectedProject ? selectedTab : "list" : undefined}>
+      {!embedded && projects.length > 0 && !(desktop && selectedProject) && (
         <Breadcrumbs
           items={[
             { id: 'projects', label: 'Projects', onClick: closeProject },
             ...(selectedProject ? [{ id: selectedProject.id, label: selectedProject.name }] : [])
           ]}
-          style={{ marginBottom: '20px' }}
+          style={{ marginBottom: desktop && selectedProject ? "8px" : "20px" }}
           action={
-            <button type="button" className="agents-create-inline hover-levitate" onClick={openCreateProjectModal}>
+            (!desktop || !selectedProject) && <button type="button" className="agents-create-inline hover-levitate" onClick={openCreateProjectModal}>
               New Project
             </button>
           }

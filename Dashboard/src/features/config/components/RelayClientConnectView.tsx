@@ -20,7 +20,9 @@ export function RelayClientConnectView({ onLan }: { onLan: () => void }) {
       if (!response.ok || !response.data?.setupCode) {
         const code = response.data?.error;
         throw new Error(code === "console_instance_not_bound"
-          ? "Connect this Core to Console first in Settings → Console."
+          ? globalThis.window?.__SLOPPY_CONFIG__?.desktopConnectionManaged
+            ? "Connect this Core to Sloppy Console or use direct pairing."
+            : "Connect this Core to Console first in Settings → Console."
           : code === "console_relay_offline" ? "Core is offline in Relay. Check Console connection status, then retry."
           : "Relay setup is unavailable. Use the local owner's Dashboard and check the Core Console connection.");
       }
@@ -36,13 +38,14 @@ export function RelayClientConnectView({ onLan }: { onLan: () => void }) {
   }, [setup]);
   return <section className="entry-editor-card">
     <h3>Connect through Console Relay</h3>
+    {globalThis.window?.__SLOPPY_CONFIG__?.desktopConnectionManaged && <button type="button" className="btn btn-secondary btn-sm" onClick={onLan}>Use direct pairing</button>}
     <p className="placeholder-text">Scan with Sloppy on RV101. Both devices connect outward through Relay; the glasses do not need your Mac's LAN address.</p>
     {error && <p role="alert" className="entry-form-hint">{error}</p>}
     <div style={{ display: "flex", flexWrap: "wrap", gap: 32, marginTop: 20, alignItems: "flex-start" }}>
       <div style={{ width: "min(100%, 560px)", display: "flex", flexDirection: "column", gap: 12, alignItems: "center" }}>
-        <div style={{ background: "white", padding: 24, boxSizing: "border-box", width: "100%", aspectRatio: "1", display: "grid", placeItems: "center" }} aria-label="Relay setup QR">
+        <div style={{ background: setup ? "white" : "transparent", padding: 24, boxSizing: "border-box", width: "100%", aspectRatio: setup ? "1" : "auto", display: "grid", placeItems: "center" }} aria-label="Relay setup QR">
           {setup ? <QRCodeSVG value={setup.setupCode} size={512} level="L" style={{ width: "100%", height: "auto" }} />
-            : <span style={{ color: "black" }}>{loading ? "Preparing Relay QR…" : "QR unavailable"}</span>}
+            : <span>{loading ? "Preparing Relay QR…" : "QR unavailable"}</span>}
         </div>
         <button type="button" className="btn btn-secondary" disabled={loading} onClick={() => void generate()}>{loading ? "Preparing…" : "Generate new Relay QR"}</button>
         {setup && <button type="button" className="btn btn-secondary btn-sm" onClick={() => {

@@ -14,6 +14,7 @@ function providerStatusBadge(status) {
 }
 
 export function SearchToolsEditor({ draftConfig, searchProviderStatus, mutateDraft }) {
+  const desktop = Boolean(globalThis.window?.__SLOPPY_CONFIG__?.desktopConnectionManaged);
   const activeProvider = String(draftConfig.searchTools?.activeProvider || "perplexity");
   const providers = [
     {
@@ -29,7 +30,18 @@ export function SearchToolsEditor({ draftConfig, searchProviderStatus, mutateDra
   ];
 
   return (
-    <div className="providers-shell">
+    <div className={desktop ? "desktop-preferences desktop-search-tools" : "providers-shell"}>
+      {desktop ? <>
+        <p>Web search provider routing and credentials.</p>
+        <section className="desktop-pref-block">
+          <h3>Active Provider</h3>
+          <div className="desktop-filter" role="group" aria-label="Active Provider">
+            {[...providers].reverse().map(provider => <button key={provider.id} type="button"
+              onClick={() => mutateDraft(draft => { draft.searchTools.activeProvider = provider.id; })}
+              aria-pressed={activeProvider === provider.id}>{provider.title}</button>)}
+          </div>
+        </section>
+      </> : (
       <section className="entry-editor-card providers-intro-card">
         <h3>Search Tools</h3>
         <p className="placeholder-text">
@@ -52,9 +64,10 @@ export function SearchToolsEditor({ draftConfig, searchProviderStatus, mutateDra
           </label>
         </div>
       </section>
+      )}
 
-      <section className="providers-list">
-        {providers.map((provider) => {
+      <section className={desktop ? "desktop-search-secrets" : "providers-list"}>
+        {(desktop ? [...providers].reverse() : providers).map((provider) => {
           const status = provider.id === "brave" ? searchProviderStatus?.brave : searchProviderStatus?.perplexity;
           const badge = providerStatusBadge(status);
           const apiKey = String(
@@ -66,20 +79,21 @@ export function SearchToolsEditor({ draftConfig, searchProviderStatus, mutateDra
           return (
             <section
               key={provider.id}
-              className={`provider-card ${activeProvider === provider.id ? "configured" : ""}`}
+              className={desktop ? "desktop-pref-block" : `provider-card ${activeProvider === provider.id ? "configured" : ""}`}
             >
                 <div className="provider-list-main">
                 <div className="provider-card-head">
                   <h4>{provider.title}</h4>
                   <span className={`provider-state ${badge.tone}`}>{badge.text}</span>
                 </div>
-                <p>{provider.description}</p>
+                {!desktop && <p>{provider.description}</p>}
 
                 <div className="entry-form-grid" style={{ marginTop: 16 }}>
                   <label style={{ gridColumn: "1 / -1" }}>
                     API Key
                     <input
                       type="password"
+                      aria-label={`${provider.title} API key`}
                       autoComplete="new-password"
                       value={apiKey}
                       placeholder={provider.id === "brave" ? "BSA..." : "pplx_..."}
@@ -97,7 +111,7 @@ export function SearchToolsEditor({ draftConfig, searchProviderStatus, mutateDra
                       <span className="entry-form-hint">
                         Using {provider.id === "brave" ? "BRAVE_API_KEY" : "PERPLEXITY_API_KEY"} from Sloppy environment.
                       </span>
-                    ) : (
+                    ) : desktop ? null : (
                       <span className="entry-form-hint">Stored in runtime config as fallback when env is missing.</span>
                     )}
                   </label>

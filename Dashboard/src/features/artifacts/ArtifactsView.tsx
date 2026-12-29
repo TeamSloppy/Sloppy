@@ -1,56 +1,89 @@
 import { useEffect, useMemo, useState } from "react";
 import type { CSSProperties } from "react";
 import { sandboxedArtifactDocument } from "../../shared/ui/sandboxedArtifactDocument";
+import ReactMarkdown from "react-markdown";
 
 type AnyRecord = Record<string, any>;
 type WidgetLoadState = "idle" | "loading" | "ready" | "broken";
 
 interface ArtifactsViewProps {
   artifactId?: string | null;
+  navigate?: (id: string | null) => void;
   coreApi: {
     fetchArtifacts: () => Promise<AnyRecord[]>;
+    fetchArtifact: (id: string) => Promise<AnyRecord | null>;
+    fetchArtifactFile: (id: string, signal?: AbortSignal) => Promise<Blob | null>;
     fetchArtifactMetadata: (id: string) => Promise<AnyRecord | null>;
     fetchWidgetArtifact: (id: string) => Promise<AnyRecord | null>;
   };
 }
 
-export function ArtifactsView({ coreApi, artifactId }: ArtifactsViewProps) {
+export function ArtifactsView({ coreApi, artifactId, navigate }: ArtifactsViewProps) {
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState("all");
   return artifactId
-    ? <ArtifactDetailView artifactId={artifactId} coreApi={coreApi} />
-    : <ArtifactListView coreApi={coreApi} />;
+    ? <ArtifactDetailView key={artifactId} artifactId={artifactId} coreApi={coreApi} navigate={navigate} />
+    : <ArtifactListView coreApi={coreApi} navigate={navigate} query={query} setQuery={setQuery} filter={filter} setFilter={setFilter} />;
 }
 
-function ArtifactDetailView({ artifactId, coreApi }: { artifactId: string; coreApi: ArtifactsViewProps["coreApi"] }) {
+function ArtifactDetailView({ artifactId, coreApi, navigate }: ArtifactsViewProps & { artifactId: string }) {
   const [widget, setWidget] = useState<AnyRecord | null>(null);
   const [metadata, setMetadata] = useState<AnyRecord | null>(null);
+  const [text, setText] = useState<string | null>(null);
+  const [image, setImage] = useState("");
   const [error, setError] = useState("");
+  const [revision, setRevision] = useState(0);
 
   useEffect(() => {
-    let cancelled = false;
+    const abort = new AbortController();
+    let url = "";
     setWidget(null);
     setMetadata(null);
     setError("");
-    coreApi.fetchArtifactMetadata(artifactId)
-      .then((result) => { if (!cancelled) setMetadata(result); })
-      .catch(() => { /* The visual remains available without metadata. */ });
-    coreApi.fetchWidgetArtifact(artifactId)
-      .then((result) => { if (!cancelled) setWidget(result); })
-      .catch((cause) => { if (!cancelled) setError(cause?.message || "Visual unavailable."); });
-    return () => { cancelled = true; };
-  }, [artifactId, coreApi]);
+    async function load() {
+      const meta = await coreApi.fetchArtifactMetadata(artifactId).catch(() => null);
+      if (abort.signal.aborted) return;
+      setMetadata(meta);
+      if (meta?.kind === "image") {
+        const file = await coreApi.fetchArtifactFile(artifactId, abort.signal);
+        if (abort.signal.aborted) return;
+        if (!file) throw new Error("Image unavailable.");
+        url = URL.createObjectURL(file);
+        setImage(url);
+      } else if (meta && meta.kind !== "widget") {
+        const result = await coreApi.fetchArtifact(artifactId);
+        if (abort.signal.aborted) return;
+        if (typeof result?.content !== "string") throw new Error("Document unavailable.");
+        setText(result.content);
+      } else {
+        const result = await coreApi.fetchWidgetArtifact(artifactId);
+        if (abort.signal.aborted) return;
+        if (!result?.html) throw new Error("Visual unavailable.");
+        setWidget(result);
+      }
+    }
+    void load().catch((cause) => { if (!abort.signal.aborted) setError(cause?.message || "Artifact unavailable."); });
+    return () => { abort.abort(); if (url) URL.revokeObjectURL(url); };
+  }, [artifactId, coreApi, revision]);
 
   return (
     <section className="artifacts-view artifact-detail-view">
       <header className="artifacts-header">
         <div>
-          <a href="/artifacts" className="agent-chat-technical-link">← All artifacts</a>
-          <h1>{String(metadata?.title || "Web visual")}</h1>
+          <a href="/artifacts" className="agent-chat-technical-link"
+            onClick={navigate ? (event) => { event.preventDefault(); navigate(null); } : undefined}>← All artifacts</a>
+          <h1>{String(metadata?.title || "Artifact")}</h1>
         </div>
         <span className="artifact-detail-id">{artifactId}</span>
       </header>
-      {metadata?.previewText ? <p className="artifact-detail-summary">{String(metadata.previewText)}</p> : null}
-      {error ? <p className="app-status-text" role="alert">{error}</p> : null}
-      {!widget && !error ? <p className="placeholder-text">Loading visual...</p> : null}
+      {metadata?.previewText && widget ? <p className="artifact-detail-summary">{String(metadata.previewText)}</p> : null}
+      {error ? <p className="app-status-text" role="alert">{error} <button type="button" onClick={() => setRevision(revision + 1)}>Retry</button></p> : null}
+      {!widget && !error && !image && text === null ? <p className="placeholder-text">Loading artifact…</p> : null}
+      {image && <img className="artifact-detail-image" src={image} alt={metadata?.title || "Artifact"} />}
+      {text !== null && <article className="artifact-document">
+        {metadata?.mediaType?.startsWith("text/markdown") || metadata?.kind === "markdown"
+          ? <ReactMarkdown skipHtml components={{ img: ({alt}) => <span>{alt}</span> }}>{text}</ReactMarkdown> : <pre>{text}</pre>}
+      </article>}
       {widget?.html ? (
         <iframe
           className="artifact-detail-frame"
@@ -63,9 +96,12 @@ function ArtifactDetailView({ artifactId, coreApi }: { artifactId: string; coreA
   );
 }
 
-function ArtifactListView({ coreApi }: ArtifactsViewProps) {
+function ArtifactListView({ coreApi, navigate, query, setQuery, filter, setFilter }: ArtifactsViewProps & {
+  query: string; setQuery: (value: string) => void; filter: string; setFilter: (value: string) => void;
+}) {
+  const desktop = Boolean(window.__SLOPPY_CONFIG__?.desktopConnectionManaged);
   const [artifacts, setArtifacts] = useState<AnyRecord[]>([]);
-  const [filter, setFilter] = useState("all");
+  const [reload, setReload] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -92,32 +128,44 @@ function ArtifactListView({ coreApi }: ArtifactsViewProps) {
     return () => {
       cancelled = true;
     };
-  }, [coreApi]);
+  }, [coreApi, reload]);
 
-  const widgets = useMemo(() => artifacts.filter((artifact) => artifact?.kind === "widget"), [artifacts]);
-  const documents = useMemo(() => artifacts.filter((artifact) => artifact?.kind !== "widget"), [artifacts]);
-  const visibleCount = filter === "widgets" ? widgets.length : filter === "documents" ? documents.length : artifacts.length;
+  const results = useMemo(() => artifacts.filter((item) =>
+    [item.title, item.id, item.kind, item.previewText].join(" ").toLowerCase().includes(query.trim().toLowerCase())), [artifacts, query]);
+  const widgets = results.filter((item) => item.kind === "widget");
+  const documents = results.filter((item) => item.kind !== "widget");
+  const visibleCount = filter === "widgets" ? widgets.length : filter === "documents" ? documents.length : results.length;
 
   return (
     <section className="artifacts-view">
       <header className="artifacts-header">
         <h1>Artifacts</h1>
-        <div className="artifacts-filters" role="tablist" aria-label="Artifact filters">
+        {desktop && <button className="desktop-artifact-refresh" type="button" aria-label="Refresh artifacts" disabled={loading} onClick={() => setReload(reload + 1)}>
+          <span className="material-symbols-rounded" aria-hidden="true">refresh</span>
+        </button>}
+        {(!desktop || artifacts.length > 0) && <div className="artifacts-filters" role="group" aria-label="Artifact filters">
           <button type="button" className={filter === "all" ? "active" : ""} onClick={() => setFilter("all")}>All</button>
           <button type="button" className={filter === "documents" ? "active" : ""} onClick={() => setFilter("documents")}>Documents</button>
           <button type="button" className={filter === "widgets" ? "active" : ""} onClick={() => setFilter("widgets")}>Widgets</button>
-        </div>
+        </div>}
       </header>
+      {desktop && <input type="search" aria-label="Search artifacts" placeholder="Search artifacts" value={query} onChange={(event) => setQuery(event.target.value)} />}
       {loading ? <p className="placeholder-text">Loading artifacts...</p> : null}
       {error ? <p className="app-status-text">{error}</p> : null}
       {!loading && !error && visibleCount === 0 ? (
-        <p className="placeholder-text">No artifacts yet.</p>
+        window.__SLOPPY_CONFIG__?.desktopConnectionManaged ? (
+          <div className="desktop-artifacts-empty">
+            <span className="material-symbols-rounded" aria-hidden="true">file_copy</span>
+            <strong>{query || artifacts.length ? "No matching artifacts" : "No artifacts yet"}</strong>
+            <p>{query || artifacts.length ? "Check your search and filters." : "Files from chats will appear here."}</p>
+          </div>
+        ) : <p className="placeholder-text">No artifacts yet.</p>
       ) : null}
       {!loading && !error && documents.length > 0 && filter !== "widgets" ? (
         <section className="artifacts-section" aria-label="Documents">
           <h2>Documents <span>{documents.length}</span></h2>
           <div className="artifacts-document-list">
-            {documents.map((artifact) => <DocumentRow key={artifact.id} artifact={artifact} />)}
+            {documents.map((artifact) => <DocumentRow key={artifact.id} artifact={artifact} navigate={navigate} />)}
           </div>
         </section>
       ) : null}
@@ -125,7 +173,7 @@ function ArtifactListView({ coreApi }: ArtifactsViewProps) {
         <section className="artifacts-section" aria-label="Widgets">
           <h2>Widgets <span>{widgets.length}</span></h2>
           <div className="artifacts-grid">
-            {widgets.map((artifact) => <ArtifactCard key={artifact.id} artifact={artifact} coreApi={coreApi} />)}
+            {widgets.map((artifact) => <ArtifactCard key={artifact.id} artifact={artifact} coreApi={coreApi} navigate={navigate} />)}
           </div>
         </section>
       ) : null}
@@ -133,22 +181,23 @@ function ArtifactListView({ coreApi }: ArtifactsViewProps) {
   );
 }
 
-function DocumentRow({ artifact }: { artifact: AnyRecord }) {
+function DocumentRow({ artifact, navigate }: { artifact: AnyRecord; navigate?: ArtifactsViewProps["navigate"] }) {
   const title = String(artifact?.title || artifact?.id || "Document");
   const id = String(artifact?.id || "");
   return (
-    <article className="artifact-document-row">
+    <a className="artifact-document-row" href={`/artifacts/${encodeURIComponent(id)}`}
+      onClick={navigate ? (event) => { event.preventDefault(); navigate(id); } : undefined}>
       <span className="material-symbols-rounded" aria-hidden="true">description</span>
       <div>
         <strong>{title}</strong>
         {id && id !== title ? <small>{id}</small> : null}
       </div>
       <span className="artifact-document-kind">{String(artifact?.kind || "document")}</span>
-    </article>
+    </a>
   );
 }
 
-function ArtifactCard({ artifact, coreApi }: { artifact: AnyRecord; coreApi: ArtifactsViewProps["coreApi"] }) {
+function ArtifactCard({ artifact, coreApi, navigate }: ArtifactsViewProps & { artifact: AnyRecord }) {
   const [widgetState, setWidgetState] = useState<WidgetLoadState>("idle");
   const [widget, setWidget] = useState<AnyRecord | null>(null);
   const [widgetError, setWidgetError] = useState("");
@@ -222,7 +271,8 @@ function ArtifactCard({ artifact, coreApi }: { artifact: AnyRecord; coreApi: Art
       <p className="skill-description artifact-card-description">{description}</p>
       <div className="skill-card-footer artifact-card-footer">
         <span className="skill-installs artifact-card-meta">{artifactId || "No identifier"}</span>
-        {artifactId ? <a href={`/artifacts/${encodeURIComponent(artifactId)}`}>Open</a> : null}
+        {artifactId ? <a href={`/artifacts/${encodeURIComponent(artifactId)}`}
+          onClick={navigate ? (event) => { event.preventDefault(); navigate(artifactId); } : undefined}>Open</a> : null}
       </div>
     </article>
   );

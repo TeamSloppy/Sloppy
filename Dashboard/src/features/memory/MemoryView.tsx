@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { fetchAgents, fetchProjectSummaries, fetchRuntimeConfig, fetchMemories } from "../../api";
+import { fetchAgents, fetchProjectSummaries, fetchRuntimeConfig, fetchMemories, fetchSystemLogs } from "../../api";
+import { useDesktopData } from "../desktop/desktopData";
 import { ConfigView } from "../config/ConfigView";
 import { AgentMemoriesTab } from "../agents/components/AgentMemoriesTab";
 import { ProjectMemoryTab } from "../../views/Projects/ProjectMemoryTab";
@@ -9,6 +10,30 @@ import { MemoryDocument } from "./MemoryDocument";
 import "../../styles/memory.css";
 
 const TABS = ["overview", "memories", "dreams", "settings"];
+
+async function loadDreamEvents() {
+  const response = await fetchSystemLogs();
+  if (!Array.isArray(response?.entries)) throw new Error("Recent Core logs are unavailable.");
+  return response.entries.filter(entry => entry.label === "sloppy.autodream")
+    .map(entry => ({ timestamp: String(entry.timestamp), message: String(entry.message) }))
+    .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp)).slice(0, 20);
+}
+
+function DreamActivity({ onBrowse }: { onBrowse: () => void }) {
+  const { busy, data, error, refresh } = useDesktopData(loadDreamEvents);
+  return <section className="desktop-dream-history">
+    <header><h2>Recent Autodream activity</h2>
+      <button type="button" disabled={busy} onClick={refresh}>Refresh</button>
+      <button type="button" onClick={onBrowse}>Browse memory</button>
+    </header>
+    {busy && <p role="status">Reading recent Core logs…</p>}
+    {error && <p role="alert">{error}</p>}
+    {!busy && !error && !data?.length && <p>No Autodream events in recent Core logs.</p>}
+    {data?.map((row, index) => <div key={index}>
+      <time dateTime={row.timestamp}>{new Date(row.timestamp).toLocaleString()}</time><span>{row.message}</span>
+    </div>)}
+  </section>;
+}
 
 function intervalLabel(seconds: number) {
   if (seconds % 3600 === 0) return `${seconds / 3600} h`;
@@ -101,7 +126,9 @@ export function MemoryView({ tab = "overview", scopeType = "all", scopeId = null
         : <><p className="placeholder-text">To import Markdown, choose its destination agent in the scope picker.</p><MemoryBrowser key={scopeType} sharedOnly={scopeType === "global"} /></>}
     </>}
     {(tab === "settings" || tab === "dreams") && <>
-      {tab === "dreams" && <p className="memory-section-intro">Autodream periodically reviews changed sessions and records memory checkpoints. Configure its schedule and model here; inspect the resulting records in Memories.</p>}
+      {tab === "dreams" && <p className="memory-section-intro">Autodream periodically reviews changed sessions and records memory checkpoints.</p>}
+      {tab === "dreams" && globalThis.window?.__SLOPPY_CONFIG__?.desktopConnectionManaged &&
+        <DreamActivity onBrowse={() => onRouteChange("memories", "all")} />}
       <ConfigView embedded sectionId={tab === "dreams" ? "memory-dreams" : "memory"} onRuntimeConfigUpdated={onRuntimeConfigUpdated} />
     </>}
   </main>;

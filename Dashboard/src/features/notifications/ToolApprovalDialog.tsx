@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   approveToolApproval,
   fetchPendingToolApprovals,
@@ -79,6 +79,9 @@ export function ToolApprovalDialog({
   const [loading, setLoading] = useState(true);
   const [status, setStatus] = useState("");
   const [working, setWorking] = useState(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const desktop = Boolean(globalThis.window?.__SLOPPY_CONFIG__?.desktopConnectionManaged);
+  useEffect(() => { dialog.current?.showModal(); }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -98,10 +101,16 @@ export function ToolApprovalDialog({
   async function resolve(approved: boolean, scope: "once" | "session" = "once") {
     setWorking(true);
     setStatus("");
-    const record = approved
-      ? await approveToolApproval(approvalId, scope)
-      : await rejectToolApproval(approvalId);
-    setWorking(false);
+    let record;
+    try {
+      record = approved
+        ? await approveToolApproval(approvalId, scope)
+        : await rejectToolApproval(approvalId);
+    } catch {
+      setWorking(false);
+      setStatus("The request failed. Check your connection and try again.");
+      return;
+    }
 
     if (record) {
       setStatus(approved && scope === "session" ? "Allowed for this session." : approved ? "Allowed once." : "Rejected.");
@@ -119,12 +128,11 @@ export function ToolApprovalDialog({
     onNavigateToAgent(entry.agentId, entry.displaySessionId || entry.sessionId);
   }
 
-  return (
-    <div className="tg-modal-overlay" onClick={onClose}>
+  const content = (
       <div className="tg-modal" onClick={(e) => e.stopPropagation()}>
         <div className="tg-modal-header">
           <h3>Tool Approval</h3>
-          <button type="button" className="tg-modal-close" onClick={onClose}>
+          <button type="button" className="tg-modal-close" aria-label="Close approval" onClick={onClose}>
             <span className="material-symbols-rounded">close</span>
           </button>
         </div>
@@ -186,12 +194,12 @@ export function ToolApprovalDialog({
                 </span>
               </div>
 
-              <div className="tg-modal-field">
+              {entry.expiresAt && <div className="tg-modal-field">
                 <span className="tg-modal-field-label">Expires</span>
                 <span style={{ fontSize: "0.9rem", color: "var(--text-muted)" }}>
                   {formatDateTime(entry.expiresAt)}
                 </span>
-              </div>
+              </div>}
 
               <div className="tg-modal-field">
                 <span className="tg-modal-field-label">Arguments</span>
@@ -199,7 +207,7 @@ export function ToolApprovalDialog({
                   {formatArguments(entry.arguments)}
                 </pre>
                 {status && (
-                  <span style={{ fontSize: "0.82rem", color: status.endsWith(".") ? "var(--accent)" : "var(--danger)", marginTop: 4 }}>
+                  <span role="status" style={{ fontSize: "0.82rem", color: working ? "var(--text)" : "var(--danger)", marginTop: 4 }}>
                     {status}
                   </span>
                 )}
@@ -251,6 +259,10 @@ export function ToolApprovalDialog({
           </div>
         )}
       </div>
-    </div>
   );
+  if (desktop) return <dialog className="desktop-approval-dialog" ref={dialog} aria-label="Tool approval"
+    onCancel={onClose} onClick={(event) => { if (event.target === dialog.current) onClose(); }}>
+    {content}
+  </dialog>;
+  return <div className="tg-modal-overlay" onClick={onClose}>{content}</div>;
 }

@@ -78,15 +78,17 @@ export function MCPEditor({
   parseLines
 }) {
   const servers = Array.isArray(draftConfig.mcp?.servers) ? draftConfig.mcp.servers : [];
+  const desktop = Boolean(globalThis.window?.__SLOPPY_CONFIG__?.desktopConnectionManaged);
   const current = servers[selectedMCPServerIndex] || emptyMCPServer();
   const isHTTP = current.transport === "http";
   const currentStatus = serverStatus(current);
 
   return (
     <div className="entry-editor-layout config-integration-layout">
+      {desktop && <p className="placeholder-text">Servers, tools, resources, and prompts available to agents.</p>}
       <div className="entry-list config-integration-list">
         <div className="entry-list-head">
-          <h4>MCP servers</h4>
+          <h4>{desktop ? "Configured servers · " + servers.length : "MCP servers"}</h4>
           <button
             type="button"
             className="config-integration-add-button"
@@ -106,7 +108,7 @@ export function MCPEditor({
             <span className="material-symbols-rounded" aria-hidden>
               add
             </span>
-            <span>Add</span>
+            <span>{desktop ? "Add Server" : "Add"}</span>
           </button>
         </div>
         <div className="entry-list-scroll">
@@ -138,7 +140,7 @@ export function MCPEditor({
         </div>
       </div>
 
-      <section className="entry-editor-card config-integration-card">
+      {(!desktop || servers.length > 0) && <section className="entry-editor-card config-integration-card">
         <div className="entry-editor-head config-integration-head">
           <div className="config-integration-title-row">
             <span className="provider-list-icon" aria-hidden="true">
@@ -173,6 +175,7 @@ export function MCPEditor({
                   }
                   draft.mcp.servers.splice(selectedMCPServerIndex, 1);
                 });
+                onSelectMCPServerIndex(Math.max(0, Math.min(servers.length - 2, selectedMCPServerIndex)));
               }}
             >
               Delete
@@ -201,6 +204,7 @@ export function MCPEditor({
               <button
                 type="button"
                 role="tab"
+                aria-label="stdio"
                 aria-selected={!isHTTP}
                 className={!isHTTP ? "active" : ""}
                 onClick={() =>
@@ -214,6 +218,7 @@ export function MCPEditor({
               <button
                 type="button"
                 role="tab"
+                aria-label="http"
                 aria-selected={isHTTP}
                 className={isHTTP ? "active" : ""}
                 onClick={() =>
@@ -361,7 +366,7 @@ export function MCPEditor({
           </div>
           </div>
         </details>
-      </section>
+      </section>}
     </div>
   );
 }

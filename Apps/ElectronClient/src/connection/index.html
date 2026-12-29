@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Connect to Sloppy</title>
+  <link rel="stylesheet" href="/connection.css">
+  <script type="module" src="/connection.js"></script>
+</head>
+<body data-stage="welcome">
+  <main>
+    <div class="wordmark" aria-label="Sloppy">sloppy<span>.</span></div>
+    <section id="welcome" aria-labelledby="welcome-title" hidden>
+      <h1 id="welcome-title">Hello, welcome in.</h1>
+      <p>A place to explore the web.<br>A little help when you need it.</p>
+      <div class="welcome-choices">
+        <h2>Make yourself at home</h2>
+        <button id="open-setup" type="button">
+          <span class="symbol" aria-hidden="true">hub</span>
+          <span>Connect to Sloppy<small>Bring your agents and workspace along.</small></span>
+          <span class="symbol" aria-hidden="true">north_east</span>
+        </button>
+        <button id="open-browser" type="button">
+          <span class="symbol" aria-hidden="true">language</span>
+          <span>Use as a browser<small>Start exploring. Connect an instance later.</small></span>
+          <span class="symbol" aria-hidden="true">north_east</span>
+        </button>
+      </div>
+    </section>
+    <section id="console" aria-labelledby="console-title" hidden>
+      <button id="console-back" class="back" type="button">← Back</button>
+      <h1 id="console-title">Sloppy Console</h1>
+      <p id="console-intro">Sign in to see the Sloppy instances in your account.</p>
+      <p id="console-status" class="hint" role="status"></p>
+      <p id="console-error" class="message-error" role="alert"></p>
+      <div id="console-signed-out" class="actions" hidden>
+        <button id="console-sign-in" type="button">Sign in to Console</button>
+      </div>
+      <section id="console-device-code" class="console-device-code" hidden aria-labelledby="console-code-title">
+        <h2 id="console-code-title">Approve sign-in in your browser</h2>
+        <p>Enter this code on the Sloppy sign-in page.</p>
+        <code id="console-code" aria-label="Device code"></code>
+        <div class="actions">
+          <button id="console-verify" type="button">Open sign-in page</button>
+          <button id="console-cancel" class="secondary" type="button">Cancel sign-in</button>
+        </div>
+      </section>
+      <section id="console-signed-in" hidden aria-labelledby="console-instances-title">
+        <div class="console-directory-header">
+          <div>
+            <h2 id="console-instances-title">Instances</h2>
+            <p id="console-account"></p>
+          </div>
+          <button id="console-refresh" class="secondary" type="button">Refresh</button>
+        </div>
+        <p id="console-empty" hidden>No instances are linked to this account yet.</p>
+        <ul id="console-instances" class="console-instances" aria-label="Console instances"></ul>
+        <div class="actions">
+          <button id="console-website" class="secondary" type="button">Open Console</button>
+          <button id="console-sign-out" class="secondary" type="button">Sign out</button>
+        </div>
+      </section>
+      <dialog id="console-detail" aria-labelledby="console-name">
+        <h2 id="console-name">Connect instance</h2>
+        <p id="console-host" class="hint"></p>
+        <p id="console-device-status" role="status"></p>
+        <details id="console-identity" hidden>
+          <summary>Device identity</summary>
+          <p>Sloppy Electron</p>
+          <code id="console-device"></code>
+          <p>Device fingerprint</p>
+          <code id="console-device-fingerprint"></code>
+        </details>
+        <form id="console-verify-form" hidden>
+          <label for="console-pin">Server fingerprint or connection link</label>
+          <input id="console-pin" type="text" autocomplete="off" spellcheck="false" maxlength="1024" placeholder="SHA-256 or sloppy://console-connect…" required>
+          <p class="hint">Copy this from Settings → Remote on your server or Console → Instances → Connection QR.</p>
+        </form>
+        <p id="console-connect-error" class="message-error" role="alert"></p>
+        <div class="actions">
+          <button type="button" class="secondary" id="console-dismiss">Cancel</button>
+          <button type="button" class="secondary" id="console-manage">Open Console</button>
+          <button type="button" id="console-action">Refresh</button>
+        </div>
+      </dialog>
+      <button id="console-self-hosted" class="back console-alternate" type="button">Connect to a self-hosted server →</button>
+    </section>
+    <section id="setup" aria-labelledby="setup-title" hidden>
+    <button id="back" class="back" type="button">← Back</button>
+    <h1 id="setup-title">Self Hosted</h1>
+    <p>Open your agents, chats, and projects from a Sloppy Core server.</p>
+    <form>
+      <label for="server">Server address</label>
+      <input id="server" name="server" type="text" inputmode="url" autocomplete="off"
+        spellcheck="false" placeholder="http://127.0.0.1:25101" aria-describedby="hint error" required>
+      <p class="hint" id="hint">Use the local address or an HTTPS server URL.</p>
+      <p id="error" role="alert"></p>
+      <button type="submit">Connect</button>
+    </form>
+    <button id="manage-backend" type="button" class="back" hidden>Set up a local backend →</button>
+    </section>
+    <section id="backend" aria-labelledby="backend-title" hidden>
+      <span class="symbol" aria-hidden="true">package_2</span>
+      <h1 id="backend-title">Install Sloppy Backend</h1>
+      <p id="backend-info"></p>
+      <div id="backend-progress" hidden>
+        <progress value="0" max="1" aria-label="Installation progress"></progress>
+        <ol></ol>
+      </div>
+      <p id="backend-message" role="status"></p>
+      <div class="actions">
+        <button id="backend-back" class="secondary" type="button">Back</button>
+        <button id="backend-update" class="secondary" type="button" hidden>Install latest version</button>
+        <button id="backend-action" type="button" hidden>Install Sloppy</button>
+      </div>
+      <p class="hint">Installed privately for this app in Application Support</p>
+    </section>
+  </main>
+</body>
+</html>

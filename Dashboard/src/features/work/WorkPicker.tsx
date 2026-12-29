@@ -1,4 +1,4 @@
-import React, { useId, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 
 export function WorkPicker({ label, value, options, onChange, inputId, inputAttributes }: {
   label: string;
@@ -15,16 +15,21 @@ export function WorkPicker({ label, value, options, onChange, inputId, inputAttr
   const [index, setIndex] = useState(0);
   const filtered = options.filter((option) => option.label.toLowerCase().includes(query.toLowerCase()));
   const selected = options.find((option) => option.id === value);
+  const search = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (open) document.getElementById(`${id}-option-${index}`)?.scrollIntoView({ block: "nearest" });
+  }, [open, index, id]);
   function choose(next: string) {
     onChange(next);
     setOpen(false);
     setQuery("");
+    search.current?.blur();
   }
   return (
     <div className="work-picker actor-team-search-wrap">
       <label htmlFor={id}>{label}</label>
       <div className="work-picker-field">
-        <input {...inputAttributes} id={id} className="actor-team-search" role="combobox" aria-expanded={open}
+        <input {...inputAttributes} id={id} ref={search} aria-label={label} className="actor-team-search" role="combobox" aria-expanded={open}
           aria-controls={`${id}-list`} aria-autocomplete="list"
           aria-activedescendant={open && filtered.length ? `${id}-option-${Math.min(index, filtered.length - 1)}` : undefined}
           value={open ? query : selected?.label || ""} placeholder={selected?.label || `Choose ${label.toLowerCase()}…`}
@@ -33,7 +38,12 @@ export function WorkPicker({ label, value, options, onChange, inputId, inputAttr
           onChange={(event) => { setQuery(event.target.value); setOpen(true); setIndex(0); }}
           onBlur={() => { setOpen(false); setQuery(""); }}
           onKeyDown={(event) => {
-            if (event.key === "Escape") { setOpen(false); setQuery(""); }
+            if (event.key === "Escape" && open) {
+              event.preventDefault();
+              event.stopPropagation();
+              setOpen(false);
+              setQuery("");
+            }
             if (event.key === "ArrowDown" || event.key === "ArrowUp") {
               event.preventDefault();
               setOpen(true);

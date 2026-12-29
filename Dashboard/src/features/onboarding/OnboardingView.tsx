@@ -3,6 +3,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import type { CoreApi } from "../../shared/api/coreApi";
 import { setDashboardAuthToken } from "../../shared/api/dashboardAuth";
+import { readWorkState, writeWorkState } from "../work/workState";
 import { AgentGeneratePreview, type GeneratedAgentFiles } from "../agents/components/AgentGeneratePreview";
 import orchestratorImage from "../../assets/orchestrator.png";
 import sloppyAgentsMd from "./agents/sloppy/AGENTS.md?raw";
@@ -554,6 +555,7 @@ function OnboardingAsciiCanvas({
 }
 
 export function OnboardingView({ coreApi, initialConfig, onCompleted, onAuthenticated }: OnboardingViewProps) {
+  const desktop = Boolean(globalThis.window?.__SLOPPY_CONFIG__?.desktopConnectionManaged);
   const initialProvider = useMemo(() => initialProviderState(initialConfig), [initialConfig]);
   const [stepIndex, setStepIndex] = useState(0);
   const [authChallenge, setAuthChallenge] = useState<AnyRecord | null>(null);
@@ -579,7 +581,8 @@ export function OnboardingView({ coreApi, initialConfig, onCompleted, onAuthenti
   const [generationPhase, setGenerationPhase] = useState<"form" | "generating" | "preview">("form");
   const [generatedFiles, setGeneratedFiles] = useState<GeneratedAgentFiles>({ agentsMarkdown: "", identityMarkdown: "", soulMarkdown: "", userMarkdown: "" });
   const [launchPrompt, setLaunchPrompt] = useState(sloppyBootstrapMd);
-  const [statusText, setStatusText] = useState("Preparing first-run setup.");
+  const [statusText, setStatusText] = useState(desktop ? "" : "Preparing first-run setup.");
+  const providerResult = useRef<HTMLDivElement>(null);
   const [isProbing, setIsProbing] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [deviceCode, setDeviceCode] = useState<{ deviceAuthId: string; userCode: string; verificationURL: string } | null>(null);
@@ -588,6 +591,10 @@ export function OnboardingView({ coreApi, initialConfig, onCompleted, onAuthenti
   const [anthropicOAuthAuthorizationURL, setAnthropicOAuthAuthorizationURL] = useState("");
   const deviceCodePollingRef = useRef(false);
   const anthropicOAuthPopupRef = useRef<Window | null>(null);
+
+  useEffect(() => {
+    if (desktop && probeOk && stepIndex === 1) providerResult.current?.scrollIntoView({ block: "center" });
+  }, [desktop, probeOk, stepIndex]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1034,7 +1041,16 @@ export function OnboardingView({ coreApi, initialConfig, onCompleted, onAuthenti
       );
       const finalized = await coreApi.updateRuntimeConfig(completedConfig);
 
-      window.history.pushState({}, "", `/agents/${encodeURIComponent(agentId)}/chat`);
+      if (desktop) {
+        const previous = readWorkState();
+        const key = `${agentId}:${session.id}`;
+        const tab = { key, agentId, sessionId: session.id, projectId: null, title: "Onboarding bootstrap" };
+        writeWorkState({ ...previous, activeKey: key, agentId, projectId: null,
+          tabs: [...previous.tabs.filter((item) => item.key !== key), tab] });
+        window.history.replaceState({}, "", "/work");
+      } else {
+        window.history.pushState({}, "", `/agents/${encodeURIComponent(agentId)}/chat`);
+      }
       onCompleted(finalized);
 
       void coreApi.postAgentSessionMessage(agentId, session.id, {
@@ -1097,7 +1113,7 @@ export function OnboardingView({ coreApi, initialConfig, onCompleted, onAuthenti
 
   async function completeAuthStep() {
     if (authMode === "token") {
-      setStatusText(`Step 2 of ${STEP_TITLES.length}.`);
+      setStatusText(desktop ? "" : `Step 2 of ${STEP_TITLES.length}.`);
       setStepIndex(1);
       return;
     }
@@ -1135,7 +1151,7 @@ export function OnboardingView({ coreApi, initialConfig, onCompleted, onAuthenti
       }
 
       setAuthStatus("Dashboard auth is ready.");
-      setStatusText(`Step 2 of ${STEP_TITLES.length}.`);
+      setStatusText(desktop ? "" : `Step 2 of ${STEP_TITLES.length}.`);
       setStepIndex(1);
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to configure dashboard auth.";
@@ -1162,19 +1178,21 @@ export function OnboardingView({ coreApi, initialConfig, onCompleted, onAuthenti
       return;
     }
     setStepIndex((value) => Math.min(STEP_TITLES.length - 1, value + 1));
-    setStatusText(`Step ${stepIndex + 2} of ${STEP_TITLES.length}.`);
+    setStatusText(desktop ? "" : `Step ${stepIndex + 2} of ${STEP_TITLES.length}.`);
   }
 
   function previousStep() {
+    if (desktop) setStatusText("");
     setStepIndex((value) => Math.max(0, value - 1));
   }
 
   return (
-    <div className="onboarding-shell">
+    <div className="onboarding-shell" data-step={stepIndex}>
       <section className="onboarding-panel">
-        {stepIndex > 0 && <MigrationLaunchNotice onboarding />}
+        {stepIndex > 0 && !globalThis.window?.__SLOPPY_CONFIG__?.desktopConnectionManaged && <MigrationLaunchNotice onboarding />}
         <div className="onboarding-chrome">
-          <span className="onboarding-kicker">First start bootstrap</span>
+          {desktop ? <strong className="desktop-wordmark">sloppy.</strong> :
+            <span className="onboarding-kicker">First start bootstrap</span>}
           <div className="onboarding-progress">
             {STEP_TITLES.map((title, index) => (
               <span
@@ -1192,8 +1210,13 @@ export function OnboardingView({ coreApi, initialConfig, onCompleted, onAuthenti
             </span>
             <div>
               <p className="onboarding-stage-overline">Step {stepIndex + 1} of {STEP_TITLES.length}</p>
-              <h1>{STEP_TITLES[stepIndex]}</h1>
-              <p>{statusText}</p>
+              <h1>{desktop ? ["Sign-in method", "Model provider", "First agent", "First message"][stepIndex] : STEP_TITLES[stepIndex]}</h1>
+              <p role="status">{statusText || (desktop ? [
+                "Choose how people sign in to this instance.",
+                "Connect a model for your agents. You can also do this later in Settings.",
+                "Pick a starting point and give your agent a name and a role.",
+                "Review the message that will start your first conversation."
+              ][stepIndex] : "")}</p>
             </div>
           </div>
 
@@ -1203,6 +1226,7 @@ export function OnboardingView({ coreApi, initialConfig, onCompleted, onAuthenti
                 <button
                   type="button"
                   className={`onboarding-provider-card ${authMode === "token" ? "active" : ""}`}
+                  disabled={desktop && authChallenge?.mode === "login_password"}
                   onClick={() => {
                     setAuthMode("token");
                     setAuthStatus("Token auth keeps the current local operator-token flow.");
@@ -1446,11 +1470,11 @@ export function OnboardingView({ coreApi, initialConfig, onCompleted, onAuthenti
                 </button>
               </div>
 
-              <div className="onboarding-inline-note">
+              {!desktop && <div className="onboarding-inline-note">
                 No proxy or VPN yet? Skip provider setup for now and configure it later in Settings.
-              </div>
+              </div>}
 
-              <div className={`onboarding-provider-status ${probeOk ? "ok" : "warn"}`}>
+              <div ref={providerResult} className={`onboarding-provider-status ${probeOk ? "ok" : "warn"}`}>
                 <strong>{probeOk ? "Ready" : "Pending"}</strong>
                 <span>{probeStatus}</span>
                 <small>{activeProvider.authHint}</small>
@@ -1587,10 +1611,11 @@ export function OnboardingView({ coreApi, initialConfig, onCompleted, onAuthenti
           <button
             type="button"
             className="onboarding-ghost-button hover-levitate"
-            onClick={stepIndex === 1 ? () => void skipProviderSetup() : previousStep}
+            onClick={stepIndex === 0 && desktop ? () => window.sloppyDesktop?.chooseServer()
+              : stepIndex === 1 ? () => void skipProviderSetup() : previousStep}
             disabled={isSubmitting}
           >
-            {stepIndex === 1 ? "Skip for now" : "Back"}
+            {stepIndex === 0 && desktop ? "Choose another server" : stepIndex === 1 ? "Skip for now" : "Back"}
           </button>
           <button
             type="button"
@@ -1607,7 +1632,7 @@ export function OnboardingView({ coreApi, initialConfig, onCompleted, onAuthenti
         </div>
       </section>
 
-      <section className="onboarding-visual">
+      {!desktop && <section className="onboarding-visual">
         <div className="onboarding-visual-hud">
           <span>[ uplink // {activeProvider.title.toLowerCase()} ]</span>
           <span>[ session // preboot ]</span>
@@ -1620,7 +1645,7 @@ export function OnboardingView({ coreApi, initialConfig, onCompleted, onAuthenti
           agentName={agentName}
           providerTitle={activeProvider.title}
         />
-      </section>
+      </section>}
 
       {generationPhase === "preview" && (
         <AgentGeneratePreview
@@ -1628,12 +1653,12 @@ export function OnboardingView({ coreApi, initialConfig, onCompleted, onAuthenti
           onFilesChange={setGeneratedFiles}
           onBack={() => {
             setGenerationPhase("form");
-            setStatusText(`Step 3 of ${STEP_TITLES.length}.`);
+            setStatusText(desktop ? "" : `Step 3 of ${STEP_TITLES.length}.`);
           }}
           onDone={() => {
             setGenerationPhase("form");
             setStepIndex((value) => Math.min(STEP_TITLES.length - 1, value + 1));
-            setStatusText(`Step 4 of ${STEP_TITLES.length}.`);
+            setStatusText(desktop ? "" : `Step 4 of ${STEP_TITLES.length}.`);
           }}
           isSubmitting={false}
           submitLabel="Done"

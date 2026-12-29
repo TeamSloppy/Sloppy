@@ -1,5 +1,9 @@
 import { SessionUISurfaces } from "../ui/SessionUISurfaces";
 import { WorkComposerControls } from "../../work/WorkComposerControls";
+import { DesktopChatGreeting } from "../../work/DesktopWorkChrome";
+import { DesktopChatContext, type DesktopContextHost } from "../../desktop/DesktopChatContext";
+import { desktopRequest } from "../../desktop/desktopData";
+import { createPortal } from "react-dom";
 import { WorkerTaskCard } from "./WorkerTaskCard";
 import { AgentTurnDiffRow } from "./AgentTurnDiffRow";
 import { LongChatPanel } from "./LongChatPanel";
@@ -2521,6 +2525,7 @@ function DeepResearchProcessPanel({ process }) {
 
 function AgentChatEvents({
   quietEmpty = false,
+  emptyContent = null,
   agentId = "Worker",
   scrollKey,
   isLoadingSession,
@@ -2684,7 +2689,7 @@ function AgentChatEvents({
     >
       {isLoadingSession ? (
         <p className="placeholder-text">Loading session...</p>
-      ) : isEmptyTranscript ? (
+      ) : isEmptyTranscript ? (emptyContent ?? (
         <section className="agent-chat-empty-tips" aria-label="Session tips">
           <strong>No messages yet.</strong>
           {quietEmpty ? <p className="placeholder-text">What would you like to work on?</p> : <div className="agent-chat-empty-tip-list">
@@ -2698,7 +2703,7 @@ function AgentChatEvents({
             ))}
           </div>}
         </section>
-      ) : (
+      )) : (
         <>
           {displayGroups.map((timelineItem, index) => {
             if (timelineItem.kind === "turn_diff") {
@@ -3096,6 +3101,7 @@ function SessionContextIndicator({ usage }: { usage: SessionContextUsage | null 
 
 function AgentChatComposer({
   workLayout = false,
+  desktopAgentName = "",
   modelPicker = null,
   extraOptions = null,
   contextUsage = null as SessionContextUsage | null,
@@ -3342,7 +3348,7 @@ function AgentChatComposer({
     };
   }, [isPathDropdownOpen, pathSearchProjectId, pathQuery?.start, pathQuery?.query]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const editor = editorRef.current;
     if (!editor) {
       return;
@@ -3783,11 +3789,12 @@ function AgentChatComposer({
               data-placeholder={
                 inputLocked
                   ? (inputLockReason || "Answer the pending question to continue.")
-                  : visiblePrompt ? `${visiblePrompt}  · Tab` : (agentId
+                  : visiblePrompt ? `${visiblePrompt}  · Tab` : desktopAgentName ? `Ask ${desktopAgentName} or type / for commands` : (agentId
                     ? `Message ${agentId}… Type @ to reference sessions, files or skills`
                     : "Message...")
               }
               role="textbox"
+              aria-label={desktopAgentName ? "Message" : undefined}
               aria-multiline="true"
               aria-description={visiblePrompt ? "Press Tab to insert the suggestion as a draft." : undefined}
               onInput={(event) => {
@@ -4360,6 +4367,14 @@ function useTypingInterpolation() {
 
 export function AgentChatTab({
   agentId,
+  desktopWorkspaceName,
+  desktopAgentName,
+  desktopSideChat = false,
+  desktopProjectPicker,
+  desktopContext,
+  starterPrompt,
+  onStarterPromptApplied,
+  startBlank = false,
   initialSessionId = null,
   projectId = null,
   onActiveSessionIdChange,
@@ -4372,6 +4387,14 @@ export function AgentChatTab({
   composerExtras = null
 }: {
   agentId: string;
+  desktopWorkspaceName?: string;
+  desktopAgentName?: string;
+  desktopSideChat?: boolean;
+  desktopProjectPicker?: React.ReactNode;
+  desktopContext?: DesktopContextHost;
+  starterPrompt?: string;
+  onStarterPromptApplied?: () => void;
+  startBlank?: boolean;
   initialSessionId?: string | null;
   projectId?: string | null;
   onActiveSessionIdChange?: (sessionId: string | null) => void;
@@ -4399,13 +4422,26 @@ export function AgentChatTab({
   const [isSending, setIsSending] = useState(false);
   const [isStopping, setIsStopping] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
-  const [inputText, setInputText] = useState("");
+  // Work tabs have an explicit destination. Restore their draft before Core finishes loading the transcript.
+  const draftId = activeSessionId || (startBlank ? `_desktop-${desktopSideChat ? "side" : "new"}:${projectId || ""}` : layout === "work" ? initialSessionId : null);
+  const [initialDraft] = useState(() => readComposeDraftState(agentId, draftId));
+  const [inputText, setInputText] = useState(initialDraft.text);
   const [promptRun, setPromptRun] = useState<{ sessionId: string; runId: string } | null>(null);
   const [pendingFiles, setPendingFiles] = useState([]);
-  const [sourceControlDiffComposeTags, setSourceControlDiffComposeTags] = useState([]);
+  const [sourceControlDiffComposeTags, setSourceControlDiffComposeTags] = useState(initialDraft.sourceControlTags);
   const consumedReviewTagRef = useRef<string | null>(null);
   const composeDraftSnapshotRef = useRef(null);
-  composeDraftSnapshotRef.current = { agentId, sessionId: activeSessionId, text: inputText, tags: sourceControlDiffComposeTags };
+  composeDraftSnapshotRef.current = { agentId, sessionId: draftId, text: inputText, tags: sourceControlDiffComposeTags };
+  const [sendError, setSendError] = useState("");
+  const appliedStarter = useRef(false);
+  useEffect(() => {
+    if (!starterPrompt) { appliedStarter.current = false; return; }
+    if (!startBlank || isLoadingSessions || appliedStarter.current) return;
+    appliedStarter.current = true;
+    setInputText((current) => current.trim() ? `${current.trimEnd()}\n${starterPrompt}` : starterPrompt);
+    onStarterPromptApplied?.();
+    composeInputRef.current?.focus();
+  }, [starterPrompt, startBlank, isLoadingSessions, onStarterPromptApplied]);
   const [statusText, setStatusText] = useState("Loading sessions...");
   const [pendingToolApprovals, setPendingToolApprovals] = useState([]);
   const [toolApprovalStatusText, setToolApprovalStatusText] = useState("");
@@ -4533,7 +4569,7 @@ export function AgentChatTab({
   const activePendingToolApprovals = useMemo(() => {
     const currentAgentId = String(agentId || "").trim();
     const currentSessionId = String(activeSessionId || "").trim();
-    if (!currentAgentId) {
+    if (!currentAgentId || (desktopWorkspaceName && !currentSessionId)) {
       return [];
     }
     return pendingToolApprovals.filter((approval) => {
@@ -4544,9 +4580,10 @@ export function AgentChatTab({
         return false;
       }
       const approvalSessionId = String(approval?.displaySessionId || approval?.sessionId || "").trim();
+      if (desktopWorkspaceName) return approvalSessionId === currentSessionId;
       return !currentSessionId || !approvalSessionId || approvalSessionId === currentSessionId;
     });
-  }, [agentId, activeSessionId, pendingToolApprovals]);
+  }, [agentId, activeSessionId, pendingToolApprovals, desktopWorkspaceName]);
 
   const refreshPendingToolApprovals = useCallback(async () => {
     if (!String(agentId || "").trim()) {
@@ -5022,10 +5059,10 @@ export function AgentChatTab({
       setSourceControlDiffComposeTags(d.sourceControlTags);
       return;
     }
-    const d = readComposeDraftState(agentId, activeSessionId);
+    const d = readComposeDraftState(agentId, draftId);
     setInputText(d.text);
     setSourceControlDiffComposeTags(d.sourceControlTags);
-  }, [agentId, activeSessionId]);
+  }, [agentId, draftId]);
 
   useEffect(() => {
     if (!reviewTag || !activeSessionId || isLoadingSession || consumedReviewTagRef.current === reviewTag.id) {
@@ -5057,10 +5094,10 @@ export function AgentChatTab({
       return;
     }
     const timerId = window.setTimeout(() => {
-      writeComposeDraftState(agentId, activeSessionId, inputText, sourceControlDiffComposeTags);
+      writeComposeDraftState(agentId, draftId, inputText, sourceControlDiffComposeTags);
     }, 200);
     return () => window.clearTimeout(timerId);
-  }, [agentId, activeSessionId, inputText, sourceControlDiffComposeTags]);
+  }, [agentId, draftId, inputText, sourceControlDiffComposeTags]);
 
   useEffect(() => {
     subagentSessionIdRef.current = subagentPanel.sessionId;
@@ -5261,6 +5298,12 @@ export function AgentChatTab({
           return configResponse;
         })
         .catch(() => {});
+
+      if (startBlank && !initialSessionIdRef.current) {
+        await configPromise;
+        if (!isCancelled) setIsLoadingSessions(false);
+        return;
+      }
 
       const sessionsPromise = fetchAgentSessions(agentId, sessionOpts)
         .then(async (sessionsResponse) => {
@@ -5524,8 +5567,9 @@ export function AgentChatTab({
     } catch (error) { setStatusText(String(error)); }
   }
 
-  async function createSession(parentSessionId = null, checkpointSessionId = null, separateChat = true, initialApprovalMode?: SessionApprovalMode) {
-    const payload: { parentSessionId?: string; checkpointSessionId?: string; projectId?: string; separateChat: boolean } = { separateChat };
+  async function createSession(parentSessionId = null, checkpointSessionId = null, separateChat = true, initialApprovalMode?: SessionApprovalMode, workspaceId?: string) {
+    const payload: { parentSessionId?: string; checkpointSessionId?: string; projectId?: string; separateChat: boolean; workspaceId?: string } = { separateChat };
+    if (workspaceId) payload.workspaceId = workspaceId;
     if (parentSessionId) {
       payload.parentSessionId = parentSessionId;
     }
@@ -5552,6 +5596,10 @@ export function AgentChatTab({
         return null;
       }
     }
+    if (startBlank && workspaceId) {
+      writeComposeDraftState(agentId, response.id, inputText, sourceControlDiffComposeTags);
+      removeAgentChatComposeDraft(agentId, draftId);
+    }
     setSessions((previous) => sortSessionsByUpdate([response, ...previous.filter((item) => item.id !== response.id)]));
     setActiveSessionId(response.id);
     await openSession(response.id);
@@ -5569,6 +5617,7 @@ export function AgentChatTab({
     }
     const previousModelId = String(selectedModel || "").trim();
     setSelectedModel(normalizedModelId);
+    if (startBlank && !activeSessionIdRef.current) return;
     if (activeSession?.summary?.kind === "long_chat") {
       setStatusText(`Next coordinator turn will use ${normalizedModelId}.`);
       return;
@@ -6222,6 +6271,7 @@ export function AgentChatTab({
   async function handleSend(event) {
     event?.preventDefault?.();
     if (isWorkerSession || isStopping || approvalPolicy.busy || preparingMessage.current) { return; }
+    setSendError("");
 
     const trimmed = String(inputText || "").trim();
     const tagMarkdown = sourceControlDiffComposeTags.map((t) => t.markdown).join("\n\n");
@@ -6257,8 +6307,12 @@ export function AgentChatTab({
       preparingMessage.current = true;
       setIsPreparingMessage(true);
       try {
-        const created = await createSession(null, null, false, approvalPolicy.overridden ? approvalPolicy.mode : undefined);
-        if (!created) return;
+        const created = await createSession(null, null, startBlank, approvalPolicy.overridden ? approvalPolicy.mode : undefined);
+        if (!created) {
+          if (desktopWorkspaceName) setSendError("Could not start this chat. Your draft is still here.");
+          return;
+        }
+        if (startBlank) removeAgentChatComposeDraft(agentId, draftId);
         sessionId = created.id;
       } finally {
         preparingMessage.current = false;
@@ -6382,6 +6436,15 @@ export function AgentChatTab({
       return;
     }
 
+    function restoreUnsentDraft() {
+      if (!desktopWorkspaceName || activeSessionIdRef.current !== sessionId) return;
+      setInputText((current) => current || inputText);
+      setPendingFiles((current) => current.length ? current : pendingFiles);
+      setSourceControlDiffComposeTags((current) => current.length ? current : sourceControlDiffComposeTags);
+      setReplyTarget((current) => current || replyTarget);
+      setSendError("Could not send this message. Try again.");
+    }
+
     runStateRef.current.sessionId = sessionId;
     runStateRef.current.abortController = new AbortController();
 
@@ -6395,6 +6458,7 @@ export function AgentChatTab({
 
       if (!response) {
         setStatusText("Failed to send message.");
+        restoreUnsentDraft();
         return;
       }
 
@@ -6408,6 +6472,7 @@ export function AgentChatTab({
     } catch (error) {
       if (error?.name !== "AbortError") {
         setStatusText("Failed to send message.");
+        restoreUnsentDraft();
       }
     } finally {
       runStateRef.current.abortController = null;
@@ -7347,6 +7412,24 @@ export function AgentChatTab({
   }
 
   const sessionSidebarMenuIcon = isNarrowChatViewport && isMobileSidebarOpen ? "close" : "menu";
+  async function attachCanvas(workspaceId: string) {
+    if (preparingMessage.current || isWorkerSession) throw new Error("Wait until this chat is ready.");
+    if (!activeSessionId) {
+      preparingMessage.current = true;
+      setIsPreparingMessage(true);
+      try {
+        const session = await createSession(null, null, true, approvalPolicy.overridden ? approvalPolicy.mode : undefined, workspaceId);
+        if (!session) throw new Error("Could not start a chat with this canvas.");
+      } finally {
+        preparingMessage.current = false;
+        setIsPreparingMessage(false);
+      }
+      return;
+    }
+    const path = `/v1/agents/${encodeURIComponent(agentId)}/sessions/${encodeURIComponent(activeSessionId)}/workspace`;
+    const summary = await desktopRequest(path, "PUT", { workspaceId });
+    setActiveSession((current) => current?.summary?.id === activeSessionId ? { ...current, summary } : current);
+  }
 
   return (
     <section
@@ -7367,6 +7450,15 @@ export function AgentChatTab({
         addFiles(event.dataTransfer?.files);
       }}
     >
+      {desktopContext && createPortal(
+        <DesktopChatContext usage={contextUsage} projectId={projectId}
+          files={pendingFiles}
+          canvases={Array.from(new Set<string>([activeSession?.summary?.workspaceId,
+            ...(activeSession?.summary?.workspaceIds || [])].filter(Boolean)))}
+          readOnly={isWorkerSession || isLoadingSession || isLoadingSessions}
+          addFiles={() => fileInputRef.current?.click()} attachCanvas={attachCanvas} openCanvas={desktopContext.openCanvas} />,
+        desktopContext.container
+      )}
       {showSessionSidebar && isNarrowChatViewport && isMobileSidebarOpen ? (
         <button
           type="button"
@@ -7676,6 +7768,14 @@ export function AgentChatTab({
             <div className="agent-chat-thread">
               <AgentChatEvents
                 quietEmpty={layout === "work"}
+                emptyContent={desktopSideChat ? <div className="desktop-side-chat-empty">
+                  <h2>Side chat</h2>
+                  <p>Start a separate conversation with {desktopAgentName} in {desktopWorkspaceName}.</p>
+                </div> : desktopWorkspaceName ? <DesktopChatGreeting name={desktopWorkspaceName} projectPicker={desktopProjectPicker} canDraft
+                  onDraft={(text) => {
+                    setInputText((previous) => previous.trim() ? `${previous.trimEnd()}\n${text}` : text);
+                    composeInputRef.current?.focus();
+                  }} /> : null}
                 agentId={agentId}
                 scrollKey={activeSessionId}
                 isLoadingSession={isLoadingSession}
@@ -7716,8 +7816,10 @@ export function AgentChatTab({
                   </div>
                 ) : null}
 
+                {sendError && <p className="work-error" role="alert">{sendError}</p>}
                 <AgentChatComposer
                   workLayout={layout === "work"}
+                  desktopAgentName={desktopAgentName}
                   extraOptions={composerExtras}
                   contextUsage={contextUsage}
                   modelPicker={layout === "work" ? <AggregatedModelPicker
@@ -7736,8 +7838,10 @@ export function AgentChatTab({
                   promptSuggestion={promptSuggestion}
                   onAcceptPromptSuggestion={() => setPromptRun(null)}
                   isBusy={activeSession?.summary?.kind === "long_chat" ? isSending : isActiveSessionBusy}
-                  inputLocked={isWorkerSession || Boolean(activePendingInputRequest)}
-                  inputLockReason={isWorkerSession ? "Worker session · Read only" : "Answer the pending plan question to continue."}
+                  inputLocked={isWorkerSession || Boolean(activePendingInputRequest) || (startBlank && (isLoadingSessions || isPreparingMessage))}
+                  inputLockReason={isWorkerSession ? "Worker session · Read only"
+                    : activePendingInputRequest ? "Answer the pending plan question to continue."
+                    : isPreparingMessage ? "Preparing your message…" : "Loading chat…"}
                   isStopPending={isStopping}
                   onSend={handleSend}
                   onStop={handleStop}

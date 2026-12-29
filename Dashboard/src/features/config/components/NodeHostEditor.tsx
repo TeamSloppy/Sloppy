@@ -209,6 +209,8 @@ export function NodeHostEditor({ draftConfig, mutateDraft, parseLines }) {
           <label>
             Auth Token
             <input
+              type="password"
+              autoComplete="off"
               value={draftConfig.auth.token}
               onChange={(event) =>
                 mutateDraft((draft) => {

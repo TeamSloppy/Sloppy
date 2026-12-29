@@ -1,5 +1,6 @@
 import React from "react";
 import { ProjectIcon } from "./ProjectIcon";
+import { DesktopSidebar } from "../features/desktop/DesktopSidebar";
 
 const PRIMARY_NAV_IDS = new Set(["work", "overview", "costs", "projects", "workspaces", "artifacts", "agents", "actors"]);
 
@@ -13,6 +14,9 @@ function sidebarProjectInitials(name, id) {
 
 export function SidebarView({
   items,
+  desktop = false,
+  onDesktopChatListHost,
+  onDesktopNewChatHost,
   activeItemId,
   isCompact,
   onToggleCompact,
@@ -26,6 +30,11 @@ export function SidebarView({
   selectedChatProjectId = null,
   onSelectChatProject = (_projectId) => { }
 }) {
+  if (desktop) {
+    return <DesktopSidebar items={items} selected={activeItemId} compact={isCompact} mobileOpen={isMobileOpen}
+      onClose={onRequestClose} onToggle={onToggleCompact} onSelect={onSelect} chatHost={onDesktopChatListHost}
+      newChatHost={onDesktopNewChatHost} footer={footer} />;
+  }
   return (
     <aside className={`sidebar ${isCompact ? "compact" : "full"} ${isMobileOpen ? "mobile-open" : ""}`}>
       <div className="sidebar-head">

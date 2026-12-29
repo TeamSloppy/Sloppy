@@ -1334,6 +1334,7 @@ export function TaskDetailView({
     agentDirectory,
     onOpenReview,
     isSideView = false,
+    desktop = false,
     onExpand = null
 }) {
     const [activeTab, setActiveTab] = useState("comments");
@@ -1342,22 +1343,18 @@ export function TaskDetailView({
             ? window.matchMedia(`(max-width: ${TASK_DETAIL_MOBILE_MAX_PX}px)`).matches
             : false
     );
-    const [sidebarOpen, setSidebarOpen] = useState(() =>
-        typeof window !== "undefined"
-            ? !window.matchMedia(`(max-width: ${TASK_DETAIL_MOBILE_MAX_PX}px)`).matches
-            : true
-    );
+    const [sidebarOpen, setSidebarOpen] = useState(!desktop && !isMobileTaskDetail);
     const [actionsOpen, setActionsOpen] = useState(false);
     const [meshState, setMeshState] = useState(null);
     const [meshSelectedNodeId, setMeshSelectedNodeId] = useState("");
     const [meshDispatchStatus, setMeshDispatchStatus] = useState("");
     const [meshDispatchBusy, setMeshDispatchBusy] = useState(false);
     const [isDescriptionEditing, setIsDescriptionEditing] = useState(() => !String(task.description || "").trim());
-    const [propertiesCollapsed, setPropertiesCollapsed] = useState(false);
+    const [propertiesCollapsed, setPropertiesCollapsed] = useState(desktop);
     const descriptionInputRef = useRef(null);
     const hasReviewDiff = Boolean(task.worktreeBranch);
     const canShowReviewTab = hasReviewDiff || task.status === "needs_review";
-    const useInlineProperties = isSideView || isMobileTaskDetail;
+    const useInlineProperties = desktop || isSideView || isMobileTaskDetail;
 
     useEffect(() => {
         if (!canShowReviewTab && activeTab === "review") {
@@ -1370,12 +1367,12 @@ export function TaskDetailView({
         function syncLayout() {
             const mobile = mq.matches;
             setIsMobileTaskDetail(mobile);
-            setSidebarOpen(mobile ? false : true);
+            setSidebarOpen(!mobile && !desktop);
         }
         syncLayout();
         mq.addEventListener("change", syncLayout);
         return () => mq.removeEventListener("change", syncLayout);
-    }, []);
+    }, [desktop]);
 
     useEffect(() => {
         if (!actionsOpen) {
@@ -1455,7 +1452,7 @@ export function TaskDetailView({
 
     useEffect(() => {
         setIsDescriptionEditing(!String(task.description || "").trim());
-        setPropertiesCollapsed(false);
+        setPropertiesCollapsed(desktop);
     }, [task.id, task.description]);
 
     useEffect(() => {
@@ -1884,7 +1881,7 @@ export function TaskDetailView({
                 <header className="td-toolbar">
                     <div className="td-toolbar-left">
                         <button type="button" className="td-toolbar-project" onClick={closeTaskDetails}>
-                            {project.name}
+                            {desktop ? "‹  Back" : project.name}
                         </button>
                         <span className="td-toolbar-separator">/</span>
                         <span className="td-toolbar-status-token" title={currentStatus.title}>
@@ -2006,10 +2003,10 @@ export function TaskDetailView({
                     </div>
                 </header>
 
-                <div className="td-id-row td-id-row--meta">
+                {desktop ? <p className="desktop-task-project">{project.name}</p> : <div className="td-id-row td-id-row--meta">
                     <span>Created {formatRelativeTime(task.createdAt)}</span>
                     <span>updated {formatRelativeTime(task.updatedAt)}</span>
-                </div>
+                </div>}
 
                 <div className="td-content">
                     <input
@@ -2018,6 +2015,25 @@ export function TaskDetailView({
                         onChange={(e) => updateEditDraft("title", e.target.value)}
                         placeholder="Task title"
                     />
+                    {desktop && <>
+                        <div className="desktop-task-badges">
+                            <span><i style={{ background: TASK_STATUS_COLORS[currentStatus.id] }} />{currentStatus.title}</span>
+                            <span>{currentPriorityLabel}</span>
+                        </div>
+                        <section className="desktop-task-properties">
+                            <header><h2>Properties</h2><button type="button" aria-expanded={!propertiesCollapsed}
+                                onClick={() => setPropertiesCollapsed(value => !value)}>{propertiesCollapsed ? "Edit" : "Done"}</button></header>
+                            {propertiesCollapsed ? <dl>
+                                <dt>Task ID</dt><dd>{task.id}</dd>
+                                <dt>Actor</dt><dd>{assigneeLabel}</dd>
+                                <dt>Runs on</dt><dd>{task.assignedNodeId || "—"}</dd>
+                                <dt>Claimed by</dt><dd>{task.claimedActorId || task.claimedAgentId || "—"}</dd>
+                                <dt>Created by</dt><dd>{createdByLabel}</dd>
+                                <dt>Updated</dt><dd>{formatRelativeTime(task.updatedAt)}</dd>
+                            </dl> : <div id="td-task-properties-body">{renderPropertiesBody()}</div>}
+                        </section>
+                        <h2 className="desktop-task-description">Description</h2>
+                    </>}
                     {descriptionMode === "editor" ? (
                         <ProjectMentionTextarea
                             textareaRef={descriptionInputRef}
@@ -2075,7 +2091,7 @@ export function TaskDetailView({
                     ) : null}
                 </div>
 
-                {useInlineProperties ? renderInlineProperties() : null}
+                {!desktop && useInlineProperties ? renderInlineProperties() : null}
 
                 <div className="td-tabs-section">
                     <div className="td-tabs-bar">

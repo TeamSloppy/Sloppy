@@ -111,6 +111,10 @@ export function setStoredApiBaseOverride(value: string) {
 }
 
 export function resolveApiBase() {
+  if (window.__SLOPPY_CONFIG__?.desktopConnectionManaged && window.__SLOPPY_CONFIG__.apiBase) {
+    return window.__SLOPPY_CONFIG__.apiBase;
+  }
+
   const locationOverride = getLocationApiBaseOverride();
   if (locationOverride) {
     return locationOverride;
@@ -142,6 +146,7 @@ export function buildApiURL(path: string) {
 
 export function buildWebSocketURL(path: string) {
   const apiURL = new URL(buildApiURL(path));
+  if (apiURL.protocol === "sloppy-desktop:") return apiURL.toString();
   apiURL.protocol = apiURL.protocol === "https:" ? "wss:" : "ws:";
   return apiURL.toString();
 }
@@ -199,10 +204,11 @@ export async function requestJson<TResponse, TBody = unknown>(
 ): Promise<JsonResponse<TResponse>> {
   const headers = new Headers(options.headers ?? undefined);
   const hasBody = options.body !== undefined;
+  const blob = typeof Blob !== "undefined" && options.body instanceof Blob ? options.body : null;
   const method = options.method ?? (hasBody ? "POST" : "GET");
 
   if (hasBody && !headers.has("content-type")) {
-    headers.set("content-type", "application/json");
+    headers.set("content-type", blob ? blob.type || "application/octet-stream" : "application/json");
   }
 
   const auth = captureDashboardAuth();
@@ -224,7 +230,7 @@ export async function requestJson<TResponse, TBody = unknown>(
   requestInit.headers = headers;
 
   if (hasBody) {
-    requestInit.body = JSON.stringify(options.body);
+    requestInit.body = blob ?? JSON.stringify(options.body);
   }
 
   // Cancellable reads belong to their caller; sharing them would let one abort another.

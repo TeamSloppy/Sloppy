@@ -21,7 +21,7 @@ import {
 type WindowOption = "24h" | "7d" | "all";
 
 const OUTCOME_COLORS: Record<string, string> = {
-  success: "#5eead4",
+  success: "var(--desktop-success, #5eead4)",
   failed: "#f87171",
   interrupted: "#fcd34d"
 };
@@ -200,6 +200,7 @@ export function ProjectAnalyticsTab({
                       <PieChart>
                         <Pie
                           data={outcomePieData}
+                          isAnimationActive={!globalThis.window?.__SLOPPY_CONFIG__?.desktopConnectionManaged}
                           dataKey="value"
                           nameKey="name"
                           cx="50%"
@@ -371,6 +372,7 @@ export function ProjectAnalyticsTab({
                       <PieChart>
                         <Pie
                           data={tokenPieData}
+                          isAnimationActive={!globalThis.window?.__SLOPPY_CONFIG__?.desktopConnectionManaged}
                           dataKey="value"
                           nameKey="name"
                           cx="50%"

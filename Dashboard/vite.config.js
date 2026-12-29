@@ -28,9 +28,10 @@ function dashboardConfigPlugin() {
         });
       });
     },
-    writeBundle() {
-      fs.mkdirSync(distDir, { recursive: true });
-      fs.copyFileSync(dashboardConfigPath, path.resolve(distDir, "config.json"));
+    writeBundle(options) {
+      const outputDir = options.dir || distDir;
+      fs.mkdirSync(outputDir, { recursive: true });
+      fs.copyFileSync(dashboardConfigPath, path.resolve(outputDir, "config.json"));
     }
   };
 }

@@ -53,7 +53,8 @@ function MarkdownContent({ text }) {
   );
 }
 
-export function ReviewChatPanel({ agentId, taskTitle, diff }) {
+export function ReviewChatPanel({ agentId, taskTitle, diff, review = null }) {
+  const reviewKey = review ? JSON.stringify(["sloppy.review", agentId, review.projectId, review.taskId]) : "";
   const [sessionId, setSessionId] = useState(null);
   const [events, setEvents] = useState([]);
   const [inputText, setInputText] = useState("");
@@ -81,10 +82,11 @@ export function ReviewChatPanel({ agentId, taskTitle, diff }) {
 
     async function init() {
       setStatusText("Loading...");
-      const sessions = await fetchAgentSessions(agentId);
+      const sessions = await fetchAgentSessions(agentId, review ? { projectId: review.projectId } : undefined);
       if (cancelled) return;
 
-      const existing = Array.isArray(sessions) && sessions.length > 0 ? sessions[0] : null;
+      const existing = Array.isArray(sessions)
+        ? review ? sessions.find(item => item.id === sessionStorage.getItem(reviewKey)) : sessions[0] : null;
       if (existing) {
         setSessionId(existing.id);
         const detail = await fetchAgentSession(agentId, existing.id);
@@ -102,7 +104,7 @@ export function ReviewChatPanel({ agentId, taskTitle, diff }) {
     return () => {
       cancelled = true;
     };
-  }, [agentId]);
+  }, [agentId, reviewKey]);
 
   useEffect(() => {
     streamCleanupRef.current?.();
@@ -156,9 +158,13 @@ export function ReviewChatPanel({ agentId, taskTitle, diff }) {
       diff ? `\nThe source-control diff for review:\n\`\`\`diff\n${diff.slice(0, 8000)}\n\`\`\`` : ""
     ].filter(Boolean).join("\n");
 
-    const session = await createAgentSession(agentId, {});
+    const session = await createAgentSession(agentId, review ?
+      { projectId: review.projectId, title: `Review · ${taskTitle}`, separateChat: true } : {});
     if (!session) return null;
     setSessionId(session.id);
+    if (reviewKey) {
+      try { sessionStorage.setItem(reviewKey, session.id); } catch { /* Continue without restoring it later. */ }
+    }
 
     await postAgentSessionMessage(agentId, session.id, {
       userId: "dashboard",
@@ -181,6 +187,7 @@ export function ReviewChatPanel({ agentId, taskTitle, diff }) {
     const sid = await ensureSession();
     if (!sid) {
       setStatusText("Failed to start session.");
+      setInputText(text);
       setIsSending(false);
       setOptimisticUserText(null);
       return;

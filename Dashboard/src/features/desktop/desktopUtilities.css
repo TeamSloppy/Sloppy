@@ -1,0 +1,181 @@
+/* Secondary routes share the Work toolbar and the inspector. */
+:root[data-electron-client][data-theme] .desktop-page-content:is(
+  [data-section="overview"], [data-section="memory"], [data-section="logs"], [data-section="debug"],
+  [data-section="sessions"], [data-section="actors"], [data-section="visor"]
+) {
+  padding: 18px clamp(16px, 2.4vw, 32px) 24px;
+  color: var(--text);
+  font: 14px/1.45 var(--font-ui);
+  scrollbar-gutter: stable;
+}
+:root[data-electron-client][data-theme] .desktop-page-content:is([data-section="overview"], [data-section="memory"], [data-section="logs"],
+  [data-section="debug"], [data-section="sessions"]) > main {
+  width: min(100%, 960px); margin-inline: auto; min-width: 0; padding: 0;
+}
+:root[data-electron-client][data-theme] .desktop-page-content :is(.overview-shell > h1, .memory-page h1, .visor-chat-header h2,
+  .logs-header h2, .debug-header h2, .actors-board-heading strong), .desktop-missing h1 {
+  font: 600 26px/1.24 var(--font-ui); color: var(--text); letter-spacing: -.025em; margin: 0; text-transform: none;
+}
+:root[data-electron-client][data-theme] .desktop-page-content :is(.memory-page, .overview-shell, .channel-session-shell, .logs-panel, .debug-view) :is(input:not([type=checkbox],[type=radio]),textarea,select) {
+  background: #252525; color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px;
+  font: 13px/1.45 var(--font-ui); min-width: 0; max-width: 100%; box-shadow: none;
+}
+:root[data-electron-client][data-theme] .desktop-page-content :is(.memory-page, .overview-shell, .channel-session-shell, .logs-panel,
+  .debug-view, .actors-shell) button:not(.agent-card, .agent-chart-card, .channel-card, .actor-node, .actor-socket, .actor-team-dropdown-item, .logs-level-filter),
+:root[data-electron-client][data-theme] .desktop-missing button {
+  background: var(--surface-3); font: 500 13px/1.4 var(--font-ui); letter-spacing: normal;
+  white-space: normal; color: var(--text); text-transform: none; box-shadow: none;
+  border: none; padding: 6px 10px; min-height: 28px; border-radius: 8px;
+}
+:root[data-electron-client][data-theme] .desktop-page-content :is(.memory-page,.actors-fast-actions,.logs-panel,.debug-view,.channel-session-shell)
+  button:is(.active,[aria-selected=true],[aria-current=page]),
+:root[data-electron-client][data-theme] .desktop-missing button {
+  background: var(--accent-color); color: #141414;
+}
+:root[data-electron-client] .desktop-page-content button:disabled { cursor: default; }
+:root[data-electron-client][data-theme] .desktop-page-content .overview-shell { display: flex; flex-direction: column; gap: 18px; }
+:root[data-electron-client][data-theme] .desktop-page-content .overview-section {
+  margin: 0; background: none; border: 0; padding: 12px 0 20px; border-bottom: 1px solid var(--line);
+}
+:root[data-electron-client][data-theme] .desktop-page-content .overview-section-header h2,
+:root[data-electron-client][data-theme] .desktop-page-content .memory-page :is(h2,h3) {
+  font: 570 16px/1.4 var(--font-ui); margin: 0; color: var(--text); letter-spacing: -.01em; text-transform: none;
+}
+:root[data-electron-client] .desktop-page-content .overview-section-header { margin: 0 0 12px; }
+:root[data-electron-client] .desktop-page-content .stat-row { display: grid; grid-template-columns: repeat(auto-fit,minmax(136px,1fr)); gap: 16px; }
+:root[data-electron-client][data-theme] .desktop-page-content .overview-shell .stat-card {
+  padding: 6px 0; min-height: 0; border: 0; background: inherit; display: flex; align-items: flex-start; flex-direction: column; gap: 3px;
+}
+.desktop-page-content .overview-shell .stat-card-icon { display: none; }
+:root[data-electron-client][data-theme] .desktop-page-content .overview-shell .stat-card-value { font: 590 24px/1.25 var(--font-ui); color: var(--text); }
+:root[data-electron-client][data-theme] .desktop-page-content .overview-shell .stat-card-label {
+  font: 500 13px/1.4 var(--font-ui); order: -1; color: var(--muted); text-transform: none; letter-spacing: normal;
+}
+:root[data-electron-client][data-theme] .desktop-page-content .overview-shell .stat-card-sub { color: var(--muted); font: 12px/1.45 var(--font-ui); }
+:root[data-electron-client][data-theme] .desktop-page-content .overview-shell :is(.channel-card,.chart-card,.performance-chart-card,.agent-usage-stat-card,.agent-usage-insights-card) {
+  background: var(--surface-2); border: 1px solid var(--line); border-radius: 12px; color: var(--text); box-shadow: none;
+}
+:root[data-electron-client] .overview-shell .channel-dot-active { background: var(--accent-color); }
+:root[data-electron-client][data-theme] .desktop-page-content .actors-shell { padding: 0; height: 100%; min-height: 320px; border-radius: 14px; }
+:root[data-electron-client][data-theme] .desktop-page-content .actors-board-pane {
+  background: #181818; border: 1px solid var(--line); border-radius: 14px; overflow: hidden;
+}
+:root[data-electron-client][data-theme] .desktop-page-content .actors-board-scroller { background-color: #181818; }
+:root[data-electron-client][data-theme] .desktop-page-content .actors-fast-actions {
+  background: #222; border: 1px solid var(--line); border-radius: 12px; flex-wrap: wrap; gap: 8px; box-shadow: none;
+}
+:root[data-electron-client][data-theme] .desktop-page-content .actors-board-heading strong { font-size: 17px; }
+:root[data-electron-client][data-theme] .desktop-page-content .visor-chat-shell { height: 100%; padding: 0; border: none; }
+:root[data-electron-client] .desktop-page-content .visor-chat-header { display: flex; gap: 12px; align-items: center; padding: 0; }
+:root[data-electron-client][data-theme] .desktop-page-content .visor-ready-badge {
+  font: 500 12px var(--font-ui); color: var(--muted); background: var(--surface-2); border: none; border-radius: 6px;
+  padding: 4px 8px; letter-spacing: normal; text-transform: none;
+}
+:root[data-electron-client][data-theme] .desktop-page-content .visor-chat-shell .agent-chat-compose {
+  border-radius: 19px; border: 1px solid var(--line); padding: 8px 10px; background: var(--surface-2); box-shadow: none;
+}
+:root[data-electron-client][data-theme] .desktop-page-content .visor-chat-shell .agent-chat-compose-row {
+  border: 0; align-items: center; background: none; padding: 0;
+}
+:root[data-electron-client][data-theme] .desktop-page-content .visor-chat-textarea {
+  color: var(--text); font: 15px/1.5 var(--font-ui); background: transparent; padding: 8px;
+}
+:root[data-electron-client][data-theme] .desktop-page-content .visor-chat-empty-title { font: 590 clamp(19px, 2.3vw, 27px)/1.25 var(--font-ui); letter-spacing: -.02em; }
+:root[data-electron-client][data-theme] .desktop-page-content .visor-chat-shell .agent-chat-send-button {
+  border-radius: 50%; width: 32px; height: 32px; border: 0; color: #151515; background: var(--accent-color);
+}
+:root[data-electron-client][data-theme] .desktop-page-content .memory-page-header { align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+:root[data-electron-client] .memory-page-header p { color: var(--muted); font: 13px/1.45 var(--font-ui); margin-top: 6px; }
+:root[data-electron-client] .memory-page .memory-tabs { display: flex; gap: 4px; flex-wrap: wrap; }
+:root[data-electron-client][data-theme] .desktop-page-content .memory-page .settings-main-eyebrow { display: none; }
+:root[data-electron-client] .memory-page .memory-section-intro { color: var(--muted); font: 14px/1.5 var(--font-ui); }
+:root[data-electron-client] .memory-page :is(.memory-page-header,.memory-overview-intro,.memory-overview-head) { flex-wrap: wrap; gap: 14px; }
+:root[data-electron-client] .memory-page :is(.memory-overview,.memory-settings-editor,.settings-main) { padding: 0; min-width: 0; }
+:root[data-electron-client] .desktop-page-content :is(.logs-header,.logs-actions,.logs-levels,.channel-session-head,.channel-session-meta) {
+  display: flex; gap: 9px; flex-wrap: wrap; align-items: center;
+}
+:root[data-electron-client] .desktop-page-content .channel-session-shell { overflow-wrap: anywhere; }
+:root[data-electron-client] .desktop-page-content .channel-session-shell .overview-section { border-bottom: 0; }
+:root[data-electron-client] .desktop-page-content .channel-session-transcript-panel { min-width: 0; }
+:root[data-electron-client] .desktop-page-content .logs-header { justify-content: space-between; }
+:root[data-electron-client] .desktop-page-content :is(.logs-panel,.debug-view) {
+  width: 100%; max-width: 100%; min-width: 0; padding: 0; background: none; border: 0;
+}
+:root[data-electron-client] .desktop-page-content .logs-feed { border-radius: 10px; border-color: var(--line); }
+.desktop-missing { flex: 1; display: grid; place-content: center; text-align: center; gap: 14px; justify-items: center; }
+.desktop-missing > span { font-size: 42px; color: var(--muted); }
+.desktop-missing p { margin: 0; color: var(--muted); font: 14px/1.5 var(--font-ui); }
+:root[data-electron-client] .desktop-sidebar .desktop-footer-menu { max-height: min(75dvh, 515px); scrollbar-width: thin; z-index: 20; }
+.desktop-sidebar .desktop-footer-extras { display: grid; gap: 1px; border-top: 1px solid var(--line); padding-top: 5px; margin-top: 5px; }
+:root[data-electron-client][data-theme] .desktop-sidebar .desktop-footer-extras :is(a,button) {
+  display: flex; gap: 9px; justify-content: flex-start; align-items: center; width: 100%; min-height: 30px;
+  margin: 0; padding: 5px 8px; font: 500 13px/1.35 var(--font-ui); text-transform: none; letter-spacing: normal;
+  background: transparent; color: var(--text); text-decoration: none; border: 0; border-radius: 7px;
+}
+:root[data-electron-client][data-theme] .desktop-sidebar .desktop-footer-extras :is(a,button):hover { background: #343434; }
+.desktop-sidebar .desktop-footer-extras .sidebar-footer-tray { display: grid; }
+
+:root[data-electron-client] .desktop-dream-history { padding-block: 4px 18px; border-bottom: 1px solid var(--line); }
+.desktop-dream-history > :is(header,div) { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.desktop-dream-history h2 { flex: 1; min-width: 185px; }
+.desktop-dream-history > div { margin-block: 10px 0; font-size: 13px; overflow-wrap: anywhere; }
+.desktop-dream-history time { color: var(--muted); font-variant-numeric: tabular-nums; }
+.desktop-dream-history p { color: var(--muted); font-size: 13px; margin-bottom: 0; }
+:root[data-electron-client][data-theme] .desktop-page-content .actors-board-scroller .actor-socket {
+  border-radius: 50%; padding: 0; width: 12px; height: 12px; min-height: 0; background-color: #444; border: 2px solid #1b1b1b;
+}
+:root[data-electron-client][data-theme] .desktop-page-content .actors-board-scroller .actor-socket:is(.source,.hover,:hover) { background: var(--accent-color); }
+:root[data-electron-client][data-theme] .desktop-page-content .channel-session-hero {
+  padding: 14px 0; border: 0; display: flex; flex-wrap: wrap; gap: 20px; background: none;
+  border-bottom: 1px solid var(--line);
+}
+.desktop-page-content .channel-session-titlebar { flex: 1 1 200px; }
+.desktop-page-content .channel-session-badges { flex: 1 1 355px; justify-content: flex-start; align-items: center; }
+.desktop-page-content .channel-session-copy h1 { font-size: 22px; }
+.desktop-page-content .channel-session-avatar { border-radius: 12px; flex-shrink: 0; }
+.desktop-page-content .channel-session-layout { grid-template-columns: minmax(175px, 30%) minmax(0, 1fr); gap: 16px; }
+:root[data-electron-client] .desktop-page-content .channel-session-shell { container-type: inline-size; }
+@container (max-width: 610px) {
+  .desktop-page-content .channel-session-layout { display: flex; flex-direction: column-reverse; overflow: visible; }
+}
+:root[data-electron-client] .desktop-page-content .debug-view { --success: #8d99af; }
+:root[data-electron-client][data-theme] .desktop-page-content .debug-view .debug-panel { border-radius: 12px; overflow-x: auto; }
+:root[data-electron-client][data-theme] .desktop-page-content .debug-view :is(h3,.debug-panel-title, .debug-template-toggle) {
+  font: 520 14px/1.35 var(--font-ui); color: var(--text); text-transform: none; letter-spacing: normal;
+}
+:root[data-electron-client][data-theme] .ui-plugins-panel {
+  background: var(--bg); color: var(--text); border-color: var(--line); font: 14px/1.5 var(--font-ui); width: min(525px,92vw);
+}
+:root[data-electron-client] .ui-plugins-panel .ui-plugins-header h2 { font: 600 22px/1.33 var(--font-ui); }
+:root[data-electron-client] .ui-plugins-panel :is(button,input[type=file]) { border-radius: 8px; }
+:root[data-electron-client] .ui-plugins-panel .ui-plugins-installed { border-radius: 12px; background: var(--surface-2); }
+
+:root[data-electron-client][data-theme] .tutorial-coachmark {
+  box-sizing: border-box; position: fixed; right: 24px; bottom: 24px; width: min(348px, calc(100vw - 48px));
+  padding: 18px; border: 1px solid #444; border-radius: 17px; background: #222; color: var(--text);
+  box-shadow: 0 14px 36px #0005; overflow-y: auto; max-height: calc(100dvh - 60px);
+}
+:root[data-electron-client] .tutorial-coachmark :is(.tutorial-kicker,.tutorial-progress) {
+  color: var(--muted); font: 500 12px/1.5 var(--font-ui); text-transform: none; letter-spacing: normal;
+}
+:root[data-electron-client] .tutorial-coachmark h2 { font: 600 18px/1.4 var(--font-ui); color: var(--text); margin: 10px 0 6px; }
+:root[data-electron-client] .tutorial-coachmark :is(p,.tutorial-empty-hint) { color: #cbc9c6; font: 14px/1.45 var(--font-ui); }
+:root[data-electron-client][data-theme] .tutorial-coachmark button {
+  font: 520 13px/1.35 var(--font-ui); background: #323232; color: var(--text); border-radius: 8px; border: none;
+  padding: 7px 14px; letter-spacing: normal; text-transform: none; box-shadow: none;
+}
+:root[data-electron-client][data-theme] .tutorial-coachmark button.tutorial-primary { background: var(--accent-color); color: #151515; }
+:root[data-electron-client][data-theme] .tutorial-highlight {
+  border-radius: 12px; border: 2px solid #aeb8d0; background: transparent; box-shadow: 0 0 0 200vmax rgb(0 0 0 / 35%);
+}
+:root[data-electron-client][data-theme] .desktop-issue-dialog {
+  width: min(502px, 94vw); max-height: 90dvh; padding: 22px 24px; color: var(--text); background: #1d1d1d;
+  border-radius: 18px; border: 1px solid #393939; box-shadow: 0 18px 48px #0006; margin: auto;
+}
+.desktop-issue-dialog::backdrop { background: #0007; }
+.desktop-issue-dialog > label { display: grid; gap: 6px; font: 500 13px/1.45 var(--font-ui); margin: 14px 0; color: var(--text); }
+:root[data-electron-client][data-theme] .desktop-issue-dialog > label textarea {
+  color: var(--text); background: #282828; border: 1px solid var(--line); padding: 8px 10px; font: 13px/1.5 var(--font-ui);
+  resize: vertical; width: 100%; border-radius: 8px;
+}
+.desktop-issue-dialog > small { text-align: right; margin: 12px 0 0; }
