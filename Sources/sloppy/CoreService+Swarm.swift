@@ -589,7 +589,7 @@ extension CoreService {
         let nodesByID = Dictionary(uniqueKeysWithValues: (board?.nodes ?? []).map { ($0.id, $0) })
         let routeAllowedActorIDs = routableActorIDs(project: project, task: task, board: board)
 
-        let preferredActors = preferredActorIDs(for: task, board: board)
+        let preferredActors = preferredActorIDs(for: task, board: board, project: project)
         for actorID in preferredActors {
             if let routeAllowedActorIDs, !routeAllowedActorIDs.contains(actorID) {
                 continue
@@ -621,13 +621,10 @@ extension CoreService {
             return nil
         }
 
-        if preferredActors.isEmpty,
-           let routeAllowedActorIDs,
-           !routeAllowedActorIDs.isEmpty {
-            for actorID in routeAllowedActorIDs.sorted() {
-                guard let node = nodesByID[actorID] else {
-                    continue
-                }
+        if let routeAllowedActorIDs {
+            let candidates = routeAllowedActorIDs.sorted().compactMap { nodesByID[$0] }
+            for node in orderedExecutors(candidates, project: project) {
+                let actorID = node.id
                 let channelID = normalizeWhitespace(node.channelId ?? "")
                 let resolvedChannelID: String?
                 if !channelID.isEmpty {
@@ -646,6 +643,7 @@ extension CoreService {
                     channelID: channel
                 )
             }
+            return nil
         }
 
         if let firstExecutor = resolveFirstExecutor(project: project, task: task, nodesByID: nodesByID, board: board) {
@@ -684,16 +682,16 @@ extension CoreService {
             return TaskDelegation(actorID: node.id, agentID: node.linkedAgentId, channelID: channel)
         }
 
-        for actorID in project.actors {
-            if let node = nodesByID[actorID], let delegation = tryNode(node) {
+        for node in orderedExecutors(project.actors.compactMap({ nodesByID[$0] }), project: project) {
+            if let delegation = tryNode(node) {
                 return delegation
             }
         }
 
         for teamID in project.teams {
             guard let team = resolveTeam(teamID, board: board) else { continue }
-            for memberID in team.memberActorIds {
-                if let node = nodesByID[memberID], let delegation = tryNode(node) {
+            for node in orderedExecutors(team.memberActorIds.compactMap({ nodesByID[$0] }), project: project) {
+                if let delegation = tryNode(node) {
                     return delegation
                 }
             }
@@ -701,8 +699,18 @@ extension CoreService {
 
         let agentNodes = nodesByID.values
             .filter { $0.kind == .agent && $0.linkedAgentId != nil }
-            .sorted(by: { $0.createdAt < $1.createdAt })
-        for node in agentNodes {
+            .sorted { $0.createdAt == $1.createdAt ? $0.id < $1.id : $0.createdAt < $1.createdAt }
+        // A project default outranks unrelated agents in the workspace. Explicit
+        // assignments, allowed routes and the project's own pool were checked first.
+        if project.autopilotSettings.enabled, isAutopilotManagedTask(project: project, task: task),
+           hasAutopilotDefaultAgent(project) {
+            let agentID = normalizeWhitespace(project.autopilotSettings.defaultAgentId ?? "")
+            if let node = agentNodes.first(where: { $0.linkedAgentId == agentID }) {
+                return tryNode(node)
+            }
+            return autopilotDelegationFallback(project: project, task: task)
+        }
+        for node in orderedExecutors(agentNodes, project: project) {
             if let delegation = tryNode(node) {
                 return delegation
             }
@@ -735,7 +743,7 @@ extension CoreService {
         )
     }
 
-    func preferredActorIDs(for task: ProjectTask, board: ActorBoardSnapshot?) -> [String] {
+    func preferredActorIDs(for task: ProjectTask, board: ActorBoardSnapshot?, project: ProjectRecord? = nil) -> [String] {
         var actorIDs: [String] = []
         var seen: Set<String> = []
 
@@ -766,7 +774,12 @@ extension CoreService {
         let resolvedTeam = task.teamId.flatMap { resolveTeam($0, board: board) }
         if let team = resolvedTeam {
             add(task.claimedActorId)
-            for memberActorID in team.memberActorIds {
+            var members = team.memberActorIds
+            if let project, let board {
+                let nodes = Dictionary(uniqueKeysWithValues: board.nodes.map { ($0.id, $0) })
+                members = orderedExecutors(members.compactMap { nodes[$0] }, project: project).map(\.id)
+            }
+            for memberActorID in members {
                 add(memberActorID)
             }
         }
@@ -1075,14 +1088,20 @@ extension CoreService {
         }
 
         let projects = await store.listProjects()
-        for var project in projects {
+        for project in projects {
             guard let taskIndex = project.tasks.firstIndex(where: { $0.id == taskID }) else {
                 continue
             }
 
             if isJournaledKanbanWorker(projectID: project.id, taskID: taskID, workerID: event.workerId) { return }
             var task = project.tasks[taskIndex]
-            guard task.status != ProjectTaskStatus.cancelled.rawValue else { continue }
+            guard task.status != ProjectTaskStatus.cancelled.rawValue, acceptsWorkerEvent(event, task: task) else { continue }
+            task.dispatch?.phase = .settled
+            defer {
+                if event.messageType == .workerCompleted || (task.dispatch != nil && task.statusValue == .blocked) {
+                    requestProjectPass(project.id)
+                }
+            }
             // An explicit block (including missing delegated completion) needs
             // reconciliation. A later worker failure must not reopen or retry it.
             let finish = event.payload.asObject?["delegateFinish"]?.asObject
@@ -1091,7 +1110,10 @@ extension CoreService {
             let declaredBlocked = event.messageType == .workerFailed
                 && finish?["finished"] == .bool(true) && finish?["status"] == .string("blocked")
             let isPilotTask = activeKanbanQueueRun(projectID: project.id)?.currentTaskId == task.id
-            let preservesBlockedStatus = task.status == ProjectTaskStatus.blocked.rawValue || missingCompletion || declaredBlocked
+            let outcome = workerExecutionOutcome(event)
+            let requiresReview = outcome?.requiresReconciliation == true || outcome?.state == .interrupted
+                || (task.dispatch != nil && event.messageType == .workerFailed && outcome?.retryable != true)
+            var preservesBlockedStatus = requiresReview || task.statusValue == .blocked || missingCompletion || declaredBlocked
                 || (isPilotTask && event.messageType == .workerFailed)
             var effectiveFailureNote = failureNote
             appendTaskLifecycleLog(
@@ -1104,11 +1126,24 @@ extension CoreService {
                 actorID: task.claimedActorId,
                 agentID: task.claimedAgentId
             )
-            let isModelError = effectiveFailureNote.map { isModelProviderError($0) } ?? false
+            let isModelError = outcome?.category == .provider && outcome?.retryable == true
             let maxModelRetries = 3
-            let modelRetryCount = isModelError
-                ? task.description.components(separatedBy: "Model provider error").count - 1
-                : 0
+            var modelRetryCount = 0
+            if event.messageType == .workerFailed, task.dispatch != nil {
+                modelRetryCount = await consecutiveTaskRunFailures(projectID: project.id, taskID: task.id)
+                // Never re-run work after a contradictory finish or let backlog planning reset the retry budget.
+                if task.statusValue == .done || modelRetryCount >= maxModelRetries {
+                    preservesBlockedStatus = true
+                    if effectiveFailureNote == nil {
+                        effectiveFailureNote = task.statusValue == .done
+                            ? "Worker failed after reporting completion. Check the saved result before resuming."
+                            : "The worker reached the retry limit."
+                    }
+                }
+                await finishLatestTaskRun(projectID: project.id, taskID: task.id, outcome: .failed,
+                                          summary: failureNote, metadata: ["reason": outcome?.code ?? "worker_failed"],
+                                          failureReason: failureNote, workerID: event.workerId, channelID: event.channelId)
+            }
 
             if event.messageType == .workerFailed, !preservesBlockedStatus, isModelError, modelRetryCount < maxModelRetries {
                 let prevRetryStatus = task.status
@@ -1124,9 +1159,7 @@ extension CoreService {
                         task.description += "\n\n\(note)"
                     }
                 }
-                project.tasks[taskIndex] = task
-                project.updatedAt = Date()
-                await store.saveProject(project)
+                guard await commitTask(task, in: project) != nil else { return }
                 await recordSystemStatusChange(projectID: project.id, taskID: task.id, from: prevRetryStatus, to: task.status, source: "system")
                 appendTaskLifecycleLog(
                     projectID: project.id,
@@ -1188,9 +1221,7 @@ extension CoreService {
                     }
                 }
 
-                project.tasks[taskIndex] = task
-                project.updatedAt = Date()
-                await store.saveProject(project)
+                guard await commitTask(task, in: project) != nil else { return }
                 await recordSystemStatusChange(projectID: project.id, taskID: task.id, from: prevRetryStatus, to: task.status, source: "system")
                 appendTaskLifecycleLog(
                     projectID: project.id,
@@ -1299,9 +1330,6 @@ extension CoreService {
 
                     if isReviewer || isAutopilotReviewer {
                         task.activeStage = .review
-                        project.tasks[taskIndex] = task
-                        project.updatedAt = Date()
-                        await store.saveProject(project)
                         await handleReviewHandoff(
                             project: project,
                             task: task,
@@ -1324,9 +1352,7 @@ extension CoreService {
                     let prevHandoffStatus = task.status
                     task.status = ProjectTaskStatus.ready.rawValue
                     task.updatedAt = Date()
-                    project.tasks[taskIndex] = task
-                    project.updatedAt = Date()
-                    await store.saveProject(project)
+                    guard await commitTask(task, in: project) != nil else { return }
                     await recordSystemStatusChange(projectID: project.id, taskID: task.id, from: prevHandoffStatus, to: task.status, source: "system")
                     appendTaskLifecycleLog(
                         projectID: project.id,
@@ -1361,10 +1387,19 @@ extension CoreService {
                     task.description += "\n\n\(note)"
                 }
             }
-            project.tasks[taskIndex] = task
-            project.updatedAt = Date()
-            await store.saveProject(project)
+            guard await commitTask(task, in: project) != nil else { return }
+            if event.messageType == .workerCompleted, task.dispatch != nil, let workerID = event.workerId,
+               let runOutcome = taskRunOutcome(forStatus: resolvedStatus),
+               await listTaskRuns(projectID: project.id, taskID: task.id).contains(where: { $0.workerId == workerID && $0.endedAt == nil }) {
+                await finishLatestTaskRun(projectID: project.id, taskID: task.id, outcome: runOutcome,
+                                          summary: delegatedFinishCompletionSummary(from: event), failureReason: effectiveFailureNote,
+                                          workerID: workerID, channelID: event.channelId)
+            }
             await recordSystemStatusChange(projectID: project.id, taskID: task.id, from: prevSyncStatus, to: resolvedStatus, source: task.claimedAgentId ?? "system")
+            if task.statusValue == .done {
+                if task.dispatch != nil { await cleanMergedTaskWorktree(projectID: project.id, taskID: task.id) }
+                _ = await promoteTasksUnblockedByCompletedDependency(projectID: project.id, completedTaskID: task.id)
+            }
             appendTaskLifecycleLog(
                 projectID: project.id,
                 taskID: task.id,

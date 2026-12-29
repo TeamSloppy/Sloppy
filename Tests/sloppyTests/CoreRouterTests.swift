@@ -1225,7 +1225,7 @@ func projectCreateCreatesWorkspaceDirectory() async throws {
 }
 
 @Test
-func projectTaskReadyStatusTriggersVisorBulletin() async throws {
+func projectTaskReadyStatusDispatchesWithoutVisorBulletin() async throws {
     let config = CoreConfig.test
     let service = CoreService(config: config)
     let router = CoreRouter(service: service)
@@ -1235,7 +1235,7 @@ func projectTaskReadyStatusTriggersVisorBulletin() async throws {
         ProjectCreateRequest(
             id: projectID,
             name: "Ready Bulletin Project",
-            description: "Triggers visor when task becomes ready",
+            description: "Dispatch a ready task without an eligible agent",
             channels: [.init(title: "General", channelId: "general")]
         )
     )
@@ -1270,10 +1270,12 @@ func projectTaskReadyStatusTriggersVisorBulletin() async throws {
     )
     #expect(updateTaskResponse.status == 200)
 
+    let dispatched = try decoder.decode(ProjectRecord.self, from: updateTaskResponse.body)
+    #expect(dispatched.tasks.first(where: { $0.id == taskID })?.statusValue == .blocked)
     let bulletinsResponse = await router.handle(method: "GET", path: "/v1/bulletins", body: nil)
     #expect(bulletinsResponse.status == 200)
     let bulletins = try decoder.decode([MemoryBulletin].self, from: bulletinsResponse.body)
-    #expect(!bulletins.isEmpty)
+    #expect(bulletins.isEmpty)
 }
 
 @Test

@@ -17,6 +17,8 @@ final class SessionMessageInboxFileStore {
         // Optional so existing queues decode unchanged and older Core versions can still read them.
         var recordedOnly: Bool?
         var steersActiveTurn: Bool?
+        var goalID: String?
+        var goalRevision: Date?
         var receiptState: String { recordedOnly == true ? "recorded" : state.rawValue }
     }
 
@@ -84,6 +86,7 @@ final class SessionMessageInboxFileStore {
             var request = existing.request
             request.acknowledgeAfterPersistence = entry.request.acknowledgeAfterPersistence
             guard existing.agentId == entry.agentId, existing.sessionId == entry.sessionId,
+                  existing.goalID == entry.goalID, existing.goalRevision == entry.goalRevision,
                   request == entry.request, existing.uiSubmission == entry.uiSubmission,
                   existing.origin?.agentId == entry.origin?.agentId,
                   existing.origin?.sessionId == entry.origin?.sessionId else { throw PeerSessionMessageError.conflict }

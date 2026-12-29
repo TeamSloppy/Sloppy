@@ -4,6 +4,7 @@ extension RuntimeSystem {
     /// Hand a post-tool disconnect to the journal owner. Only the owner can verify
     /// which tool effects were persisted before resuming the turn.
     func haltRetryAfterExecutedTools(
+        resuming: Bool,
         channelId: String,
         tracker: StreamActivityTracker,
         config: NativeAgentLoopConfig,
@@ -11,7 +12,7 @@ extension RuntimeSystem {
         outcomeHandler: (@Sendable (NativeAgentLoopOutcome) async -> Void)?,
         contextExhausted: Bool = false
     ) async -> Bool {
-        let continuingAfterTools = Self.isResumingTurn && config.managesPostToolRecovery && !contextExhausted
+        let continuingAfterTools = resuming && config.managesPostToolRecovery && !contextExhausted
         guard await tracker.hasExecutedTools || continuingAfterTools else { return false }
         let entries = await tracker.toolTranscriptEntries
         if !entries.isEmpty, let cached = sessionsByChannel[channelId]?.session {

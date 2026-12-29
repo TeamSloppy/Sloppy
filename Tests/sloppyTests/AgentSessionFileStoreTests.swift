@@ -5,6 +5,33 @@ import SloppyRuntime
 @testable import sloppy
 
 @Test
+func sessionJournalFollowsAppendOrderAfterClockRollback() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("clock-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let agent = "clock-agent"
+    _ = try AgentCatalogFileStore(agentsRootURL: root).createAgent(
+        AgentCreateRequest(id: agent, displayName: "Clock", role: "Test"), availableModels: []
+    )
+    let store = AgentSessionFileStore(agentsRootURL: root)
+    let now = Date(timeIntervalSince1970: 1_700_000_000)
+    let session = try store.createSession(agentID: agent, request: .init(title: "Journal", kind: .worker), createdAt: now)
+    let cursor = AgentSessionEvent(agentId: agent, sessionId: session.id, type: .runStatus,
+                                   createdAt: now.addingTimeInterval(2), runStatus: .init(stage: .responding, label: "Start"))
+    let finish = AgentSessionEvent(agentId: agent, sessionId: session.id, type: .runStatus,
+                                   createdAt: now.addingTimeInterval(1), runStatus: .init(stage: .done, label: "Finish"))
+    _ = try store.appendEvents(agentID: agent, sessionID: session.id, events: [cursor])
+    _ = try store.appendEvents(agentID: agent, sessionID: session.id, events: [finish])
+    for reader in [store, AgentSessionFileStore(agentsRootURL: root)] {
+        let detail = try reader.loadSession(agentID: agent, sessionID: session.id)
+        let after = try CoreService.workflowAgentEvents(detail.events, output: ["sessionAfterEventId": .string(cursor.id)])
+        #expect(after.map(\.id) == [finish.id])
+        let page = try reader.loadSessionPage(agentID: agent, sessionID: session.id, limit: 2)
+        #expect(page.events.map(\.id) == [cursor.id, finish.id])
+        #expect(try reader.loadSessionStatus(agentID: agent, sessionID: session.id).runStage == .done)
+    }
+}
+
+@Test
 func agentSessionStoreCachesListsAndInvalidatesSummarySidecar() throws {
     let rootURL = FileManager.default.temporaryDirectory
         .appendingPathComponent("agent-session-cache-\(UUID().uuidString)", isDirectory: true)
@@ -186,6 +213,24 @@ func agentSessionStorePaginatesCachedSessionList() throws {
     let page = try store.listSessions(agentID: agentID, limit: 1, offset: 1)
     #expect(page.count == 1)
     #expect(page.first?.id == second.id)
+}
+
+@Test
+func attachmentsCannotHideSiblingSessionJournals() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("siblings-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let resolver = AgentSessionPathResolver(agentDirectoryURL: root)
+    let day = Date(timeIntervalSince1970: 1_700_000_000)
+    let sessions = ["a", "b", "c"].map { resolver.canonicalLocation(sessionID: $0, createdAt: day) }
+    for session in sessions {
+        try FileManager.default.createDirectory(at: session.assetsURL, withIntermediateDirectories: true)
+        try Data().write(to: session.sessionFileURL)
+        try Data().write(to: session.assetsURL.appendingPathComponent("session.jsonl"))
+    }
+    for session in sessions {
+        #expect(resolver.existingLocation(sessionID: session.sessionID)?.sessionFileURL.path == session.sessionFileURL.path)
+    }
+    #expect(Set(resolver.canonicalSessionFiles().map(\.path)) == Set(sessions.map(\.sessionFileURL.path)))
 }
 
 @Test

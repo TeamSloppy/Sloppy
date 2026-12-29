@@ -113,6 +113,10 @@ struct SloppyApp: AsyncParsableCommand {
 @main
 enum SloppyMain {
     static func main() async {
+        if Array(CommandLine.arguments.dropFirst()) == [SessionProcessSpool.supervisorArgument] {
+            await SessionProcessSpool.supervise()
+            return
+        }
         await SloppyApp.mainWithStyledHelp()
     }
 }

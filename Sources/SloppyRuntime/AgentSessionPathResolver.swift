@@ -110,58 +110,67 @@ public struct AgentSessionPathResolver {
         if let directory = cachedDirectory(sessionID: sessionID) {
             return canonicalLocation(sessionID: sessionID, directoryURL: directory)
         }
-        guard let enumerator = fileManager.enumerator(
-            at: sessionsDirectoryURL,
-            includingPropertiesForKeys: [.isRegularFileKey],
-            options: [.skipsHiddenFiles]
-        ) else {
-            return nil
-        }
-
-        for case let fileURL as URL in enumerator {
-            if skipSessionAssets(fileURL, enumerator: enumerator) { continue }
-            guard fileURL.lastPathComponent == "session.jsonl",
-                  fileURL.deletingLastPathComponent().lastPathComponent == sessionID,
-                  fileManager.fileExists(atPath: fileURL.path) else {
-                continue
-            }
+        var match: Location?
+        visitSessionJournals { fileURL in
             let directory = fileURL.deletingLastPathComponent()
+            guard directory.lastPathComponent == sessionID,
+                  fileManager.fileExists(atPath: fileURL.path) else { return false }
             rememberDirectory(directory, sessionID: sessionID)
-            return canonicalLocation(sessionID: sessionID, directoryURL: directory)
+            match = canonicalLocation(sessionID: sessionID, directoryURL: directory)
+            return true
         }
-        return nil
+        return match
     }
 
     public func canonicalSessionFiles() -> [URL] {
-        guard let enumerator = fileManager.enumerator(
-            at: sessionsDirectoryURL,
-            includingPropertiesForKeys: [.isRegularFileKey],
-            options: [.skipsHiddenFiles]
-        ) else {
-            return []
-        }
         var files: [URL] = []
         var seen = Set<String>()
-        for case let fileURL as URL in enumerator {
-            if skipSessionAssets(fileURL, enumerator: enumerator) { continue }
-            if fileURL.lastPathComponent == "session.jsonl" {
-                files.append(fileURL)
-                let directory = fileURL.deletingLastPathComponent()
-                let sessionID = directory.lastPathComponent
-                if seen.insert(sessionID).inserted {
-                    rememberDirectory(directory, sessionID: sessionID)
-                }
+        visitSessionJournals { fileURL in
+            files.append(fileURL)
+            let directory = fileURL.deletingLastPathComponent()
+            let sessionID = directory.lastPathComponent
+            if seen.insert(sessionID).inserted {
+                rememberDirectory(directory, sessionID: sessionID)
             }
+            return false
         }
         return files
     }
 
-    private func skipSessionAssets(_ url: URL, enumerator: FileManager.DirectoryEnumerator) -> Bool {
-        guard url.lastPathComponent == "assets",
-              fileManager.fileExists(atPath: url.deletingLastPathComponent().appendingPathComponent("session.jsonl", isDirectory: false).path)
-        else { return false }
-        enumerator.skipDescendants()
-        return true
+    /// Return true from the visitor to stop at the first matching journal.
+    private func visitSessionJournals(_ visit: (URL) -> Bool) {
+        #if os(Windows)
+        // On Windows Foundation's skipDescendants can also hide later sibling sessions.
+        var pending = [sessionsDirectoryURL]
+        let keys: Set<URLResourceKey> = [.isDirectoryKey, .isSymbolicLinkKey]
+        while let directory = pending.popLast() {
+            guard let entries = try? fileManager.contentsOfDirectory(
+                at: directory, includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles]
+            ) else { continue }
+            let journal = entries.first { $0.lastPathComponent == "session.jsonl" }
+            if let journal, visit(journal) { return }
+            for entry in entries {
+                if journal != nil && entry.lastPathComponent == "assets" { continue }
+                guard let info = try? entry.resourceValues(forKeys: keys),
+                      info.isDirectory == true, info.isSymbolicLink != true else { continue }
+                pending.append(entry)
+            }
+        }
+        #else
+        guard let enumerator = fileManager.enumerator(
+            at: sessionsDirectoryURL,
+            includingPropertiesForKeys: [.isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        ) else { return }
+        for case let fileURL as URL in enumerator {
+            if fileURL.lastPathComponent == "assets",
+               fileManager.fileExists(atPath: fileURL.deletingLastPathComponent().appendingPathComponent("session.jsonl", isDirectory: false).path) {
+                enumerator.skipDescendants()
+                continue
+            }
+            if fileURL.lastPathComponent == "session.jsonl", visit(fileURL) { return }
+        }
+        #endif
     }
 
     public static func sessionID(fromCanonicalSessionFile fileURL: URL) -> String {

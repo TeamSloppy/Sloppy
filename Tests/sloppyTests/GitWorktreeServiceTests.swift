@@ -9,19 +9,7 @@ private func makeGitRepo() throws -> URL {
     try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
 
     func git(_ args: [String]) throws {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-        process.arguments = args
-        process.currentDirectoryURL = tmpDir
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = pipe
-        try process.run()
-        try waitForProcessExit(process, timeoutSeconds: 10, operation: "git \(args.joined(separator: " "))")
-        guard process.terminationStatus == 0 else {
-            let out = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-            throw NSError(domain: "git", code: Int(process.terminationStatus), userInfo: [NSLocalizedDescriptionKey: out])
-        }
+        try runGit(args, in: tmpDir)
     }
 
     try git(["init", "--initial-branch=main"])
@@ -48,6 +36,24 @@ func gitWorktreeCreateAndRemove() async throws {
 
     try await service.removeWorktree(repoPath: repoURL.path, worktreePath: result.worktreePath)
     #expect(!FileManager.default.fileExists(atPath: result.worktreePath))
+}
+
+@Test
+func worktreeStorageMeasuresNestedFilesAndRechecksAfterDeletion() async throws {
+    let config = CoreConfig.test
+    let workspace = config.resolvedWorkspaceRootURL()
+    defer { try? FileManager.default.removeItem(at: workspace) }
+    let service = CoreService(config: config, persistenceBuilder: InMemoryCorePersistenceBuilder())
+    let root = await service.managedWorktreesURL
+    let checkout = root.appendingPathComponent("pilot/task/.hidden", isDirectory: true)
+    try FileManager.default.createDirectory(at: checkout, withIntermediateDirectories: true)
+    let before = try await service.worktreeStorageStatus()
+    let file = checkout.appendingPathComponent("result.bin")
+    try Data(repeating: 0x55, count: 16_384).write(to: file)
+    let stored = try await service.worktreeStorageStatus()
+    #expect(stored.usedBytes > before.usedBytes)
+    try FileManager.default.removeItem(at: file)
+    #expect(try await service.worktreeStorageStatus().usedBytes < stored.usedBytes)
 }
 
 @Test
@@ -201,28 +207,9 @@ func gitWorktreeBranchDiff() async throws {
     let newFile = URL(fileURLWithPath: result.worktreePath).appendingPathComponent("feature.txt")
     try "new content".write(to: newFile, atomically: true, encoding: .utf8)
 
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-    process.arguments = ["add", ".", "--", "-e"]
-    process.currentDirectoryURL = URL(fileURLWithPath: result.worktreePath)
-    let p2 = Process()
-    p2.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-    p2.arguments = ["add", "."]
-    p2.currentDirectoryURL = URL(fileURLWithPath: result.worktreePath)
-    try p2.run()
-    try waitForProcessExit(p2, timeoutSeconds: 10, operation: "git add .")
-
-    let p3 = Process()
-    p3.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-    p3.arguments = ["commit", "-m", "Add feature"]
-    p3.currentDirectoryURL = URL(fileURLWithPath: result.worktreePath)
-    p3.environment = ["GIT_AUTHOR_EMAIL": "test@sloppy.dev", "GIT_AUTHOR_NAME": "Test",
-                      "GIT_COMMITTER_EMAIL": "test@sloppy.dev", "GIT_COMMITTER_NAME": "Test"]
-    let commitPipe = Pipe()
-    p3.standardOutput = commitPipe
-    p3.standardError = commitPipe
-    try p3.run()
-    try waitForProcessExit(p3, timeoutSeconds: 10, operation: "git commit -m Add feature")
+    let checkout = URL(fileURLWithPath: result.worktreePath)
+    try runGit(["add", "."], in: checkout)
+    try runGit(["commit", "-m", "Add feature"], in: checkout)
 
     let diff = try await service.branchDiff(repoPath: repoURL.path, branchName: result.branchName, baseBranch: "main")
     #expect(!diff.isEmpty)
@@ -402,8 +389,9 @@ private func installExternalDiff(in directory: URL, body: String) throws {
 
 private func runGit(_ args: [String], in directory: URL) throws {
     let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-    process.arguments = args
+    try PlatformProcess.configure(
+        process, command: "git", arguments: args, environment: ProcessInfo.processInfo.environment
+    )
     process.currentDirectoryURL = directory
     let pipe = Pipe()
     process.standardOutput = pipe

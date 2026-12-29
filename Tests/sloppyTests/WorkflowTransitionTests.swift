@@ -129,7 +129,7 @@ private actor TransitionCapture {
     var executions = 0
     func executed() { executions += 1 }
     var persistence: WorkflowRunner.Persistence {
-        .init(saveRun: { _ in }, saveStep: { await self.save($0) }, saveAction: { _ in })
+        .init(checkpoint: { _, _ in }, saveStep: { await self.save($0) })
     }
     private func save(_ step: WorkflowRunStep) { steps.append(step) }
 }

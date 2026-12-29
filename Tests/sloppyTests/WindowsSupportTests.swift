@@ -58,6 +58,48 @@ import Testing
         #expect(result.asObject?["stdout"]?.asString?.contains("WINDOWS_EXEC_OK") == true)
     }
 
+    @Test(.timeLimit(.minutes(1)))
+    func foregroundCommandDrainsBothPipesPastTheCaptureLimit() async throws {
+        let script = """
+        $out = [Console]::OpenStandardOutput()
+        $err = [Console]::OpenStandardError()
+        $a = [Text.Encoding]::ASCII.GetBytes('a' * 32768)
+        $b = [Text.Encoding]::ASCII.GetBytes('b' * 32768)
+        for ($i = 0; $i -lt 8; $i++) {
+            $out.Write($a, 0, $a.Length)
+            $err.Write($b, 0, $b.Length)
+        }
+        exit 7
+        """
+        let result = try await runForegroundProcess(
+            command: "powershell.exe", arguments: ["-NoProfile", "-NonInteractive", "-Command", script],
+            cwd: nil, timeoutMs: 30_000, maxOutputBytes: 127
+        )
+        let payload = try #require(result.asObject)
+        #expect(payload["exitCode"]?.asInt == 7)
+        #expect(payload["timedOut"] == .bool(false))
+        for (stream, character) in [("stdout", "a"), ("stderr", "b")] {
+            #expect(payload[stream]?.asString == String(repeating: character, count: 127))
+            #expect(payload[stream + "TotalBytes"]?.asInt == 262_144)
+            #expect(payload[stream + "Truncated"] == .bool(true))
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func foregroundCommandDeadlineStillAppliesDuringContinuousOutput() async throws {
+        let script = """
+        $out = [Console]::OpenStandardOutput()
+        $bytes = [Text.Encoding]::ASCII.GetBytes('x' * 8192)
+        $end = [DateTime]::UtcNow.AddSeconds(10)
+        while ([DateTime]::UtcNow -lt $end) { $out.Write($bytes, 0, $bytes.Length) }
+        """
+        let result = try await runForegroundProcess(
+            command: "powershell.exe", arguments: ["-NoProfile", "-NonInteractive", "-Command", script],
+            cwd: nil, timeoutMs: 1_000, maxOutputBytes: 127
+        )
+        #expect(result.asObject?["timedOut"] == .bool(true))
+    }
+
     @Test func windowsLibraryLoaderResolvesExport() throws {
         let system = ProcessInfo.processInfo.environment["SystemRoot"] ?? "C:/Windows"
         let library = try #require(PlatformDynamicLibrary.open(system + "/System32/kernel32.dll"))

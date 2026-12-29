@@ -8,6 +8,7 @@ import Tracing
 
 extension CoreService {
     func waitForStartup(dispatchReadyTasks: Bool = true) async {
+        await runtimeSetup.value
         await sessionOrchestrator.setPendingMessageIDsProvider { [weak self] agentID, sessionID in
             await self?.pendingSessionMessageIDs(agentID: agentID, sessionID: sessionID) ?? []
         }
@@ -53,10 +54,24 @@ extension CoreService {
             readyTaskStartupDispatchInProgress = false
         }
 
-        let readyTasks = await store.listProjects().flatMap { project in
-            project.tasks
-                .filter { project.automaticTaskPickupEnabled && $0.status == ProjectTaskStatus.ready.rawValue }
-                .map { (project.id, $0.id) }
+        let recovery = Task { await self.recoverTaskDispatches() }
+        dispatchRecovery = recovery
+        await recovery.value
+        guard !recovery.isCancelled else { return }
+        dispatchRecovery = nil
+        let projects = await store.listProjects()
+        for project in projects {
+            for review in queuedReviews(in: project) {
+                await startQueuedReview(projectID: project.id, taskID: review.id)
+            }
+        }
+        for project in projects where project.automaticTaskPickupEnabled && project.autopilotSettings.enabled && !project.isArchived {
+            if await store.listInitiatives(projectID: project.id).contains(where: { $0.allowsGoalWork }) {
+                requestProjectPass(project.id)
+            }
+        }
+        let readyTasks = projects.flatMap { project in
+            readyQueue(in: project).map { (project.id, $0.id) }
         }
 
         guard !readyTasks.isEmpty else {

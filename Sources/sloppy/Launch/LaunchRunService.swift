@@ -48,18 +48,31 @@ actor LaunchRunService {
         let records = try await store.loadLaunchSessions()
         guard !loaded else { return }
         var recovered: [LaunchSessionState] = []
+        var survivors: [(LaunchRun, String)] = []
+        var snapshots: [String: LaunchSessionState] = [:]
         for var record in records {
             var changed = false
             for index in record.runs.indices where record.runs[index].status.isActive {
+                let run = record.runs[index]
+                if let receipt = await processes.recoverableProcess(sessionID: processSession(run), pid: run.processID) {
+                    survivors.append((run, receipt.id))
+                    continue
+                }
                 record.runs[index].status = .failed
                 record.runs[index].error = "Core restarted; this launch is no longer managed. Start it again."
                 record.runs[index].finishedAt = Date()
                 changed = true
             }
-            sessions[key(record.agentID, record.sessionID)] = record
+            snapshots[key(record.agentID, record.sessionID)] = record
             if changed { recovered.append(record) }
         }
+        guard !loaded else { return }
+        sessions = snapshots
         loaded = true
+        for (run, process) in survivors {
+            processIDs[run.id] = process
+            jobs[run.id] = Task { await self.monitorRecoveredLaunch(run, process: process) }
+        }
         for record in recovered where sessions[key(record.agentID, record.sessionID)] == record {
             try await writeSnapshot(record)
         }
@@ -155,9 +168,18 @@ actor LaunchRunService {
     func retainsCheckout(_ path: String) async throws -> Bool {
         try await hydrate()
         let root = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+        func sameCheckout(_ saved: String) -> Bool {
+            if saved == path || saved == root { return true }
+            let candidate = URL(fileURLWithPath: saved).resolvingSymlinksInPath().path
+            #if os(Windows)
+            return candidate.caseInsensitiveCompare(root) == .orderedSame
+            #else
+            return candidate == root
+            #endif
+        }
         return sessions.values.contains { state in
-            (!state.isArchived && state.configurations.contains { $0.request.checkoutPath == root })
-                || state.runs.contains { $0.status.isActive && $0.configuration.request.checkoutPath == root }
+            (!state.isArchived && state.configurations.contains { sameCheckout($0.request.checkoutPath) })
+                || state.runs.contains { $0.status.isActive && sameCheckout($0.configuration.request.checkoutPath) }
         }
     }
 
@@ -402,8 +424,32 @@ actor LaunchRunService {
         }
     }
 
-    private func monitor(_ process: String, run: LaunchRun) async throws {
-        let prefix = sessions[key(run.configuration.agentID, run.configuration.sessionID)]?.runs.first(where: { $0.id == run.id })?.logs ?? ""
+    private func monitorRecoveredLaunch(_ run: LaunchRun, process: String) async {
+        defer {
+            jobs[run.id] = nil
+            processIDs[run.id] = nil
+        }
+        do {
+            try await monitor(process, run: run, recovered: true)
+            try Task.checkCancellation()
+            // Do not guess which remaining build or launch commands are safe to replay.
+            guard run.status == .running && run.launchSucceeded else {
+                throw Failure.unavailable("The command finished after a restart. Review the build log before starting the next step.")
+            }
+            try await change(run) { $0.status = .completed; $0.finishedAt = Date() }
+        } catch {
+            guard !Task.isCancelled else { return }
+            try? await change(run) { $0.status = .failed; $0.error = error.localizedDescription; $0.finishedAt = Date() }
+        }
+        await processes.cleanup(sessionID: processSession(run))
+    }
+
+    private func monitor(_ process: String, run: LaunchRun, recovered: Bool = false) async throws {
+        var prefix = sessions[key(run.configuration.agentID, run.configuration.sessionID)]?.runs.first(where: { $0.id == run.id })?.logs ?? ""
+        if recovered, let command = prefix.range(of: "\n$ ", options: .backwards),
+           let end = prefix[command.upperBound...].firstIndex(of: "\n") {
+            prefix = String(prefix[...end])
+        }
         while true {
             try Task.checkCancellation()
             let status = try await processes.status(sessionID: processSession(run), processID: process)

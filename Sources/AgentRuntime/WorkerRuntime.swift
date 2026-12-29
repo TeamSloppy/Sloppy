@@ -158,6 +158,7 @@ public actor WorkerRuntime {
     private let eventBus: EventBus
     private var executor: any WorkerExecutor
     private var workers: [String: WorkerState] = [:]
+    private var executions: [String: Task<Void, Never>] = [:]
     private var artifacts: [String: String] = [:]
 
     public init(eventBus: EventBus, executor: any WorkerExecutor = DefaultWorkerExecutor()) {
@@ -196,9 +197,10 @@ public actor WorkerRuntime {
             ]
         )
 
-        if autoStart {
-            Task {
+        if autoStart, workers[workerId]?.status == .queued {
+            executions[workerId] = Task {
                 await self.execute(workerId: workerId)
+                if !Task.isCancelled { self.executions[workerId] = nil }
             }
         }
 
@@ -224,10 +226,14 @@ public actor WorkerRuntime {
             payload: ["progress": .string("worker_started")]
         )
 
+        // Publishing progress suspends this actor. A stop may have arrived in the meantime.
+        guard workers[workerId]?.status == .running else { return }
+        let autoStarted = executions[workerId] != nil
         let executor = self.executor
 
         do {
             let result = try await executor.execute(workerId: workerId, spec: state.spec)
+            guard !autoStarted || !Task.isCancelled else { return }
             switch result {
             case .completed(let summary, let payload):
                 _ = await completeNow(workerId: workerId, summary: summary, payload: payload)
@@ -248,6 +254,7 @@ public actor WorkerRuntime {
                 )
             }
         } catch {
+            guard !autoStarted || !Task.isCancelled else { return }
             let prefix = state.spec.mode == .fireAndForget
                 ? "Fire-and-forget execution failed"
                 : "Worker execution failed"
@@ -332,6 +339,7 @@ public actor WorkerRuntime {
         }
 
         let executor = self.executor
+        executions.removeValue(forKey: workerId)?.cancel()
         await fail(workerId: workerId, error: reason ?? "Worker cancelled")
         await executor.cancel(workerId: workerId, spec: state.spec)
         return true
@@ -448,6 +456,8 @@ public actor WorkerRuntime {
 
     /// Clears worker and artifact maps before recovery replay.
     public func resetForRecovery() {
+        for task in executions.values { task.cancel() }
+        executions.removeAll()
         workers.removeAll()
         artifacts.removeAll()
     }

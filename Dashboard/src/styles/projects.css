@@ -1206,6 +1206,91 @@
   margin: 0;
 }
 
+.project-agent-limits,
+.project-goal-form,
+.project-goal-state {
+  border-top: 1px solid var(--line);
+  margin-block: 16px;
+  padding-top: 16px;
+}
+
+.project-agent-limits summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.project-goal-form,
+.project-goal-state {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  max-width: 640px;
+}
+
+.project-goal-form > label {
+  display: grid;
+  gap: 6px;
+  font: inherit;
+}
+
+.project-goal-form :is(textarea, input:not([type="checkbox"])) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 9px 10px;
+  font: inherit;
+  color: var(--text);
+  background: var(--settings-control-bg, var(--bg));
+  border: 1px solid var(--settings-control-border, var(--line));
+  border-radius: var(--control-radius);
+  resize: vertical;
+}
+
+.project-goal-form input[type="number"] {
+  max-width: 96px;
+}
+
+.project-goal-form :is(input, textarea):focus-visible,
+.project-agent-limits summary:focus-visible {
+  outline: 2px solid var(--settings-focus, var(--accent));
+  outline-offset: 2px;
+}
+
+.project-goal-state > button {
+  justify-self: start;
+}
+
+.project-goal-state p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.project-goal-evidence {
+  display: block;
+  width: fit-content;
+  margin: 4px 0 8px;
+  font-size: 0.875em;
+  color: var(--text);
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+}
+
+.project-goal-state + .project-overview-task-meta {
+  margin-bottom: 12px;
+}
+
+.project-goal-switch {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.project-goal-form .project-worker-modal-actions {
+  flex-wrap: wrap;
+}
+
 .project-pane-head {
   display: flex;
   justify-content: space-between;

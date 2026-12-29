@@ -92,10 +92,11 @@ private func installQueueExecutor(in service: CoreService) async throws -> Queue
 }
 
 private func queueUntil(
-    _ service: CoreService, projectID: String = "pilot", taskID: String, matches: (KanbanQueueRun) -> Bool
+    _ service: CoreService, projectID: String = "pilot", taskID: String,
+    timeout: Duration = .seconds(8), matches: (KanbanQueueRun) -> Bool
 ) async throws -> KanbanQueueRun {
     let clock = ContinuousClock()
-    let deadline = clock.now + .seconds(8)
+    let deadline = clock.now + timeout
     repeat {
         await service.processKanbanQueue()
         let run = try await service.getKanbanQueueRun(projectID: projectID, taskID: taskID)
@@ -295,7 +296,9 @@ private func setupKanbanReview(_ service: CoreService, repo: URL, provider: Revi
 
 private func reviewFixtureRepo(_ url: URL) async throws -> String {
     try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-    try "original\n".write(to: url.appendingPathComponent("note.txt"), atomically: true, encoding: .utf8)
+    // The repo is private until initialization finishes. Avoid replacing a
+    // freshly created file while Windows still has a handle open on it.
+    try "original\n".write(to: url.appendingPathComponent("note.txt"), atomically: false, encoding: .utf8)
     for args in [["init", "-b", "main"], ["add", "note.txt"], ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "base"]] {
         let value = try await runForegroundProcess(command: "git", arguments: args, cwd: url, timeoutMs: 10_000, maxOutputBytes: 16_384)
         try #require(value.asObject?["exitCode"]?.asInt == 0, "Git fixture failed: \(value)")
@@ -313,7 +316,8 @@ func kanbanAutopilotReviewRetriesAndRepairsWithoutPublishing() async throws {
     let worker = ReviewFixtureWorker([.transient, .submit, .submit])
     try await setupKanbanReview(service, repo: repo, provider: provider, worker: worker)
     let run = try await service.enqueueKanbanTask(projectID: "pilot", taskID: "target", request: .init(intent: .execute))
-    let finished = try await queueUntil(service, taskID: "target") { $0.isTerminal }
+    // Multiple rounds of Git checkout, diff and repair launch real subprocesses.
+    let finished = try await queueUntil(service, taskID: "target", timeout: .seconds(30)) { $0.isTerminal }
     #expect(finished.phase == .completed)
     #expect(finished.id == run.id)
     #expect(finished.executionAttempts?.map(\.state) == [.retry, .submitted, .submitted])
@@ -347,7 +351,7 @@ func kanbanAutopilotReviewEscalatesInsteadOfReplaying(scenario: String) async th
     let worker = ReviewFixtureWorker([result])
     try await setupKanbanReview(service, repo: repo, provider: provider, worker: worker)
     _ = try await service.enqueueKanbanTask(projectID: "pilot", taskID: "target", request: .init(intent: .execute))
-    let finished = try await queueUntil(service, taskID: "target") { $0.isTerminal }
+    let finished = try await queueUntil(service, taskID: "target", timeout: .seconds(30)) { $0.isTerminal }
     #expect(finished.phase == .blocked)
     let reason: KanbanQueueRun.Reason = switch scenario {
     case "ambiguous": .reconciliationRequired

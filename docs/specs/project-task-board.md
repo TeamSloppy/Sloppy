@@ -50,7 +50,9 @@ Sloppy projects are the operator-facing unit for grouping repository context, ch
 - **Projects → Settings → Workers** contains the existing autopilot settings and an **Automatic task pickup** switch.
 - Pickup is enabled by default, including for older projects without `automaticTaskPickupEnabled`.
 - Disabling pickup keeps ready tasks queued across server startup, Kanban maintenance, and status or assignee updates. It also pauses autopilot backlog scheduling, even when autopilot remains enabled.
-- Running tasks continue. Re-enabling pickup allows the next maintenance pass to dispatch ready tasks under the existing routing rules.
+- Running tasks continue. Re-enabling pickup immediately wakes the dispatcher. Maintenance also checks the queue for missed notifications.
+- **Concurrent tasks per agent** limits new assignments within this project. A zero limit pauses an agent. When assignments are flexible, prefer the eligible agent with fewer active tasks.
+- See [Autonomous project execution](./autonomous-execution.md) for goal budgets, crash recovery, intervention rules and before/after measurements.
 - **Stop all task executions** in Workers immediately disables pickup, interrupts task sessions and their processes, and cancels active workers and tasks. Queued tasks remain on the board. Failures and unconfirmed remote stops are reported in the settings panel.
 - The project API persists `automaticTaskPickupEnabled` independently of `autopilotSettings`; partial updates preserve it when omitted.
 

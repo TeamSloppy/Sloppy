@@ -35,6 +35,8 @@ public struct ProjectAutopilotSettings: Codable, Sendable, Equatable {
     public var trustedAuthors: [String]
     public var pickupRules: ProjectTaskPickupRules
     public var maxParallelTasks: Int
+    /// Concurrency limits keyed by agent ID. A zero limit pauses that agent for this project.
+    public var agentTaskLimits: [String: Int]
     public var canUseWeb: Bool
     public var canEditFiles: Bool
     public var canRunCommands: Bool
@@ -51,6 +53,7 @@ public struct ProjectAutopilotSettings: Codable, Sendable, Equatable {
         ignoredTags: [String] = [],
         trustedAuthors: [String] = [],
         maxParallelTasks: Int = 1,
+        agentTaskLimits: [String: Int] = [:],
         canUseWeb: Bool = false,
         canEditFiles: Bool = false,
         canRunCommands: Bool = false,
@@ -68,6 +71,7 @@ public struct ProjectAutopilotSettings: Codable, Sendable, Equatable {
         self.trustedAuthors = trustedAuthors
         self.pickupRules = pickupRules
         self.maxParallelTasks = max(1, maxParallelTasks)
+        self.agentTaskLimits = agentTaskLimits.mapValues { max(0, $0) }
         self.canUseWeb = canUseWeb
         self.canEditFiles = canEditFiles
         self.canRunCommands = canRunCommands
@@ -86,6 +90,7 @@ public struct ProjectAutopilotSettings: Codable, Sendable, Equatable {
         case trustedAuthors
         case pickupRules
         case maxParallelTasks
+        case agentTaskLimits
         case canUseWeb
         case canEditFiles
         case canRunCommands
@@ -106,6 +111,8 @@ public struct ProjectAutopilotSettings: Codable, Sendable, Equatable {
         trustedAuthors = try container.decodeIfPresent([String].self, forKey: .trustedAuthors) ?? []
         pickupRules = try container.decodeIfPresent(ProjectTaskPickupRules.self, forKey: .pickupRules) ?? .init()
         maxParallelTasks = max(1, try container.decodeIfPresent(Int.self, forKey: .maxParallelTasks) ?? 1)
+        agentTaskLimits = try container.decodeIfPresent([String: Int].self, forKey: .agentTaskLimits)?
+            .mapValues { max(0, $0) } ?? [:]
         canUseWeb = try container.decodeIfPresent(Bool.self, forKey: .canUseWeb) ?? false
         canEditFiles = try container.decodeIfPresent(Bool.self, forKey: .canEditFiles) ?? false
         canRunCommands = try container.decodeIfPresent(Bool.self, forKey: .canRunCommands) ?? false

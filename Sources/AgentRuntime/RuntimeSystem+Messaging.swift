@@ -5,8 +5,13 @@ import PluginSDK
 import Protocols
 
 extension RuntimeSystem {
-    @TaskLocal static var shouldYieldAtToolBoundary: (@Sendable () async -> Bool)?
-    @TaskLocal static var isResumingTurn = false
+    // Pass this context through retries explicitly. Optimized Linux builds can
+    // crash in swift_task_localValuePush when binding the worker callbacks.
+    struct ResponseTurn: Sendable {
+        let resuming: Bool
+        let shouldYieldAtToolBoundary: (@Sendable () async -> Bool)?
+        let workerStart: WorkerStart?
+    }
 }
 
 public extension RuntimeSystem {
@@ -94,23 +99,20 @@ public extension RuntimeSystem {
             let taskID = UUID()
             let responseTask = Task { [weak self] in
                 guard let self else { return }
-                await Self.$isResumingTurn.withValue(resumingTurn) {
-                    await Self.$shouldYieldAtToolBoundary.withValue(shouldYieldAtToolBoundary) {
-                        await Self.$beforeWorkerSampling.withValue(workerStart) {
-                            await self.respondInline(
-                                channelId: channelId,
-                                userMessage: Self.contentForModel(content: request.content, attachments: request.attachments),
-                                model: request.model,
-                                reasoningEffort: request.reasoningEffort,
-                                onResponseChunk: onResponseChunk,
-                                toolInvoker: toolInvoker,
-                                observationHandler: observationHandler,
-                                nativeLoopConfig: nativeLoopConfig,
-                                nativeLoopOutcomeHandler: nativeLoopOutcomeHandler
-                            )
-                        }
-                    }
-                }
+                let turn = ResponseTurn(resuming: resumingTurn, shouldYieldAtToolBoundary: shouldYieldAtToolBoundary,
+                                        workerStart: workerStart)
+                await self.respondInline(
+                    turn: turn,
+                    channelId: channelId,
+                    userMessage: Self.contentForModel(content: request.content, attachments: request.attachments),
+                    model: request.model,
+                    reasoningEffort: request.reasoningEffort,
+                    onResponseChunk: onResponseChunk,
+                    toolInvoker: toolInvoker,
+                    observationHandler: observationHandler,
+                    nativeLoopConfig: nativeLoopConfig,
+                    nativeLoopOutcomeHandler: nativeLoopOutcomeHandler
+                )
             }
             activeResponseTasks[channelId] = ActiveResponseTask(id: taskID, task: responseTask)
             await withTaskCancellationHandler {

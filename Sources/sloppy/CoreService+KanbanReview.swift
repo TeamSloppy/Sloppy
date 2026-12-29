@@ -55,7 +55,7 @@ extension CoreService {
         }
         var attempt = attempts[index]
         if attempt.state == .reserved {
-            guard !readyTaskPickups.contains("\(project.id):\(task.id)") else { return true }
+            guard !pendingTaskLaunches.contains(ProjectTaskKey(projectID: project.id, taskID: task.id)) else { return true }
             if let event = await kanbanWorkerTerminalEvent(attempt) {
                 guard let latest = await store.project(id: project.id), latest == project else { return true }
                 let payload = event.payload.asObject ?? [:]

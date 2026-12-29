@@ -169,6 +169,8 @@ struct RunCommand: AsyncParsableCommand {
             logger.info("sloppy initialized")
 
             await service.bootstrapChannelPlugins()
+            // Recover queued work even when no bulletin is requested and no chat is opened.
+            await service.waitForStartup()
 
             try await server.acceptRequests()
             do {

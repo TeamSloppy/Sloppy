@@ -2375,7 +2375,7 @@ export function ProjectsView({
     }
 
     if (selectedTab === "initiatives") {
-      return <ProjectInitiativesTab project={project} />;
+      return <ProjectInitiativesTab project={project} onProjectSnapshot={replaceProjectInState} />;
     }
 
     if (selectedTab === "tasks") {

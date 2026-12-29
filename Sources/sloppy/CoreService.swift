@@ -352,11 +352,15 @@ public actor CoreService {
     var projectExecutionSessions: [String: (projectID: String, taskID: String, agentID: String, generation: Int, requiresAutomaticPickup: Bool)] = [:]
     var projectPlanningCancellations: [String: [UUID: @Sendable () -> Void]] = [:]
     var projectStopGenerations: [String: Int] = [:]
-    var readyTaskPickups: Set<String> = []
     var kanbanQueueAdmissionInProgress = false
     var kanbanQueueTickInProgress = false
     var kanbanQueueTickRequested = false
     var kanbanQueueLocalLaunch: (runID: UUID, taskID: String)?
+    var pendingTaskLaunches: Set<ProjectTaskKey> = []
+    var reservedTaskAgents: [ProjectTaskKey: String] = [:]
+    var activeProjectPasses: Set<String> = []
+    var requestedProjectPasses: Set<String> = []
+    var dispatchRecovery: Task<Void, Never>?
     var sessionEnvironmentOverrides: [String: [String: String]] = [:]
     var channelExtraRoots: [String: [String]] = [:]
     var channelWorkingDirectories: [String: String] = [:]
@@ -660,7 +664,11 @@ public actor CoreService {
         self.toolLoopGuard = ToolLoopGuard()
         self.toolPreHookService = ToolPreHookService()
         self.safariBridgeService = SafariBridgeService()
-        let processRegistry = SessionProcessRegistry()
+        let processSpool = SessionProcessSpool.coreExecutable.map {
+            SessionProcessSpool(directory: workspaceRootURL.appendingPathComponent("runtime/processes", isDirectory: true),
+                                executable: $0)
+        }
+        let processRegistry = SessionProcessRegistry(spool: processSpool)
         self.toolExecution = ToolExecutionService(
             workspaceRootURL: self.workspaceRootURL,
             runtime: self.runtime,
@@ -741,6 +749,22 @@ public actor CoreService {
             guard let self else { return [:] }
             return await self.environmentOverridesForSession(sessionID)
         }
+        Task { [weak self] in
+            guard let self else { return }
+            await self.runtimeSetup.value
+            await self.resumePendingMemoryImports()
+            await self.resumePendingMigrations()
+            await self.restoreWorkflowExecutionsIfNeeded()
+            await self.recoverSessionWatchesIfNeeded()
+            await self.resumeMCPTasks()
+        }
+    }
+
+    // Both startup paths must finish installing the executor and callbacks before
+    // recovering work. Keep recovery outside this task as it can await startup.
+    lazy var runtimeSetup: Task<Void, Never> = makeRuntimeSetup()
+
+    private nonisolated func makeRuntimeSetup() -> Task<Void, Never> {
         Task { [weak self] in
             guard let self else {
                 return
@@ -870,11 +894,6 @@ public actor CoreService {
                     usage: usage
                 )
             }
-            await self.resumePendingMemoryImports()
-            await self.resumePendingMigrations()
-            await self.restoreWorkflowExecutionsIfNeeded()
-            await self.recoverSessionWatchesIfNeeded()
-            await self.resumeMCPTasks()
         }
     }
 
@@ -969,11 +988,6 @@ public actor CoreService {
         value
             .replacingOccurrences(of: #"[ \t\r\n]+"#, with: " ", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    func isModelProviderError(_ text: String) -> Bool {
-        let lower = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return lower.hasPrefix("model provider error:")
     }
 
     func captureGroup(_ source: String, pattern: String) -> String? {

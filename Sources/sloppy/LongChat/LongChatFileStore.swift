@@ -13,6 +13,7 @@ final class LongChatFileStore {
         var isNotification: Bool
         var peerOrigin: AgentSessionPeerOrigin?
         var goalId: String?
+        var goalRevision: Date?
         var allowsMachineBuild: Bool?
         var authenticatedPlannerOwner: String?
         var machineBuild: MachineBuild?
@@ -42,6 +43,8 @@ final class LongChatFileStore {
         var workerContexts: [String: WorkerContext]?
         var remoteExecutions: [String: RemoteWorkerBinding]?
         var sessionGoals: [String: AgentSessionGoalRecord]?
+        /// Same atomic write as the attempt count. Ordinary chats have a separate inbox.
+        var pendingGoalContinuations: [String: AgentSessionPostMessageRequest]?
     }
 
     struct WorkerContext: Codable, Sendable {
