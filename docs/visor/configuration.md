@@ -94,6 +94,20 @@ include/exclude tags, trusted authors, pickup rules, maximum parallel tasks and 
 web, file, command, localhost, commit and push permissions. Invalid settings reject the
 whole project update. `taskLoopMode` accepts `human` or `agent` independently of Autopilot.
 
+### Agent capacity and long-running goals
+
+In the Dashboard, open **Project settings → Workers → Concurrent tasks per agent**.
+Set a maximum for each agent in this project. A blank field leaves capacity to the
+project settings. Zero pauses new assignments to that agent. A ticket with an explicit
+assignment waits for its assignee. Flexible assignments favor less busy agents.
+
+With pickup enabled and a default agent configured, open **Initiatives → New Initiative**
+and select **Run autonomously**. Add a goal, constraints and a measurable outcome per line.
+The default budget allows three planning steps. Each can include multiple tasks.
+Core checks linked results against the metrics and asks for input if the evidence is
+insufficient. See [autonomous project execution](../specs/autonomous-execution.md)
+for recovery behavior and a local comparison report.
+
 ## Supervision tick
 
 The supervision tick loop is the heartbeat of Visor's health monitoring. It runs continuously in the background.
