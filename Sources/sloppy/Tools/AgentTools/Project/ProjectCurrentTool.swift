@@ -140,6 +140,7 @@ func autopilotSettingsJSONValue(_ settings: ProjectAutopilotSettings) -> JSONVal
             })
         ]),
         "maxParallelTasks": .number(Double(settings.maxParallelTasks)),
+        "agentTaskLimits": .object(settings.agentTaskLimits.mapValues { .number(Double($0)) }),
         "canUseWeb": .bool(settings.canUseWeb),
         "canEditFiles": .bool(settings.canEditFiles),
         "canRunCommands": .bool(settings.canRunCommands),

@@ -209,7 +209,7 @@ extension CoreService {
             }), let latest = await store.project(id: project.id), latest.repoPath == repoPath,
                 latest.tasks.first(where: { $0.id == task.id }) == task,
                 root == managedWorktreesURL.resolvingSymlinksInPath(),
-                !readyTaskPickups.contains("\(project.id):\(task.id)"),
+                !pendingTaskLaunches.contains(ProjectTaskKey(projectID: project.id, taskID: task.id)),
                 !projectExecutionSessions.values.contains(where: { $0.projectID == project.id && $0.taskID == task.id }) else { return false }
 
             removingWorktreePath = path.path

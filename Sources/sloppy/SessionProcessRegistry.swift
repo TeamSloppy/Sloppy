@@ -7,7 +7,7 @@ import Glibc
 #endif
 
 actor SessionProcessRegistry {
-    enum RegistryError: Error {
+    enum RegistryError: Error, Equatable {
         case processLimitReached
         case processNotFound
         case waitTimedOut
@@ -40,8 +40,48 @@ actor SessionProcessRegistry {
     private var waiters: [ProcessKey: [UUID: Waiter]] = [:]
     private var closingSessions: Set<String> = []
     private var processesBySession: [String: [String: ManagedProcess]] = [:]
+    private var spool: SessionProcessSpool?
+    private var starting: [ProcessKey: Task<SessionProcessSpool.Receipt, Error>] = [:]
+    private var argumentsByID: [String: [String]] = [:]
+
+    init(spool: SessionProcessSpool? = nil) {
+        self.spool = spool
+    }
+
+    func switchWorkspace(to root: URL) async {
+        guard let current = spool else { return }
+        let next = root.appendingPathComponent("runtime/processes", isDirectory: true)
+        guard current.directory != next else { return }
+        await shutdown()
+        argumentsByID.removeAll()
+        spool = SessionProcessSpool(directory: next, executable: current.executable)
+    }
+
+    func recoverableProcess(sessionID: String, pid: Int?) -> SessionProcessSpool.Receipt? {
+        guard let spool else { return nil }
+        return spool.records(sessionID: sessionID).first { pid == nil || $0.pid == pid }
+    }
+
+    /// A recovered worker no longer has a live Core session registration. Only
+    /// contact its own supervisor and leave the final receipt available for inspection.
+    func stopProjectCommands(projectID: String, taskID: String? = nil) async -> [String] {
+        guard let spool else { return [] }
+        var warnings: [String] = []
+        for receipt in spool.records() where receipt.finishedAt == nil {
+            guard let owner = receipt.owner, owner.projectID == projectID,
+                  taskID == nil || owner.taskID == taskID else { continue }
+            if let stopped = try? await spool.stop(receipt), stopped.finishedAt != nil { continue }
+            warnings.append("Task \(owner.taskID) could not confirm the stop of process \(receipt.id).")
+        }
+        return warnings
+    }
 
     func activeCount(sessionID: String) -> Int {
+        if let spool {
+            var ids = Set(spool.records(sessionID: sessionID).filter(\.running).map(\.id))
+            ids.formUnion(starting.keys.filter { $0.sessionID == sessionID }.map(\.processID))
+            return ids.count
+        }
         let processes = normalizedSessionProcesses(sessionID: sessionID)
         return processes.values.filter(\.process.isRunning).count
     }
@@ -53,8 +93,9 @@ actor SessionProcessRegistry {
         cwd: String?,
         maxProcesses: Int,
         environmentOverrides: [String: String] = [:],
-        captureOutput: Bool = false
-    ) throws -> JSONValue {
+        captureOutput: Bool = false,
+        owner: ProjectTaskKey? = nil
+    ) async throws -> JSONValue {
         guard !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw RegistryError.invalidPayload
         }
@@ -63,6 +104,27 @@ actor SessionProcessRegistry {
         let current = activeCount(sessionID: sessionID)
         if current >= maxProcesses {
             throw RegistryError.processLimitReached
+        }
+
+        if let spool {
+            let id = "proc-\(UUID().uuidString.lowercased())"
+            let key = ProcessKey(sessionID: sessionID, processID: id)
+            let request = SessionProcessSpool.Request(
+                directory: spool.directory, id: id, sessionID: sessionID, owner: owner, command: command,
+                arguments: arguments, cwd: cwd, environmentOverrides: environmentOverrides, captureOutput: captureOutput
+            )
+            let launch = Task { try await spool.launch(request) }
+            starting[key] = launch
+            defer { starting[key] = nil }
+            let receipt: SessionProcessSpool.Receipt
+            do { receipt = try await launch.value }
+            catch { throw RegistryError.launchFailed }
+            guard !closingSessions.contains(sessionID), !Task.isCancelled else {
+                _ = try? await spool.stop(receipt)
+                throw RegistryError.sessionClosing
+            }
+            argumentsByID[id] = arguments
+            return receipt.payload(arguments: arguments)
         }
 
         let process = Process()
@@ -131,6 +193,10 @@ actor SessionProcessRegistry {
 
     func wait(sessionID: String, processID: String, timeoutMs: Int) async throws -> JSONValue {
         try Task.checkCancellation()
+        if let spool {
+            let receipt = try await spool.wait(processID, sessionID: sessionID, timeoutMs: timeoutMs)
+            return receipt.payload(arguments: argumentsByID[processID] ?? [], output: spool.output(receipt))
+        }
         let key = ProcessKey(sessionID: sessionID, processID: processID)
         guard let process = processesBySession[sessionID]?[processID] else {
             throw RegistryError.processNotFound
@@ -188,12 +254,19 @@ actor SessionProcessRegistry {
     }
 
     func output(sessionID: String, processID: String) -> String {
+        if let spool, let receipt = spool.read(processID, sessionID: sessionID) {
+            return spool.output(receipt)
+        }
         guard let buffer = processesBySession[sessionID]?[processID]?.outputBuffer else { return "" }
         let snapshot = buffer.snapshot()
         return String(decoding: snapshot.data, as: UTF8.self) + (snapshot.truncated ? "\n[Output truncated]\n" : "")
     }
 
     func status(sessionID: String, processID: String) throws -> JSONValue {
+        if let spool {
+            guard let receipt = spool.read(processID, sessionID: sessionID) else { throw RegistryError.processNotFound }
+            return receipt.payload(arguments: argumentsByID[processID] ?? [])
+        }
         guard let process = processesBySession[sessionID]?[processID] else {
             throw RegistryError.processNotFound
         }
@@ -201,6 +274,11 @@ actor SessionProcessRegistry {
     }
 
     func stop(sessionID: String, processID: String) async throws -> JSONValue {
+        if let spool {
+            guard let receipt = spool.read(processID, sessionID: sessionID) else { throw RegistryError.processNotFound }
+            let final = try await spool.stop(receipt)
+            return final.payload(arguments: argumentsByID[processID] ?? [])
+        }
         let sessionProcesses = normalizedSessionProcesses(sessionID: sessionID)
         guard let process = sessionProcesses[processID] else {
             throw RegistryError.processNotFound
@@ -222,6 +300,9 @@ actor SessionProcessRegistry {
     }
 
     func list(sessionID: String) -> JSONValue {
+        if let spool {
+            return .array(spool.records(sessionID: sessionID).map { $0.payload(arguments: argumentsByID[$0.id] ?? []) })
+        }
         let sessionProcesses = normalizedSessionProcesses(sessionID: sessionID)
         let items = sessionProcesses.values
             .sorted { $0.startedAt > $1.startedAt }
@@ -231,6 +312,18 @@ actor SessionProcessRegistry {
     }
 
     func cleanup(sessionID: String) async {
+        if let spool {
+            guard closingSessions.insert(sessionID).inserted else { return }
+            defer { closingSessions.remove(sessionID) }
+            for (key, launch) in starting where key.sessionID == sessionID {
+                _ = try? await launch.value
+            }
+            for receipt in spool.records(sessionID: sessionID) {
+                if let final = try? await spool.stop(receipt) { spool.remove(final) }
+                argumentsByID[receipt.id] = nil
+            }
+            return
+        }
         guard let sessionProcesses = processesBySession[sessionID], closingSessions.insert(sessionID).inserted else {
             return
         }
@@ -248,6 +341,11 @@ actor SessionProcessRegistry {
     }
 
     func shutdown() async {
+        if let spool {
+            let sessions = Set(spool.records().map(\.sessionID)).union(starting.keys.map(\.sessionID))
+            for sessionID in sessions { await cleanup(sessionID: sessionID) }
+            return
+        }
         for sessionID in Array(processesBySession.keys) {
             await cleanup(sessionID: sessionID)
         }

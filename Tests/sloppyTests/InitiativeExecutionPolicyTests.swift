@@ -173,6 +173,34 @@ func blockedTaskCreatesDecisionPacketForInitiativeTask() async throws {
 }
 
 @Test
+func resolvingOneTaskPreservesIndependentGoalDecisions() async throws {
+    let service = CoreService(config: .test, persistenceBuilder: InMemoryCorePersistenceBuilder())
+    let projectID = "packet-links-\(UUID().uuidString)"
+    let goal = InitiativeRecord(id: "goal", projectID: projectID, title: "Test", goal: "Export",
+                                phase: .needsUserDecision, executionMode: .singleAgent)
+    await service.store.saveInitiative(goal)
+    func task(_ id: String) -> ProjectTask {
+        ProjectTask(id: id, title: id, description: "", priority: "medium", status: "blocked", initiativeID: goal.id)
+    }
+    for id in ["T-1", "T-10"] {
+        _ = await service.ensureInitiativeDecisionPacket(
+            projectID: projectID, task: task(id), kind: .waitingInput,
+            summary: "Task \(id) needs user input", rationale: "Missing input",
+            requestedAction: "Supply data", resumePoint: nil
+        )
+    }
+    await service.store.saveDecisionPacket(.init(
+        id: "goal-question", projectID: projectID, initiativeID: goal.id, summary: "Inspect T-1 before release",
+        rationale: "Review required", requestedAction: "Confirm the release", status: "open"
+    ))
+    let resolved = await service.resolveOpenDecisionPacketsForTask(projectID: projectID, task: task("T-1"))
+    #expect(resolved.map(\.summary) == ["Task T-1 needs user input"])
+    let remaining = await service.store.listDecisionPackets(projectID: projectID, initiativeID: goal.id)
+    #expect(remaining.filter { $0.status == "open" }.count == 2)
+    #expect(await service.store.getInitiative(projectID: projectID, initiativeID: goal.id)?.phase == .needsUserDecision)
+}
+
+@Test
 func resolvingClarificationResolvesOpenDecisionPacket() async throws {
     let service = CoreService(config: .test, persistenceBuilder: InMemoryCorePersistenceBuilder())
     let projectID = "initiative-resolve-\(UUID().uuidString)"

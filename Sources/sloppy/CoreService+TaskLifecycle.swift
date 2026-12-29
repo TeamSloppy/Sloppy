@@ -37,9 +37,12 @@ func sessionToolRoots(forWorkingDirectory workingDirectory: String) -> [String] 
 
 extension CoreService {
     func handleTaskBecameReady(projectID: String, taskID: String) async {
-        let pickupKey = "\(projectID):\(taskID)"
-        guard readyTaskPickups.insert(pickupKey).inserted else { return }
-        defer { readyTaskPickups.remove(pickupKey) }
+        let key = ProjectTaskKey(projectID: projectID, taskID: taskID)
+        guard pendingTaskLaunches.insert(key).inserted else { return }
+        defer {
+            pendingTaskLaunches.remove(key)
+            reservedTaskAgents[key] = nil
+        }
         await waitForStartup(dispatchReadyTasks: false)
         guard workflowTaskOwner(projectID: projectID, taskID: taskID) == nil else { return }
 
@@ -50,9 +53,11 @@ extension CoreService {
         }
 
         let pickupGeneration = projectStopGenerations[projectID, default: 0]
-        let requestedTask = project.tasks[taskIndex]
-        var task = requestedTask
-        guard task.status == ProjectTaskStatus.ready.rawValue else { return }
+        let originalTask = project.tasks[taskIndex]
+        var task = originalTask
+        guard task.statusValue == .ready, !project.isArchived, !task.isArchived,
+              !project.tasks.contains(where: { $0.parentTaskId == task.id && $0.createdBy == "autopilot" }),
+              await initiativePermitsPickup(project: project, task: task) else { return }
         guard pilotPermitsReadyPickup(project: project, taskID: taskID) else { return }
         let pilotRun = activeKanbanQueueRun(projectID: projectID)
         if !project.automaticTaskPickupEnabled || !pickupRulesPermit(project: project, task: task) {
@@ -90,17 +95,11 @@ extension CoreService {
             return
         }
 
-        // Sequential / assistive capacity gate: if autopilot manages this task and the
-        // mode allows only one concurrent execution, return it to backlog when another
-        // autopilot task is already active.  The visor scheduler will re-release it once
-        // the active task completes.
+        // Waiting tickets compete for capacity. Only running work and review/input
+        // holds occupy it. The conditional write below serializes competing claims.
         if project.autopilotSettings.enabled,
            isAutopilotManagedTask(project: project, task: task) {
-            let activeCount = project.tasks.filter { t in
-                t.id != task.id &&
-                isAutopilotExecutionTask(project: project, task: t) &&
-                activeAutopilotStatuses.contains(t.status)
-            }.count
+            let activeCount = autopilotActiveCount(project: project, includeReady: false)
             let capacity = autopilotCapacity(settings: project.autopilotSettings, activeCount: activeCount)
             if capacity <= 0 {
                 await returnReadyTaskToBacklogForCapacity(
@@ -112,7 +111,6 @@ extension CoreService {
             }
         }
 
-        _ = await triggerVisorBulletin()
         guard await currentPickupRulesPermit(projectID: projectID, taskID: taskID) else {
             return
         }
@@ -149,7 +147,7 @@ extension CoreService {
             delegation = await resolveTaskDelegation(project: project, task: task)
         }
         let effectiveDelegation: TaskDelegation?
-        if task.stageAssignments != nil {
+        if task.stageAssignments != nil || task.teamId != nil || task.actorId != nil || task.claimedActorId != nil {
             effectiveDelegation = delegation
         } else if let delegation {
             let agentID = normalizeWhitespace(delegation.agentID ?? "")
@@ -223,6 +221,10 @@ extension CoreService {
             return
         }
 
+        let limit = project.autopilotSettings.agentTaskLimits[delegatedAgentID] ?? Int.max
+        guard taskAgentLoads(in: project)[delegatedAgentID, default: 0] < limit else { return }
+        reservedTaskAgents[key] = delegatedAgentID
+
         if usesManualKanbanReview(project: project, task: task),
            let agent = try? getAgent(id: delegatedAgentID), agent.runtime.type == .native,
            await policyForbiddenToolIDs(agentID: delegatedAgentID).contains("project.task_update") {
@@ -234,7 +236,6 @@ extension CoreService {
             )
             return
         }
-
         guard await currentPickupRulesPermit(projectID: projectID, taskID: taskID) else { return }
         if !isAutopilotManagedTask(project: project, task: task),
            await startSwarmIfHierarchical(projectID: project.id, taskID: task.id, delegation: delegation) {
@@ -337,9 +338,10 @@ extension CoreService {
                 let previousStatus = task.status
                 task.status = ProjectTaskStatus.blocked.rawValue
                 task.updatedAt = Date()
+                let expected = project
                 project.tasks[taskIndex] = task
                 project.updatedAt = Date()
-                await store.saveProject(project)
+                guard await store.replaceProject(project, ifUnchanged: expected) else { return }
                 await kanbanEventService.push(KanbanEvent(type: .taskUpdated, projectId: project.id, task: task))
                 await recordSystemStatusChange(
                     projectID: project.id,
@@ -380,14 +382,23 @@ extension CoreService {
               worktreePath.map({ URL(fileURLWithPath: $0).resolvingSymlinksInPath().path != removingWorktreePath }) ?? true,
               pickupGeneration == projectStopGenerations[projectID, default: 0],
               latestPickupProject.automaticTaskPickupEnabled,
-              let latestIndex = latestPickupProject.tasks.firstIndex(where: { $0.id == taskID }),
-              latestPickupProject.tasks[latestIndex] == requestedTask,
-              latestPickupProject.repoPath == project.repoPath,
+              !latestPickupProject.isArchived,
+              let currentIndex = latestPickupProject.tasks.firstIndex(where: { $0.id == taskID }),
+              latestPickupProject.tasks[currentIndex] == originalTask,
+              latestPickupProject.autopilotSettings == project.autopilotSettings,
               latestPickupProject.reviewSettings == project.reviewSettings,
+              latestPickupProject.repoPath == project.repoPath,
+              latestPickupProject.actors == project.actors, latestPickupProject.teams == project.teams,
+              taskDependenciesSatisfied(project: latestPickupProject, task: originalTask),
+              await initiativePermitsPickup(project: latestPickupProject, task: originalTask),
+              pickupRulesPermit(project: latestPickupProject, task: originalTask),
               pilotRun?.id == activeKanbanQueueRun(projectID: projectID)?.id,
               pilotPermitsReadyPickup(project: latestPickupProject, taskID: taskID),
-              taskDependenciesSatisfied(project: latestPickupProject, task: requestedTask),
-              pickupRulesPermit(project: latestPickupProject, task: requestedTask) else {
+              workflowTaskOwner(projectID: projectID, taskID: taskID) == nil,
+              taskAgentLoads(in: latestPickupProject)[delegatedAgentID, default: 0] <= limit,
+              !(latestPickupProject.autopilotSettings.enabled && isAutopilotManagedTask(project: latestPickupProject, task: originalTask))
+                || autopilotCapacity(settings: latestPickupProject.autopilotSettings,
+                                     activeCount: autopilotActiveCount(project: latestPickupProject, includeReady: false)) > 0 else {
             // No worker has received this checkout. Discard only the clean checkout
             // created by this pickup; never delete existing or dirty worktrees.
             if let repoPath = project.repoPath, let checkout = createdLocalCheckout {
@@ -410,12 +421,19 @@ extension CoreService {
                 return
             }
         }
+        let workerId = reviewedWorkerID ?? UUID().uuidString
         let prevStatusForLog = task.status
+        task.dispatch = reviewedWorkerID == nil ? ProjectTaskDispatch(workerID: workerId, phase: .prepared) : nil
         task.status = ProjectTaskStatus.inProgress.rawValue
         task.updatedAt = Date()
-        project.tasks[latestIndex] = task
+        project.tasks[currentIndex] = task
         project.updatedAt = Date()
-        await store.saveProject(project)
+        guard await store.replaceProject(project, ifUnchanged: latestPickupProject) else {
+            if let fresh = await store.project(id: projectID), fresh != latestPickupProject {
+                requestProjectPass(projectID)
+            }
+            return
+        }
         await kanbanEventService.push(KanbanEvent(type: .taskUpdated, projectId: project.id, task: task))
         await recordSystemStatusChange(projectID: project.id, taskID: task.id, from: prevStatusForLog, to: task.status, source: "system")
 
@@ -431,10 +449,34 @@ extension CoreService {
         let workerTools = reviewedPilot
             ? ["terminal", "file", "project.task_update", "project.task_clarification_create"]
             : workerToolsForTask(task: task, project: project)
+        await startTaskRun(
+            projectID: project.id,
+            taskID: task.id,
+            actorID: delegation.actorID,
+            agentID: delegation.agentID,
+            workerID: workerId,
+            channelID: delegation.channelID
+        )
+        if let reviewedWorkerID {
+            // The explicit Kanban review queue already owns a durable reservation.
+            // Only that journal may reconcile its result or authorize a retry.
+            guard let current = await store.project(id: project.id),
+                  pickupGeneration == projectStopGenerations[projectID, default: 0],
+                  current.automaticTaskPickupEnabled, !current.isArchived, kanbanQueuePolicyPermits(current),
+                  let card = current.tasks.first(where: { $0.id == task.id && $0.statusValue == .inProgress }),
+                  !card.isArchived, card.claimedAgentId == delegatedAgentID, card.dispatch == nil,
+                  let run = activeKanbanQueueRun(projectID: project.id), run.id == pilotRun?.id,
+                  run.currentTaskId == task.id, run.executionAttempts?.last?.workerId == reviewedWorkerID,
+                  run.executionAttempts?.last?.state == .reserved else { return }
+        } else if !(await activateDispatch(project: project, task: task, generation: pickupGeneration)) {
+            await releasePreparedDispatch(projectID: project.id, task: task, original: originalTask)
+            return
+        }
         if let pilotRun {
             kanbanQueueLocalLaunch = (pilotRun.id, task.id)
         }
-        let workerId = await runtime.createWorker(
+        let selected = task.selectedModel?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        _ = await runtime.createWorker(
             spec: WorkerTaskSpec(
                 taskId: task.id,
                 channelId: delegation.channelID,
@@ -444,21 +486,9 @@ extension CoreService {
                 tools: workerTools,
                 mode: workerMode,
                 workingDirectory: effectiveWorkingDirectory,
-                selectedModel: {
-                    let t = task.selectedModel?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                    return t.isEmpty ? nil : t
-                }()
+                selectedModel: selected.isEmpty ? nil : selected
             ),
-            workerId: reviewedWorkerID ?? UUID().uuidString
-        )
-
-        await startTaskRun(
-            projectID: project.id,
-            taskID: task.id,
-            actorID: delegation.actorID,
-            agentID: delegation.agentID,
-            workerID: workerId,
-            channelID: delegation.channelID
+            workerId: workerId
         )
         await recordTaskWorkerHeartbeat(
             projectID: project.id,
@@ -533,16 +563,13 @@ extension CoreService {
         task: ProjectTask,
         message: String
     ) async {
-        var project = project
         var task = task
         let previousStatus = task.status
         task.status = ProjectTaskStatus.backlog.rawValue
         task.claimedActorId = nil
         task.claimedAgentId = nil
         task.updatedAt = Date()
-        project.tasks[taskIndex] = task
-        project.updatedAt = Date()
-        await store.saveProject(project)
+        guard await commitTask(task, in: project) != nil else { return }
         await kanbanEventService.push(KanbanEvent(type: .taskUpdated, projectId: project.id, task: task))
         await recordSystemStatusChange(
             projectID: project.id,
@@ -579,16 +606,13 @@ extension CoreService {
         taskIndex: Int,
         task: ProjectTask
     ) async {
-        var project = project
         var task = task
         let previousStatus = task.status
         task.status = ProjectTaskStatus.backlog.rawValue
         task.claimedActorId = nil
         task.claimedAgentId = nil
         task.updatedAt = Date()
-        project.tasks[taskIndex] = task
-        project.updatedAt = Date()
-        await store.saveProject(project)
+        guard await commitTask(task, in: project) != nil else { return }
         await kanbanEventService.push(KanbanEvent(type: .taskUpdated, projectId: project.id, task: task))
         await recordSystemStatusChange(
             projectID: project.id,
@@ -628,17 +652,24 @@ extension CoreService {
         let workersByTaskID = Dictionary(grouping: activeWorkers, by: \.taskId)
         var reclaimed: [ProjectTask] = []
 
-        for var project in await store.listProjects() {
-            var changed = false
-            var projectReclaimedTasks: [ProjectTask] = []
+        for project in await store.listProjects() {
             for index in project.tasks.indices {
                 var task = project.tasks[index]
                 guard task.status == ProjectTaskStatus.inProgress.rawValue,
                       activeKanbanQueueRun(projectID: project.id)?.currentTaskId != task.id else {
                     continue
                 }
+                let key = ProjectTaskKey(projectID: project.id, taskID: task.id)
+                guard !pendingTaskLaunches.contains(key), !task.isArchived, !project.isArchived,
+                      workflowTaskOwner(projectID: project.id, taskID: task.id) == nil,
+                      !project.tasks.contains(where: { $0.parentTaskId == task.id && $0.createdBy == "autopilot" }) else { continue }
+                if let node = task.executionNodeId, node != (try? nodeConfigStore.load().identity.nodeId) { continue }
 
-                let workers = workersByTaskID[task.id] ?? []
+                let workers = (workersByTaskID[task.id] ?? []).filter { worker in
+                    task.dispatch == nil || worker.workerId == task.dispatch?.workerID
+                }
+                // A long-running executor may be silent while waiting on an external tool.
+                if task.dispatch?.phase == .executing, !workers.isEmpty { continue }
                 let heartbeats = await listTaskWorkerHeartbeats(projectID: project.id, taskID: task.id)
                 var hasFreshWorker = false
                 for worker in workers {
@@ -663,20 +694,26 @@ extension CoreService {
                 }
 
                 let previousStatus = task.status
-                task.status = ProjectTaskStatus.ready.rawValue
+                let uncertain = task.dispatch?.phase == .executing
+                task.dispatch?.phase = .settled
+                task.status = uncertain ? ProjectTaskStatus.blocked.rawValue : ProjectTaskStatus.ready.rawValue
                 task.claimedActorId = nil
                 task.claimedAgentId = nil
                 task.updatedAt = now
-                project.tasks[index] = task
-                changed = true
+                guard await commitTask(task, in: project) != nil else { continue }
                 reclaimed.append(task)
-                projectReclaimedTasks.append(task)
-
+                let workerID = task.dispatch?.workerID ?? workers.first?.workerId
+                let summary = uncertain
+                    ? "The executor disappeared. Inspect the worker session and running commands before retrying."
+                    : "Task claim reclaimed after worker became stale or disappeared."
+                if uncertain {
+                    await appendSystemTaskComment(projectID: project.id, taskID: task.id, content: summary, kind: .actionRequired)
+                }
                 await finishLatestTaskRun(
                     projectID: project.id,
                     taskID: task.id,
                     outcome: .reclaimed,
-                    summary: "Task claim reclaimed after worker became stale or disappeared.",
+                    summary: summary,
                     metadata: [
                         "source": "system",
                         "reason": "stale_claim"
@@ -684,7 +721,7 @@ extension CoreService {
                     failureReason: "Worker became stale or disappeared.",
                     actorID: task.actorId,
                     agentID: nil,
-                    workerID: workers.first?.workerId,
+                    workerID: workerID,
                     channelID: resolveExecutionChannelID(project: project, task: task)
                 )
                 await recordSystemStatusChange(
@@ -699,19 +736,12 @@ extension CoreService {
                     taskID: task.id,
                     stage: "stale_claim_reclaimed",
                     channelID: resolveExecutionChannelID(project: project, task: task),
-                    workerID: workers.first?.workerId,
-                    message: "Task claim reclaimed after worker became stale or disappeared.",
+                    workerID: workerID,
+                    message: summary,
                     actorID: task.actorId,
                     agentID: nil
                 )
-            }
-
-            if changed {
-                project.updatedAt = now
-                await store.saveProject(project)
-                for task in projectReclaimedTasks {
-                    await kanbanEventService.push(KanbanEvent(type: .taskUpdated, projectId: project.id, task: task))
-                }
+                await kanbanEventService.push(KanbanEvent(type: .taskUpdated, projectId: project.id, task: task))
             }
         }
 
@@ -750,13 +780,14 @@ extension CoreService {
             now: now
         )
         let reclaimedIDs = Set(reclaimed.map(\.id))
+        for project in await store.listProjects() {
+            for review in queuedReviews(in: project) {
+                await startQueuedReview(projectID: project.id, taskID: review.id)
+            }
+        }
         let readyTasks = await store.listProjects().flatMap { project in
-            project.tasks
-                .filter { task in
-                    project.automaticTaskPickupEnabled &&
-                        task.status == ProjectTaskStatus.ready.rawValue &&
-                        !reclaimedIDs.contains(task.id)
-                }
+            readyQueue(in: project)
+                .filter { !reclaimedIDs.contains($0.id) }
                 .map { (project.id, $0.id) }
         }
 
@@ -773,20 +804,34 @@ extension CoreService {
         )
     }
 
+    func workerExecutionOutcome(_ event: EventEnvelope) -> ExecutionOutcome? {
+        guard let value = event.payload.asObject?["executionOutcome"] else { return nil }
+        return try? JSONValueCoder.decode(ExecutionOutcome.self, from: value)
+    }
+
     func handleKanbanRuntimeEvent(_ event: EventEnvelope) async {
         guard event.messageType == .workerFailed,
               let taskID = event.taskId,
-              let projectID = await projectID(containingTaskID: taskID)
+              let projectID = await projectID(containingTaskID: taskID),
+              let task = await store.project(id: projectID)?.tasks.first(where: { $0.id == taskID }),
+              acceptsWorkerEvent(event, task: task)
         else {
             return
         }
         if isJournaledKanbanWorker(projectID: projectID, taskID: taskID, workerID: event.workerId) { return }
+        if task.dispatch != nil {
+            guard task.statusValue == .inProgress || task.statusValue == .needsReview,
+                  let outcome = workerExecutionOutcome(event), !outcome.requiresReconciliation,
+                  outcome.code == "worker_launch_failed" || outcome.code == "worker_runner_unavailable"
+            else { return }
+        }
         let error = event.payload.objectValue["error"]?.stringValue ?? "Worker failed."
         _ = try? await recordProjectTaskSpawnFailure(
             projectID: projectID,
             taskID: taskID,
             error: error,
-            failureLimit: currentConfig.kanban.spawnFailureLimit
+            failureLimit: currentConfig.kanban.spawnFailureLimit,
+            workerID: event.workerId
         )
     }
 
@@ -801,8 +846,10 @@ extension CoreService {
         taskID: String,
         error: String
     ) async {
+        // A managed launch reports one typed failure through the worker event bus.
         guard let projectID = await projectID(containingTaskID: taskID),
-              !(activeKanbanQueueRun(projectID: projectID).map { $0.reviewRequired == true && $0.currentTaskId == taskID } ?? false) else {
+              !(activeKanbanQueueRun(projectID: projectID).map { $0.reviewRequired == true && $0.currentTaskId == taskID } ?? false),
+              await store.project(id: projectID)?.tasks.first(where: { $0.id == taskID })?.dispatch?.phase != .executing else {
             return
         }
         _ = try? await recordProjectTaskSpawnFailure(
@@ -818,7 +865,8 @@ extension CoreService {
         projectID: String,
         taskID: String,
         error: String,
-        failureLimit: Int = 2
+        failureLimit: Int = 2,
+        workerID: String? = nil
     ) async throws -> ProjectRecord {
         guard let normalizedProject = normalizedProjectID(projectID) else {
             throw ProjectError.invalidProjectID
@@ -834,6 +882,8 @@ extension CoreService {
 
         var task = project.tasks[taskIndex]
         guard task.status != ProjectTaskStatus.cancelled.rawValue else { return project }
+        if let workerID, let dispatch = task.dispatch,
+           dispatch.workerID != workerID || dispatch.phase != .executing { return project }
         let previousStatus = task.status
         let failureMessage = error.trimmingCharacters(in: .whitespacesAndNewlines)
         let boundedFailure = String((failureMessage.isEmpty ? "Worker spawn failed." : failureMessage).prefix(1_000))
@@ -849,22 +899,22 @@ extension CoreService {
             failureReason: boundedFailure,
             actorID: task.claimedActorId ?? task.actorId,
             agentID: task.claimedAgentId,
-            workerID: nil,
+            workerID: workerID,
             channelID: resolveExecutionChannelID(project: project, task: task)
         )
         let consecutiveFailures = await consecutiveTaskRunFailures(projectID: project.id, taskID: task.id)
         let effectiveLimit = max(1, failureLimit)
         let shouldBlock = consecutiveFailures >= effectiveLimit
 
+        task.dispatch?.phase = .settled
         task.status = shouldBlock ? ProjectTaskStatus.blocked.rawValue : ProjectTaskStatus.ready.rawValue
         if shouldBlock {
             task.claimedActorId = nil
             task.claimedAgentId = nil
         }
         task.updatedAt = Date()
-        project.tasks[taskIndex] = task
-        project.updatedAt = task.updatedAt
-        await store.saveProject(project)
+        guard let saved = await commitTask(task, in: project) else { throw ProjectError.conflict }
+        project = saved
         await kanbanEventService.push(KanbanEvent(type: .taskUpdated, projectId: project.id, task: task))
         await recordSystemStatusChange(projectID: project.id, taskID: task.id, from: previousStatus, to: task.status, source: "system")
 
@@ -911,6 +961,7 @@ extension CoreService {
     func autopilotDelegationFallback(project: ProjectRecord, task: ProjectTask) -> TaskDelegation? {
         guard project.autopilotSettings.enabled,
               isAutopilotManagedTask(project: project, task: task),
+              routableActorIDs(project: project, task: task, board: try? getActorBoard()) == nil,
               let channelID = resolveExecutionChannelID(project: project, task: task)
         else {
             return nil
@@ -1064,7 +1115,6 @@ extension CoreService {
         agentID: String?,
         artifactPath: String? = nil
     ) async {
-        var project = project
         var task = task
         task.status = ProjectTaskStatus.blocked.rawValue
         task.updatedAt = Date()
@@ -1074,9 +1124,7 @@ extension CoreService {
         } else if !task.description.contains(note) {
             task.description += "\n\n\(note)"
         }
-        project.tasks[taskIndex] = task
-        project.updatedAt = Date()
-        await store.saveProject(project)
+        guard await commitTask(task, in: project) != nil else { return }
         await kanbanEventService.push(KanbanEvent(type: .taskUpdated, projectId: project.id, task: task))
         await recordSystemStatusChange(
             projectID: project.id,
@@ -1150,7 +1198,6 @@ extension CoreService {
         actorID: String?,
         agentID: String?
     ) async {
-        var project = project
         var task = task
         task.status = ProjectTaskStatus.blocked.rawValue
         task.updatedAt = Date()
@@ -1160,9 +1207,7 @@ extension CoreService {
         } else if !task.description.contains(note) {
             task.description += "\n\n\(note)"
         }
-        project.tasks[taskIndex] = task
-        project.updatedAt = Date()
-        await store.saveProject(project)
+        guard await commitTask(task, in: project) != nil else { return }
         await kanbanEventService.push(KanbanEvent(type: .taskUpdated, projectId: project.id, task: task))
         await recordSystemStatusChange(
             projectID: project.id,
@@ -1220,13 +1265,10 @@ extension CoreService {
         event: EventEnvelope,
         completionArtifactPath: String?
     ) async {
-        var project = project
         var task = task
         let prevReviewStatus = task.status
 
         let approvalMode = project.reviewSettings.approvalMode
-        let reviewerChannelID = handoffDelegate.agentID.map { "agent:\($0)" }
-            ?? event.channelId
 
         switch approvalMode {
         case .auto:
@@ -1234,9 +1276,7 @@ extension CoreService {
             task.claimedActorId = handoffDelegate.actorID
             task.claimedAgentId = handoffDelegate.agentID
             task.updatedAt = Date()
-            project.tasks[taskIndex] = task
-            project.updatedAt = Date()
-            await store.saveProject(project)
+            guard await commitTask(task, in: project) != nil else { return }
             await kanbanEventService.push(KanbanEvent(type: .taskUpdated, projectId: project.id, task: task))
             await recordSystemStatusChange(projectID: project.id, taskID: task.id, from: prevReviewStatus, to: task.status, source: "system")
             await finishLatestTaskRun(
@@ -1278,9 +1318,7 @@ extension CoreService {
             task.claimedActorId = handoffDelegate.actorID
             task.claimedAgentId = handoffDelegate.agentID
             task.updatedAt = Date()
-            project.tasks[taskIndex] = task
-            project.updatedAt = Date()
-            await store.saveProject(project)
+            guard await commitTask(task, in: project) != nil else { return }
             await kanbanEventService.push(KanbanEvent(type: .taskUpdated, projectId: project.id, task: task))
             await recordSystemStatusChange(projectID: project.id, taskID: task.id, from: prevReviewStatus, to: task.status, source: "system")
             await finishLatestTaskRun(
@@ -1316,15 +1354,12 @@ extension CoreService {
             await deliverToChannelPlugin(channelId: event.channelId, content: reviewMessage)
 
         case .agent:
-            let diff = (try? await taskReviewDiff(project: project, task: task).diff) ?? "Diff unavailable."
-            let reviewObjective = buildReviewObjective(task: task, projectID: project.id, diff: diff)
+            task.dispatch = ProjectTaskDispatch(workerID: UUID().uuidString, phase: .prepared)
             task.status = ProjectTaskStatus.needsReview.rawValue
             task.claimedActorId = handoffDelegate.actorID
             task.claimedAgentId = handoffDelegate.agentID
             task.updatedAt = Date()
-            project.tasks[taskIndex] = task
-            project.updatedAt = Date()
-            await store.saveProject(project)
+            guard await commitTask(task, in: project) != nil else { return }
             await kanbanEventService.push(KanbanEvent(type: .taskUpdated, projectId: project.id, task: task))
             await recordSystemStatusChange(projectID: project.id, taskID: task.id, from: prevReviewStatus, to: task.status, source: handoffDelegate.agentID ?? "system")
             await finishLatestTaskRun(
@@ -1355,16 +1390,7 @@ extension CoreService {
                 status: task.status,
                 event: event
             )
-            _ = await runtime.createWorker(
-                spec: WorkerTaskSpec(
-                    taskId: task.id,
-                    channelId: reviewerChannelID,
-                    title: "Review: \(task.title)",
-                    objective: reviewObjective,
-                    tools: ["project_tasks", "shell", "file"],
-                    mode: .fireAndForget
-                )
-            )
+            await startQueuedReview(projectID: project.id, taskID: task.id)
         }
     }
 
@@ -1389,7 +1415,7 @@ extension CoreService {
     public func approveTask(projectID: String, taskID: String) async throws {
         guard try !isReviewOnlyKanbanCard(projectID: projectID, taskID: taskID) else { throw ProjectError.conflict }
         let projects = await store.listProjects()
-        guard var project = projects.first(where: { $0.id == projectID }),
+        guard let project = projects.first(where: { $0.id == projectID }),
               let taskIndex = project.tasks.firstIndex(where: { $0.id == taskID })
         else {
             throw ProjectError.notFound
@@ -1432,12 +1458,13 @@ extension CoreService {
         }
 
         task.status = ProjectTaskStatus.done.rawValue
+        task.dispatch?.phase = .settled
+        defer { requestProjectPass(projectID) }
         task.routeHistory = []
         task.worktreeBranch = nil
         task.updatedAt = Date()
-        project.tasks[taskIndex] = task
-        project.updatedAt = Date()
-        await store.saveProject(project)
+        guard await commitTask(task, in: project) != nil else { throw ProjectError.conflict }
+        _ = await promoteTasksUnblockedByCompletedDependency(projectID: projectID, completedTaskID: taskID)
         await kanbanEventService.push(KanbanEvent(type: .taskUpdated, projectId: projectID, task: task))
         await recordSystemStatusChange(projectID: projectID, taskID: taskID, from: prevApproveStatus, to: task.status, source: "user")
         appendTaskLifecycleLog(
@@ -1465,7 +1492,7 @@ extension CoreService {
         return try await taskReviewDiff(project: project, task: task)
     }
 
-    private func taskReviewDiff(project: ProjectRecord, task: ProjectTask) async throws -> TaskDiffResponse {
+    func taskReviewDiff(project: ProjectRecord, task: ProjectTask) async throws -> TaskDiffResponse {
         guard let repoPath = project.repoPath, let branchName = task.worktreeBranch else {
             // The project's shared checkout is not attributable to this task.
             return TaskDiffResponse(diff: "", branchName: "", baseBranch: "", hasChanges: false)
@@ -1642,7 +1669,7 @@ extension CoreService {
 
         let projects = await store.listProjects()
         for project in projects {
-            guard project.tasks.contains(where: { $0.id == taskID }) else {
+            guard let task = project.tasks.first(where: { $0.id == taskID }), acceptsWorkerEvent(event, task: task) else {
                 continue
             }
             let agentID = event.payload.objectValue["agentId"]?.stringValue
@@ -1820,6 +1847,7 @@ extension CoreService {
         let executionGeneration = executionProjectID.map { id in
             (parentExecution?.projectID == id ? parentExecution?.generation : nil) ?? projectStopGenerations[id, default: 0]
         }
+        guard !Task.isCancelled else { return nil }
         if requiresAutomaticPickup, let executionProjectID,
            await store.project(id: executionProjectID)?.automaticTaskPickupEnabled != true { return nil }
         let knownIDs = await ToolCatalog.knownToolIDs(mcpRegistry: mcpRegistry)
@@ -1931,7 +1959,7 @@ extension CoreService {
         var workerEnvironment = [
             "SLOPPY_KANBAN_TASK": taskID
         ]
-        if let projectID = await projectID(containingTaskID: taskID) {
+        if let projectID = executionProjectID {
             workerEnvironment["SLOPPY_KANBAN_PROJECT"] = projectID
         }
         sessionEnvironmentOverrides[session.id] = workerEnvironment
@@ -1975,6 +2003,7 @@ extension CoreService {
         var response: AgentSessionMessageResponse
         var resumeEventOffset: Int?
         do {
+            try Task.checkCancellation()
             response = try await postAgentSessionMessage(
                 agentID: agentID,
                 sessionID: session.id,

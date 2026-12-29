@@ -34,7 +34,7 @@ public final class AgentSessionFileStore: @unchecked Sendable {
     private let decoder: JSONDecoder
     private let logger: Logger
     private static let operationLock = NSRecursiveLock()
-    private static let summaryCacheSchemaVersion = 4
+    private static let summaryCacheSchemaVersion = 5
     private static let decodedEventsCacheLimit = 8
 
     /// Decoded journal of a recently used session, valid only while the file still has the same fingerprint.
@@ -222,8 +222,14 @@ public final class AgentSessionFileStore: @unchecked Sendable {
             let normalizedSessionID = try normalizedSessionID(sessionID)
             let events = try readEvents(agentID: normalizedAgentID, sessionID: normalizedSessionID)
             let summary = summaryForSession(agentID: normalizedAgentID, sessionID: normalizedSessionID, events: events)
-            return AgentSessionDetail(summary: summary, events: events)
+            return AgentSessionDetail(summary: summary, events: history(events, for: summary))
         }
+    }
+
+    private func history(_ events: [AgentSessionEvent], for summary: AgentSessionSummary) -> [AgentSessionEvent] {
+        // A workflow resumes its worker after the last recorded event ID. Chat
+        // history also accepts backfilled messages, displayed chronologically.
+        summary.kind == .worker ? events : events.sorted { $0.createdAt < $1.createdAt }
     }
 
     public func deleteSessionIfExpired(agentID: String, sessionID: String, olderThan cutoffDate: Date) throws -> Bool {
@@ -283,7 +289,7 @@ public final class AgentSessionFileStore: @unchecked Sendable {
             let selected = Array(rows.prefix(limit))
             let hasMore = rows.count > limit
             let cache = try loadSummarySnapshot(agentID: agentID, sessionID: sessionID, fileURL: fileURL)
-            let events = selected.reversed().map(\.event).sorted { $0.createdAt < $1.createdAt }
+            let events = history(selected.reversed().map(\.event), for: cache.summary)
             // Return resolutions only for request rows in this page, not the entire index.
             let inputResponses = events.compactMap { event in
                 event.inputRequest.flatMap { cache.inputResponsesByRequestID[$0.id] }
@@ -378,10 +384,7 @@ public final class AgentSessionFileStore: @unchecked Sendable {
             if let cachedBeforeAppend {
                 // Cache what a re-read would produce: the journal stores dates with second precision.
                 if let persisted = try? events.map({ try decoder.decode(AgentSessionEvent.self, from: encoder.encode($0)) }) {
-                    storeDecodedEvents(
-                        (cachedBeforeAppend + persisted).sorted { $0.createdAt < $1.createdAt },
-                        for: fileURL
-                    )
+                    storeDecodedEvents(cachedBeforeAppend + persisted, for: fileURL)
                 } else {
                     invalidateDecodedEvents(for: fileURL)
                 }
@@ -750,11 +753,12 @@ public final class AgentSessionFileStore: @unchecked Sendable {
             )
         }
 
-        let sorted = events.sorted { $0.createdAt < $1.createdAt }
+        // Journal position is the recovery cursor. A wall clock correction must never
+        // move a result before its request or a workflow's saved event boundary.
         if cacheDecodedEvents {
-            storeDecodedEvents(sorted, for: fileURL)
+            storeDecodedEvents(events, for: fileURL)
         }
-        return sorted
+        return events
     }
 
     private func cachedDecodedEvents(for fileURL: URL) -> [AgentSessionEvent]? {

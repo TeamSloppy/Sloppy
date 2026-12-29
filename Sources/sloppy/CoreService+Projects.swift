@@ -1001,6 +1001,7 @@ extension CoreService {
             throw ProjectError.notFound
         }
 
+        let before = project
         if let nextName = request.name {
             project.name = try normalizeProjectName(nextName)
         }
@@ -1076,7 +1077,12 @@ extension CoreService {
         }
 
         project.updatedAt = Date()
-        await store.saveProject(project)
+        guard await store.replaceProject(project, ifUnchanged: before) else { throw ProjectError.conflict }
+        if project.automaticTaskPickupEnabled, !project.isArchived,
+           !before.automaticTaskPickupEnabled || before.isArchived || before.autopilotSettings != project.autopilotSettings
+            || before.actors != project.actors || before.teams != project.teams || before.reviewSettings != project.reviewSettings {
+            requestProjectPass(normalizedID)
+        }
         await kanbanEventService.push(KanbanEvent(type: .projectUpdated, projectId: normalizedID))
         return projectWithRuntimePaths(project)
     }
@@ -1264,10 +1270,11 @@ extension CoreService {
             createdAt: now,
             updatedAt: now
         )
+        let before = project
         project.tasks.append(task)
         try validateProjectTaskDependencies(project: project)
         project.updatedAt = now
-        await store.saveProject(project)
+        guard await store.replaceProject(project, ifUnchanged: before) else { throw ProjectError.conflict }
         if let initiativeID = task.initiativeID {
             await reconcileInitiativeCompletion(projectID: normalizedID, initiativeID: initiativeID)
         }
@@ -1286,7 +1293,13 @@ extension CoreService {
         }
         await kanbanEventService.push(KanbanEvent(type: .taskCreated, projectId: normalizedID, task: task))
         await syncOutboundTaskIfNeeded(projectID: normalizedID, taskID: task.id)
+        if project.automaticTaskPickupEnabled, hasAutopilotDefaultAgent(project),
+           isEligibleAutopilotBacklogRoot(project: project, task: task) {
+            requestProjectPass(normalizedID)
+        }
         if normalizedStatus == ProjectTaskStatus.ready.rawValue {
+            await recordTaskActivity(projectID: normalizedID, taskID: task.id, field: .status,
+                                     oldValue: nil, newValue: normalizedStatus, actorId: request.changedBy ?? "user")
             await handleTaskBecameReady(projectID: normalizedID, taskID: task.id)
             if let updated = await store.project(id: normalizedID) {
                 return updated
@@ -1404,6 +1417,11 @@ extension CoreService {
         }
         if let status = request.status {
             task.status = try normalizeTaskStatus(status)
+            if previousStatus != task.status,
+               !requiresCompletionConfirmation(changedBy: changedBy)
+                || task.statusValue == .ready || task.statusValue == .cancelled || task.statusValue == .backlog {
+                task.dispatch?.phase = .settled
+            }
             if task.status == ProjectTaskStatus.backlog.rawValue || task.status == ProjectTaskStatus.cancelled.rawValue {
                 task.claimedActorId = nil
                 task.claimedAgentId = nil
@@ -1425,10 +1443,17 @@ extension CoreService {
             task.routeHistory = []
         }
         task.updatedAt = Date()
+        let before = project
         project.tasks[taskIndex] = task
         try validateProjectTaskDependencies(project: project)
         project.updatedAt = Date()
-        await store.saveProject(project)
+        if previousStatus != task.status, !requiresCompletionConfirmation(changedBy: changedBy),
+           let dispatch = oldTask.dispatch, dispatch.phase == .executing,
+           task.statusValue == .ready || task.statusValue == .backlog || task.statusValue == .cancelled {
+            try await replaceExecutingTask(task, in: project, replacing: before, workerID: dispatch.workerID)
+        } else {
+            guard await store.replaceProject(project, ifUnchanged: before) else { throw ProjectError.conflict }
+        }
         await syncInitiativePhaseForTaskStatusChange(
             projectID: normalizedProject,
             previousTask: oldTask,
@@ -1535,7 +1560,7 @@ extension CoreService {
             }
         }
 
-        if previousStatus != ProjectTaskStatus.done.rawValue, task.statusValue == .done {
+        if previousStatus != ProjectTaskStatus.done.rawValue, task.statusValue == .done, task.dispatch?.phase != .executing {
             await cleanMergedTaskWorktree(projectID: normalizedProject, taskID: task.id)
             let promotedProject = await promoteTasksUnblockedByCompletedDependency(
                 projectID: normalizedProject, completedTaskID: task.id
@@ -1548,6 +1573,10 @@ extension CoreService {
         }
         if let initiativeID = task.initiativeID {
             await reconcileInitiativeCompletion(projectID: normalizedProject, initiativeID: initiativeID)
+        }
+        if previousStatus != task.status && task.statusValue?.isTerminal == true
+            && task.dispatch?.phase != .executing && project.automaticTaskPickupEnabled {
+            requestProjectPass(normalizedProject)
         }
 
         let assigneeChangedWhileReady = (actorChanged || teamChanged)
@@ -2027,6 +2056,8 @@ extension CoreService {
             return nil
         }
 
+        let previous = project
+        let paused = await pausedInitiativeIDs(in: project)
         var promotedTasks: [ProjectTask] = []
         let now = Date()
         let optIn = activeKanbanQueueRun(projectID: projectID)
@@ -2035,17 +2066,17 @@ extension CoreService {
         // Pre-compute the autopilot active count before any promotion mutations.
         // This is used to enforce sequential/assistive capacity so we do not
         // over-promote when multiple tasks become unblocked simultaneously.
-        let autopilotActiveCountBaseline = project.tasks.filter { t in
-            t.id != completedTaskID &&
-            isAutopilotExecutionTask(project: project, task: t) &&
-            activeAutopilotStatuses.contains(t.status)
-        }.count
+        let autopilotActiveCountBaseline = autopilotActiveCount(project: project, paused: paused)
         var autopilotPromotedInThisPass = 0
 
-        for index in project.tasks.indices {
+        let order = project.tasks.indices.sorted { sortAutopilotTasks(project.tasks[$0], project.tasks[$1]) }
+        for index in order {
             var task = project.tasks[index]
             guard optIn?.taskId != task.id, optIn?.childTaskIds.contains(task.id) != true,
                   task.status == ProjectTaskStatus.backlog.rawValue,
+                  !task.isArchived, !project.isArchived, !paused.contains(task.initiativeID ?? ""),
+                  workflowTaskOwner(projectID: project.id, taskID: task.id) == nil,
+                  await initiativePermitsPickup(project: project, task: task),
                   task.dependsOnTaskIds.contains(completedTaskID),
                   pickupRulesPermit(project: project, task: task),
                   taskDependenciesSatisfied(project: project, task: task)
@@ -2075,11 +2106,16 @@ extension CoreService {
                 autopilotPromotedInThisPass += 1
             }
 
-            let previousStatus = task.status
             task.status = ProjectTaskStatus.ready.rawValue
             task.updatedAt = now
             project.tasks[index] = task
             promotedTasks.append(task)
+        }
+
+        guard !promotedTasks.isEmpty else { return project }
+        project.updatedAt = now
+        guard await store.replaceProject(project, ifUnchanged: previous) else { return await store.project(id: projectID) }
+        for task in promotedTasks {
             appendTaskLifecycleLog(
                 projectID: project.id,
                 taskID: task.id,
@@ -2093,19 +2129,11 @@ extension CoreService {
             await recordSystemStatusChange(
                 projectID: project.id,
                 taskID: task.id,
-                from: previousStatus,
+                from: ProjectTaskStatus.backlog.rawValue,
                 to: task.status,
                 source: "system"
             )
-        }
 
-        guard !promotedTasks.isEmpty else {
-            return project
-        }
-
-        project.updatedAt = now
-        await store.saveProject(project)
-        for task in promotedTasks {
             await kanbanEventService.push(KanbanEvent(type: .taskUpdated, projectId: project.id, task: task))
         }
         return project

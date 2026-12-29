@@ -148,13 +148,20 @@ jobs:
       - name: Install System Dependencies
         run: |
           apt-get update
-          apt-get install -y libsqlite3-dev
+          apt-get install -y libsqlite3-dev python3
 
       - name: Build sloppy (Release)
         run: swift build -c release --product sloppy
 
       - name: Build SloppyNode (Release)
         run: swift build -c release --product SloppyNode
+
+      - name: Check autonomy and Core crash recovery
+        timeout-minutes: 5
+        run: |
+          python3 -B scripts/test-measure-autonomy.py
+          python3 -B scripts/check-autonomy.py .build/release/sloppy
+          python3 -B scripts/check-autonomy.py .build/release/sloppy --interrupt-worker
 
   swift-build-macos:
     name: Swift Build (macOS)

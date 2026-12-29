@@ -6,7 +6,8 @@ actor RecoveryManager {
     private var store: any PersistenceStore
     private let runtime: RuntimeSystem
     private let logger: Logger
-    private var hasRecovered = false
+    private var recovery: Task<Void, Never>?
+    private(set) var restoredDispatchIDs: Set<String> = []
 
     init(store: any PersistenceStore, runtime: RuntimeSystem, logger: Logger) {
         self.store = store
@@ -16,15 +17,19 @@ actor RecoveryManager {
 
     func updateStore(_ store: any PersistenceStore) {
         self.store = store
-        self.hasRecovered = false
+        recovery?.cancel()
+        recovery = nil
+        restoredDispatchIDs = []
     }
 
     func recoverIfNeeded() async {
-        guard !hasRecovered else {
-            return
-        }
-        hasRecovered = true
+        if let recovery { return await recovery.value }
+        let task = Task { await self.recover() }
+        recovery = task
+        await task.value
+    }
 
+    private func recover() async {
         let channels = await store.listPersistedChannels()
         let tasks = await store.listPersistedTasks()
         let events = await store.listPersistedEvents()
@@ -57,6 +62,8 @@ actor RecoveryManager {
             )
         }
 
+        guard !Task.isCancelled else { return }
+        restoredDispatchIDs = Set(projects.flatMap { $0.tasks.compactMap { $0.dispatch?.workerID } })
         await runtime.recover(
             channels: runtimeChannels,
             tasks: runtimeTasks,

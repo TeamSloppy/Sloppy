@@ -85,6 +85,8 @@ extension CoreService {
         await proactiveHeartbeatService.updateStore(refreshedStore)
         let nextWorkspaceRoot = config.resolvedWorkspaceRootURL(currentDirectory: workspaceCurrentDirectory)
         if workspaceRootURL != nextWorkspaceRoot {
+            await toolExecution.processRegistry.switchWorkspace(to: nextWorkspaceRoot)
+            await sessionGoalController.reset()
             await textSearch.stop()
             textSearch = TextSearchService(root: nextWorkspaceRoot)
             do { try await textSearch.start() }
@@ -139,6 +141,8 @@ extension CoreService {
         await recoveryManager.updateStore(refreshedStore)
         recoverSessionWatchesIfNeeded()
         readyTaskStartupDispatchCompleted = false
+        dispatchRecovery?.cancel()
+        dispatchRecovery = nil
         readyTaskStartupDispatchInProgress = false
         await searchProviderService.updateConfig(config.searchTools)
         await refreshModelProviderAfterCredentialChange()

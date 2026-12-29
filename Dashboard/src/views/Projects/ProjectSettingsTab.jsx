@@ -358,6 +358,7 @@ function cloneAutopilotSettings(project) {
         ignoredTags: Array.isArray(settings.ignoredTags) ? [...settings.ignoredTags] : [],
         trustedAuthors: Array.isArray(settings.trustedAuthors) ? [...settings.trustedAuthors] : [],
         pickupRules: clonePickupRules(settings.pickupRules),
+        agentTaskLimits: { ...settings.agentTaskLimits },
         maxParallelTasks: Number.isFinite(Number(settings.maxParallelTasks))
             ? Math.max(1, Number(settings.maxParallelTasks))
             : 1,
@@ -613,14 +614,26 @@ export function ProjectSettingsTab({
                 label: String(actor?.displayName || actor?.name || agentId).trim() || agentId
             });
         });
-        [draft.autopilotSettings.defaultAgentId, draft.autopilotSettings.reviewerAgentId].forEach((agentId) => {
+        [draft.autopilotSettings.defaultAgentId, draft.autopilotSettings.reviewerAgentId,
+            ...Object.keys(draft.autopilotSettings.agentTaskLimits)].forEach((agentId) => {
             const id = String(agentId || "").trim();
             if (!id || seen.has(id)) return;
             seen.add(id);
             options.push({ id, label: id });
         });
         return options;
-    }, [availableActors, draft.autopilotSettings.defaultAgentId, draft.autopilotSettings.reviewerAgentId]);
+    }, [availableActors, draft.autopilotSettings.defaultAgentId, draft.autopilotSettings.reviewerAgentId,
+        draft.autopilotSettings.agentTaskLimits]);
+    const activeByAgent = useMemo(() => {
+        const counts = new Map();
+        for (const task of project?.tasks || []) {
+            if (task.isArchived || !task.claimedAgentId || task.status === "cancelled") continue;
+            // A task marked Done can still be waiting for its terminal worker event.
+            if (task.status !== "in_progress" && task.dispatch?.phase !== "executing") continue;
+            counts.set(task.claimedAgentId, (counts.get(task.claimedAgentId) || 0) + 1);
+        }
+        return counts;
+    }, [project?.tasks]);
     const meshNodes = useMemo(
         () => Array.isArray(meshState?.nodes) ? meshState.nodes : [],
         [meshState]
@@ -1964,6 +1977,34 @@ export function ProjectSettingsTab({
                     </label>
                 </div>
 
+                {agentOptions.length > 0 && (
+                    <details className="project-agent-limits">
+                        <summary>Concurrent tasks per agent</summary>
+                        <p className="project-settings-field-hint">
+                            Leave a field empty to use the project limit. Set it to zero to pause new assignments.
+                            Autopilot prefers the least busy eligible agent.
+                        </p>
+                        <div className="entry-form-grid autopilot-form-grid">
+                            {agentOptions.map(({ id, label }) => (
+                                <label key={id}>
+                                    <span>{label}{!project?.isSummary && " · " + (activeByAgent.get(id) || 0) + " active"}</span>
+                                    <input
+                                        type="number" min={0} step={1} placeholder="Project limit"
+                                        value={settings.agentTaskLimits[id] ?? ""}
+                                        onChange={(event) => {
+                                            const raw = event.target.value;
+                                            mutateDraft((d) => {
+                                                const limits = d.autopilotSettings.agentTaskLimits;
+                                                if (!raw) delete limits[id];
+                                                else if (Number.isSafeInteger(Number(raw))) limits[id] = Math.max(0, Number(raw));
+                                            });
+                                        }}
+                                    />
+                                </label>
+                            ))}
+                        </div>
+                    </details>
+                )}
                 <div className="review-section-divider" />
                 <TaskPickupRulesEditor rules={settings.pickupRules} tasks={project?.tasks || []}
                     onChange={(rules) => mutateDraft((d) => { d.autopilotSettings.pickupRules = rules; })} />

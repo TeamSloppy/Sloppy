@@ -1,4 +1,5 @@
 import Foundation
+import Logging
 import Protocols
 #if canImport(CSQLite3)
 import CSQLite3
@@ -76,10 +77,6 @@ extension SQLiteStore {
             let directoryPaths = (try? JSONDecoder().decode([String].self, from: Data(directoryPathsJSON.utf8))) ?? []
             let channels = loadProjectChannels(db: db, projectID: id)
             let tasks = loadProjectTasks(db: db, projectID: id)
-            if let fallback = fallbackProjects[id], fallback.tasks.count > tasks.count {
-                result.append(fallback)
-                continue
-            }
             result.append(
                 ProjectRecord(
                     id: id,
@@ -170,10 +167,6 @@ extension SQLiteStore {
             let createdAt = isoFormatter.date(from: String(cString: createdAtPtr)) ?? Date()
             let updatedAt = isoFormatter.date(from: String(cString: updatedAtPtr)) ?? createdAt
             let taskTotal = Int(sqlite3_column_int(statement, 12))
-            if let fallback = fallbackProjects[id], fallback.tasks.count > taskTotal {
-                result.append(Self.projectListRecord(fallback))
-                continue
-            }
             result.append(
                 ProjectListRecord(
                     id: id,
@@ -214,6 +207,10 @@ extension SQLiteStore {
     }
 
     public func project(id: String) async -> ProjectRecord? {
+        readProject(id: id)
+    }
+
+    private func readProject(id: String) -> ProjectRecord? {
 #if canImport(CSQLite3)
         if let db {
             let sql =
@@ -274,9 +271,6 @@ extension SQLiteStore {
                 let directoryPathsJSON = sqlite3_column_text(statement, 20).map { String(cString: $0) } ?? "[]"
                 let directoryPaths = (try? JSONDecoder().decode([String].self, from: Data(directoryPathsJSON.utf8))) ?? []
                 let tasks = loadProjectTasks(db: db, projectID: projectID)
-                if let fallback = fallbackProjects[id], fallback.tasks.count > tasks.count {
-                    return fallback
-                }
                 return ProjectRecord(
                     id: projectID,
                     name: String(cString: namePtr),
@@ -311,13 +305,94 @@ extension SQLiteStore {
     }
 
     public func saveProject(_ project: ProjectRecord) async {
-        fallbackProjects[project.id] = project
-        persistFallbackProjectsToDisk()
-#if canImport(CSQLite3)
-        guard let db else {
-            return
+        if !commitProject(project, expected: nil) {
+            Logger(label: "sloppy.sqlite").error("Could not save project", metadata: ["project_id": .string(project.id)])
         }
+    }
 
+    public func replaceProject(_ project: ProjectRecord, ifUnchanged expected: ProjectRecord) async -> Bool {
+        commitProject(project, expected: expected)
+    }
+
+    public func commitGoal(
+        _ updated: InitiativeRecord, ifUnchanged previous: InitiativeRecord, in project: ProjectRecord,
+        adding task: ProjectTask?, decision: DecisionPacketRecord?
+    ) async -> Bool {
+        guard updated.id == previous.id, updated.projectID == project.id,
+              previous.projectID == project.id else { return false }
+        var next = project
+        if let task {
+            guard !project.tasks.contains(where: { $0.id == task.id }) else { return false }
+            next.tasks.append(task)
+            next.updatedAt = updated.updatedAt
+        }
+#if canImport(CSQLite3)
+        if db != nil {
+            guard projectTransaction({
+                guard let db, readProject(id: project.id) == project,
+                      readInitiative(projectID: project.id, initiativeID: previous.id) == previous,
+                      !hasOpenDecision(for: previous, db: db),
+                      writeInitiative(updated, db: db) else { return false }
+                if task != nil, !writeProject(next, db: db) { return false }
+                if let decision, !writeDecisionPacket(decision, db: db) { return false }
+                return true
+            }) else { return false }
+            if task != nil {
+                fallbackProjects[next.id] = next
+                persistFallbackProjectsToDisk()
+            }
+            fallbackProjectInitiatives[updated.id] = updated
+            if let decision { fallbackDecisionPacketsByID[decision.id] = decision }
+            return true
+        }
+#endif
+        guard fallbackProjects[project.id] == project, fallbackProjectInitiatives[previous.id] == previous,
+              !fallbackDecisionPacketsByID.values.contains(where: { $0.initiativeID == previous.id && $0.status == "open" }),
+              task == nil || commitProject(next, expected: project) else { return false }
+        fallbackProjectInitiatives[updated.id] = updated
+        if let decision { fallbackDecisionPacketsByID[decision.id] = decision }
+        return true
+    }
+
+    private struct TaskExecution: Codable {
+        var dispatch: ProjectTaskDispatch?
+        var routeHistory: [ProjectTaskRouteStep]
+    }
+
+    private func commitProject(_ project: ProjectRecord, expected: ProjectRecord?) -> Bool {
+#if canImport(CSQLite3)
+        if db != nil {
+            guard projectTransaction({
+                guard let db else { return false }
+                if let expected, readProject(id: project.id) != expected { return false }
+                return writeProject(project, db: db)
+            }) else { return false }
+            fallbackProjects[project.id] = project
+            persistFallbackProjectsToDisk()
+            return true
+        }
+#endif
+        if let expected, fallbackProjects[project.id] != expected { return false }
+        let previous = fallbackProjects[project.id]
+        fallbackProjects[project.id] = project
+        guard persistFallbackProjectsToDisk() else {
+            fallbackProjects[project.id] = previous
+            return false
+        }
+        return true
+    }
+
+#if canImport(CSQLite3)
+    private func projectTransaction(_ body: () -> Bool) -> Bool {
+        guard let db, sqlite3_exec(db, "BEGIN IMMEDIATE", nil, nil, nil) == SQLITE_OK else { return false }
+        guard body(), sqlite3_exec(db, "COMMIT", nil, nil, nil) == SQLITE_OK else {
+            sqlite3_exec(db, "ROLLBACK", nil, nil, nil)
+            return false
+        }
+        return true
+    }
+
+    private func writeProject(_ project: ProjectRecord, db: OpaquePointer) -> Bool {
         let projectSQL =
             """
             INSERT OR REPLACE INTO dashboard_projects(
@@ -348,7 +423,7 @@ extension SQLiteStore {
 
         var projectStatement: OpaquePointer?
         guard sqlite3_prepare_v2(db, projectSQL, -1, &projectStatement, nil) == SQLITE_OK else {
-            return
+            return false
         }
         defer { sqlite3_finalize(projectStatement) }
 
@@ -385,10 +460,10 @@ extension SQLiteStore {
         bindText(directoryPathsJSON, at: 21, statement: projectStatement)
         sqlite3_bind_int(projectStatement, 22, project.automaticTaskPickupEnabled ? 1 : 0)
         guard sqlite3_step(projectStatement) == SQLITE_DONE else {
-            return
+            return false
         }
 
-        removeProjectChildren(db: db, projectID: project.id)
+        guard removeProjectChildren(db: db, projectID: project.id) else { return false }
 
         let channelSQL =
             """
@@ -404,7 +479,7 @@ extension SQLiteStore {
         for channel in project.channels {
             var channelStatement: OpaquePointer?
             guard sqlite3_prepare_v2(db, channelSQL, -1, &channelStatement, nil) == SQLITE_OK else {
-                continue
+                return false
             }
             defer { sqlite3_finalize(channelStatement) }
             bindText(channel.id, at: 1, statement: channelStatement)
@@ -412,7 +487,7 @@ extension SQLiteStore {
             bindText(channel.title, at: 3, statement: channelStatement)
             bindText(channel.channelId, at: 4, statement: channelStatement)
             bindText(isoFormatter.string(from: channel.createdAt), at: 5, statement: channelStatement)
-            _ = sqlite3_step(channelStatement)
+            guard sqlite3_step(channelStatement) == SQLITE_DONE else { return false }
         }
 
         let taskSQL =
@@ -454,14 +529,15 @@ extension SQLiteStore {
                 execution_node_id,
                 kanban_column_entered_at,
                 stage_assignments_json,
-                active_stage
-            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                active_stage,
+                execution_json
+            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
             """
 
         for task in project.tasks {
             var taskStatement: OpaquePointer?
             guard sqlite3_prepare_v2(db, taskSQL, -1, &taskStatement, nil) == SQLITE_OK else {
-                continue
+                return false
             }
             defer { sqlite3_finalize(taskStatement) }
             let dependencyIdsJSON = encodedStringArray(task.swarmDependencyIds ?? [])
@@ -512,10 +588,16 @@ extension SQLiteStore {
             let assignmentsJSON = task.stageAssignments.flatMap { try? String(data: JSONEncoder().encode($0), encoding: .utf8) }
             bindOptionalText(assignmentsJSON, at: 36, statement: taskStatement)
             bindOptionalText(task.activeStage?.rawValue, at: 37, statement: taskStatement)
-            _ = sqlite3_step(taskStatement)
+            if task.dispatch != nil || !task.routeHistory.isEmpty {
+                let execution = TaskExecution(dispatch: task.dispatch, routeHistory: task.routeHistory)
+                guard let data = try? JSONEncoder().encode(execution) else { return false }
+                bindText(String(decoding: data, as: UTF8.self), at: 38, statement: taskStatement)
+            }
+            guard sqlite3_step(taskStatement) == SQLITE_DONE else { return false }
         }
-#endif
+        return true
     }
+#endif
 
     public func deleteProject(id: String) async {
         fallbackProjects[id] = nil
@@ -542,7 +624,8 @@ extension SQLiteStore {
 #endif
     }
 
-    func persistFallbackProjectsToDisk() {
+    @discardableResult
+    func persistFallbackProjectsToDisk() -> Bool {
         let projects = fallbackProjects.values.sorted { left, right in
             left.createdAt < right.createdAt
         }
@@ -557,10 +640,15 @@ extension SQLiteStore {
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.sortedKeys]
         guard let payload = try? encoder.encode(projects) else {
-            return
+            return false
         }
 
-        try? payload.write(to: fallbackProjectsFileURL, options: .atomic)
+        do {
+            try payload.write(to: fallbackProjectsFileURL, options: .atomic)
+            return true
+        } catch {
+            return false
+        }
     }
 
     static func projectListRecord(_ project: ProjectRecord) -> ProjectListRecord {
@@ -598,7 +686,8 @@ extension SQLiteStore {
     }
 
 #if canImport(CSQLite3)
-    func removeProjectChildren(db: OpaquePointer, projectID: String) {
+    @discardableResult
+    func removeProjectChildren(db: OpaquePointer, projectID: String) -> Bool {
         let deleteChannelsSQL =
             """
             DELETE FROM dashboard_project_channels
@@ -608,8 +697,8 @@ extension SQLiteStore {
         if sqlite3_prepare_v2(db, deleteChannelsSQL, -1, &channelsStatement, nil) == SQLITE_OK {
             defer { sqlite3_finalize(channelsStatement) }
             bindText(projectID, at: 1, statement: channelsStatement)
-            _ = sqlite3_step(channelsStatement)
-        }
+            guard sqlite3_step(channelsStatement) == SQLITE_DONE else { return false }
+        } else { return false }
 
         let deleteTasksSQL =
             """
@@ -620,8 +709,9 @@ extension SQLiteStore {
         if sqlite3_prepare_v2(db, deleteTasksSQL, -1, &tasksStatement, nil) == SQLITE_OK {
             defer { sqlite3_finalize(tasksStatement) }
             bindText(projectID, at: 1, statement: tasksStatement)
-            _ = sqlite3_step(tasksStatement)
+            return sqlite3_step(tasksStatement) == SQLITE_DONE
         }
+        return false
     }
 #endif
 
@@ -706,7 +796,8 @@ extension SQLiteStore {
                 execution_node_id,
                 kanban_column_entered_at,
                 stage_assignments_json,
-                active_stage
+                active_stage,
+                execution_json
             FROM dashboard_project_tasks
             WHERE project_id = ?
             ORDER BY created_at ASC;
@@ -745,6 +836,9 @@ extension SQLiteStore {
             let externalJSON = optionalText(statement: statement, index: 30)
             let externalMetadata = externalJSON.flatMap { try? JSONDecoder().decode(TaskExternalMetadata.self, from: Data($0.utf8)) }
             let tags = decodeOptionalStringArray(optionalText(statement: statement, index: 31)) ?? []
+            let execution = optionalText(statement: statement, index: 36).flatMap {
+                try? JSONDecoder().decode(TaskExecution.self, from: Data($0.utf8))
+            }
             result.append(
                 ProjectTask(
                     id: String(cString: idPtr),
@@ -781,6 +875,8 @@ extension SQLiteStore {
                     externalMetadata: externalMetadata,
                     attachments: attachments,
                     tags: tags,
+                    routeHistory: execution?.routeHistory ?? [],
+                    dispatch: execution?.dispatch,
                     isArchived: sqlite3_column_int(statement, 27) != 0,
                     createdAt: createdAt,
                     updatedAt: updatedAt,

@@ -268,7 +268,7 @@ extension RuntimeSystem {
         let emptyArgumentsAllowed = Set(session.tools.compactMap { tool -> String? in
             ModelToolSchemaNormalizer.acceptsEmptyArguments(tool.parameters) ? tool.name : nil
         })
-        let yieldAtBoundary = Self.shouldYieldAtToolBoundary
+        let yieldAtBoundary = Self.responseTurn.shouldYieldAtToolBoundary
         let provider = modelProvider
         return SloppyToolExecutionDelegate(
             toolNameMap: resolvedNameMap,
@@ -586,7 +586,7 @@ extension RuntimeSystem {
         let options = modelProvider.generationOptions(for: activeModel, maxTokens: 1024, reasoningEffort: reasoningEffort)
         var latest = ""
         let responseStream = freshSession.streamResponse(to: userMessage, images: imagesByChannel[channelId] ?? [],
-                        generating: String.self, continuingFromTranscript: Self.isResumingTurn, options: options)
+                        generating: String.self, continuingFromTranscript: Self.responseTurn.resuming, options: options)
         do {
             for try await snapshot in responseStream {
                 latest = snapshot.content
@@ -606,7 +606,7 @@ extension RuntimeSystem {
         }
         if latest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             let response = try? await freshSession.respond(to: userMessage, images: imagesByChannel[channelId] ?? [],
-                        generating: String.self, continuingFromTranscript: Self.isResumingTurn, options: options)
+                        generating: String.self, continuingFromTranscript: Self.responseTurn.resuming, options: options)
             latest = response?.content ?? ""
             if let onResponseChunk, !latest.isEmpty {
                 _ = await onResponseChunk(latest)

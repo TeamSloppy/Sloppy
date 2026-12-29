@@ -78,6 +78,8 @@ public struct DecisionPacketRecord: Codable, Sendable, Equatable {
     public var id: String
     public var projectID: String
     public var initiativeID: String
+    /// Only task-originated decisions can be resolved by a task state transition.
+    public var taskID: String?
     public var summary: String
     public var rationale: String
     public var tradeoffs: [String]
@@ -91,6 +93,7 @@ public struct DecisionPacketRecord: Codable, Sendable, Equatable {
         id: String,
         projectID: String,
         initiativeID: String,
+        taskID: String? = nil,
         summary: String,
         rationale: String,
         tradeoffs: [String] = [],
@@ -103,6 +106,7 @@ public struct DecisionPacketRecord: Codable, Sendable, Equatable {
         self.id = id
         self.projectID = projectID
         self.initiativeID = initiativeID
+        self.taskID = taskID
         self.summary = summary
         self.rationale = rationale
         self.tradeoffs = tradeoffs

@@ -120,6 +120,9 @@ struct ProjectAutopilotPlanner: Sendable {
         guard !subtasks.isEmpty else {
             throw PlannerError.invalidOutput("At least one subtask is required.")
         }
+        guard subtasks.count <= 64 else {
+            throw PlannerError.invalidOutput("A plan can contain at most 64 subtasks.")
+        }
 
         var seen = Set<String>()
         let ids = Set(subtasks.map { $0.id.trimmingCharacters(in: .whitespacesAndNewlines) })

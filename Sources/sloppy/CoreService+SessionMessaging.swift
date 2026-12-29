@@ -178,6 +178,11 @@ extension CoreService: SessionToolService {
                 let pendingApprovals = await toolApprovalService.listPending(includeUnpublished: true)
                 guard !pendingApprovals.contains(where: { $0.sessionId == sessionID || $0.displaySessionId == sessionID }),
                       !activeSessionMessageRuns.contains(sessionID) else { return }
+                if let goalID = entry.goalID,
+                   try !goalDeliveryIsCurrent(sessionID: sessionID, goalID: goalID, revision: entry.goalRevision) {
+                    try storage.recordWithoutRun(id: entry.id)
+                    continue
+                }
                 // Keep late worker evidence without reopening a completed or superseded turn.
                 if try shouldRecordLateWorkerReport(entry) {
                     _ = try persistSessionInboxMessage(entry, detail: detail)
@@ -259,11 +264,29 @@ extension CoreService: SessionToolService {
         guard !sessionMessageRecoveryCompleted else { return }
         do {
             let storage = try sessionMessageInbox()
+            // An unreadable goal journal must not prevent unrelated inbox recovery.
+            do {
+                for id in try longChats().state.pendingGoalContinuations?.keys.sorted() ?? [] {
+                    do { try forwardGoalContinuation(sessionID: id) }
+                    catch { logger.warning("session.goal.recovery_failed", metadata: ["session_id": .string(id)]) }
+                }
+            } catch {
+                logger.warning("session.goal.journal_unavailable", metadata: ["error": .string(error.localizedDescription)])
+            }
             for entry in storage.entries where entry.state == .processing {
                 try storage.update(id: entry.id, state: .interrupted,
                                    error: "Core restarted during delivery; inspect the session before sending again.")
             }
             for entry in storage.entries where entry.state == .interrupted {
+                if let goalID = entry.goalID {
+                    do {
+                        if try goalDeliveryIsCurrent(sessionID: entry.sessionId, goalID: goalID, revision: entry.goalRevision) {
+                            _ = try await pauseAgentSessionGoal(agentID: entry.agentId, sessionID: entry.sessionId)
+                        }
+                    } catch {
+                        logger.warning("session.goal.pause_failed", metadata: ["session_id": .string(entry.sessionId)])
+                    }
+                }
                 if let detail = try? getAgentSession(agentID: entry.agentId, sessionID: entry.sessionId),
                    !detail.events.contains(where: { $0.id == "delivery-interrupted-" + entry.id }) {
                     let event = AgentSessionEvent(id: "delivery-interrupted-" + entry.id,
@@ -279,6 +302,7 @@ extension CoreService: SessionToolService {
             }
             sessionMessageRecoveryCompleted = true
         } catch {
+            sessionMessageRecoveryCompleted = false
             logger.error("session_messages.recovery_failed", metadata: ["error": .string(String(describing: error))])
         }
     }

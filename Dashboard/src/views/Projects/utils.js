@@ -118,7 +118,8 @@ export function normalizeTask(task, index = 0) {
     id: String(task?.id || createId("task")).trim() || createId(`task-${index + 1}`),
     title: String(task?.title || `Task ${index + 1}`).trim(),
     description: String(task?.description || "").trim(),
-    status: TASK_STATUS_SET.has(status) ? status : "backlog",
+    // Cancelled tasks are read-only here and must not reappear in the queue.
+    status: TASK_STATUS_SET.has(status) || status === "cancelled" ? status : "backlog",
     priority: TASK_PRIORITY_SET.has(priority) ? priority : "medium",
     kind: String(task?.kind || "").trim(),
     loopModeOverride: String(task?.loopModeOverride || "").trim(),
@@ -128,6 +129,8 @@ export function normalizeTask(task, index = 0) {
     activeStage: task?.activeStage || null,
     claimedActorId: String(task?.claimedActorId || "").trim(),
     claimedAgentId: String(task?.claimedAgentId || "").trim(),
+    initiativeID: String(task?.initiativeID || task?.initiativeId || "").trim() || null,
+    dispatch: task?.dispatch ?? null,
     parentTaskId: String(task?.parentTaskId || "").trim(),
     createdBy: String(task?.createdBy || "").trim(),
     dependsOnTaskIds: Array.isArray(task?.dependsOnTaskIds)
@@ -232,6 +235,7 @@ export function normalizeProject(project, index = 0) {
       ignoredTags: Array.isArray(autopilotRaw.ignoredTags) ? autopilotRaw.ignoredTags.map(String) : [],
       trustedAuthors: Array.isArray(autopilotRaw.trustedAuthors) ? autopilotRaw.trustedAuthors.map(String) : [],
       pickupRules: clonePickupRules(autopilotRaw.pickupRules),
+      agentTaskLimits: { ...autopilotRaw.agentTaskLimits },
       maxParallelTasks: Number.isFinite(Number(autopilotRaw.maxParallelTasks))
         ? Math.max(1, Number(autopilotRaw.maxParallelTasks))
         : 1,
@@ -251,6 +255,7 @@ export function normalizeProject(project, index = 0) {
       ignoredTags: [],
       trustedAuthors: [],
       pickupRules: clonePickupRules(),
+      agentTaskLimits: {},
       maxParallelTasks: 1,
       canUseWeb: false,
       canEditFiles: false,
@@ -387,7 +392,7 @@ export function activeWorkersForProject(project, workers) {
 }
 
 export function buildTaskCounts(tasks) {
-  const counts = { total: tasks.length };
+  const counts = { total: tasks.length, cancelled: tasks.filter((task) => task.status === "cancelled").length };
   for (const status of TASK_STATUSES) {
     counts[status.id] = tasks.filter((task) => task.status === status.id).length;
   }

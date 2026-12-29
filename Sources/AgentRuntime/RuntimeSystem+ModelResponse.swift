@@ -29,7 +29,7 @@ extension RuntimeSystem {
             ?? inheritedModel(for: channelId) ?? defaultModel
 
         guard let modelProvider, let activeModel else {
-            let fallback = Self.beforeWorkerSampling == nil ? "Responded inline" : "No language model is available to start this worker."
+            let fallback = Self.responseTurn.workerStart == nil ? "Responded inline" : "No language model is available to start this worker."
             if let observationHandler {
                 await observationHandler(.thinking("Using fallback inline response because no model provider is configured."))
             }
@@ -55,7 +55,7 @@ extension RuntimeSystem {
             try Task.checkCancellation()
             // The journal owner only has two safe post-tool continuations. Give the
             // transport time to recover, with the response task registered for Stop.
-            if Self.isResumingTurn, nativeLoopConfig.managesPostToolRecovery,
+            if Self.responseTurn.resuming, nativeLoopConfig.managesPostToolRecovery,
                reconnectAttempt == 0, rejectedModels.isEmpty, let delay = modelReconnectDelays.first {
                 await modelReconnectSleeper(delay)
                 try Task.checkCancellation()
@@ -74,7 +74,7 @@ extension RuntimeSystem {
             let (initialSession, modelUserMessage) = try await (preparedSession, recalledUserMessage)
             lastActiveModelByChannel[channelId] = activeModel
             toolContinuationUsageByChannel.removeValue(forKey: channelId)
-            if !Self.isResumingTurn {
+            if !Self.responseTurn.resuming {
                 workLedgerByChannel[channelId, default: SessionWorkLedger()].recordGoal(userMessage)
             }
             await channels.setContextWindow(
@@ -153,7 +153,7 @@ extension RuntimeSystem {
             streamStartMetadata["session_and_memory_ms"] = .stringConvertible(sessionAndMemoryMs)
             streamStartMetadata["context_prepare_ms"] = .stringConvertible(contextPrepareMs)
             streamStartMetadata["pre_stream_total_ms"] = .stringConvertible(elapsedMilliseconds(since: responseStartedAt))
-            if let beforeWorkerSampling = Self.beforeWorkerSampling {
+            if let beforeWorkerSampling = Self.responseTurn.workerStart {
                 do {
                     try await beforeWorkerSampling(activeModel)
                 } catch is CancellationError {
@@ -169,7 +169,7 @@ extension RuntimeSystem {
             await tracker.touch()
             let responseStream = ModelStreamActivity.$onProgress.withValue({ await tracker.touch() }) {
                 session.streamResponse(to: modelUserMessage, images: imagesByChannel[channelId] ?? [],
-                    generating: String.self, continuingFromTranscript: Self.isResumingTurn, options: options)
+                    generating: String.self, continuingFromTranscript: Self.responseTurn.resuming, options: options)
             }
             do {
                 try await withThrowingTaskGroup(of: Void.self) { group in
@@ -283,7 +283,7 @@ extension RuntimeSystem {
                         )
                     }
                     let fallbackResponse = try await freshSession.respond(to: modelUserMessage, images: imagesByChannel[channelId] ?? [],
-                        generating: String.self, continuingFromTranscript: Self.isResumingTurn, options: options)
+                        generating: String.self, continuingFromTranscript: Self.responseTurn.resuming, options: options)
                     if await finishToolLoopBlock(channelId: channelId, tracker: tracker, config: nativeLoopConfig, onResponseChunk: onResponseChunk, outcomeHandler: nativeLoopOutcomeHandler) { return }
                     var fallbackContent = fallbackResponse.content
                     var exitReason: NativeAgentLoopTurnExitReason = .streamIdleTimeoutFallback
@@ -631,7 +631,7 @@ extension RuntimeSystem {
                 )
                 do {
                     let response = try await session.respond(to: modelUserMessage, images: imagesByChannel[channelId] ?? [],
-                        generating: String.self, continuingFromTranscript: Self.isResumingTurn, options: options)
+                        generating: String.self, continuingFromTranscript: Self.responseTurn.resuming, options: options)
                     if await finishToolLoopBlock(channelId: channelId, tracker: tracker, config: nativeLoopConfig, onResponseChunk: onResponseChunk, outcomeHandler: nativeLoopOutcomeHandler) { return }
                     latest = response.content
                     await consumeProviderUsageIfAvailable(

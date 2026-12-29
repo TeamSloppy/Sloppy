@@ -485,6 +485,12 @@ public actor InMemoryPersistenceStore: PersistenceStore {
         projects[project.id] = project
     }
 
+    public func replaceProject(_ project: ProjectRecord, ifUnchanged expected: ProjectRecord) async -> Bool {
+        guard projects[project.id] == expected else { return false }
+        projects[project.id] = project
+        return true
+    }
+
     public func deleteProject(id: String) async {
         projects[id] = nil
     }
@@ -578,6 +584,24 @@ public actor InMemoryPersistenceStore: PersistenceStore {
 
     public func saveInitiative(_ record: InitiativeRecord) async {
         initiatives[record.id] = record
+    }
+
+    public func commitGoal(
+        _ updated: InitiativeRecord, ifUnchanged previous: InitiativeRecord, in project: ProjectRecord,
+        adding task: ProjectTask?, decision: DecisionPacketRecord?
+    ) async -> Bool {
+        guard updated.id == previous.id, updated.projectID == project.id,
+              initiatives[updated.id] == previous, projects[project.id] == project,
+              !decisionPackets.values.contains(where: { $0.initiativeID == updated.id && $0.status == "open" })
+        else { return false }
+        if let task {
+            guard !project.tasks.contains(where: { $0.id == task.id }) else { return false }
+            projects[project.id]?.tasks.append(task)
+            projects[project.id]?.updatedAt = updated.updatedAt
+        }
+        if let decision { decisionPackets[decision.id] = decision }
+        initiatives[updated.id] = updated
+        return true
     }
 
     public func deleteInitiative(projectID: String, initiativeID: String) async -> Bool {
@@ -1192,7 +1216,8 @@ enum CorePersistenceFactory {
             attachments_json TEXT NOT NULL DEFAULT '[]',
             external_metadata_json TEXT,
             tags_json TEXT NOT NULL DEFAULT '[]',
-            kanban_column_entered_at TEXT
+            kanban_column_entered_at TEXT,
+            execution_json TEXT
         );
 
         CREATE INDEX IF NOT EXISTS idx_dashboard_project_tasks_project ON dashboard_project_tasks(project_id);
@@ -1220,6 +1245,7 @@ enum CorePersistenceFactory {
             id TEXT NOT NULL,
             project_id TEXT NOT NULL,
             initiative_id TEXT NOT NULL,
+            linked_task_id TEXT,
             summary TEXT NOT NULL,
             rationale TEXT NOT NULL,
             tradeoffs_json TEXT NOT NULL DEFAULT '[]',

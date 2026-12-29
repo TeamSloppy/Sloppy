@@ -52,6 +52,10 @@ extension SQLiteStore {
     }
 
     public func getInitiative(projectID: String, initiativeID: String) async -> InitiativeRecord? {
+        readInitiative(projectID: projectID, initiativeID: initiativeID)
+    }
+
+    func readInitiative(projectID: String, initiativeID: String) -> InitiativeRecord? {
 #if canImport(CSQLite3)
         if let db {
             let sql =
@@ -77,7 +81,7 @@ extension SQLiteStore {
 
             var statement: OpaquePointer?
             guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
-                return fallbackProjectInitiatives[initiativeID]
+                return nil
             }
             defer { sqlite3_finalize(statement) }
 
@@ -86,6 +90,7 @@ extension SQLiteStore {
             if sqlite3_step(statement) == SQLITE_ROW {
                 return initiativeRecord(from: statement)
             }
+            return nil
         }
 #endif
         guard let record = fallbackProjectInitiatives[initiativeID], record.projectID == projectID else {
@@ -96,11 +101,13 @@ extension SQLiteStore {
 
     public func saveInitiative(_ record: InitiativeRecord) async {
 #if canImport(CSQLite3)
-        guard let db else {
-            fallbackProjectInitiatives[record.id] = record
-            return
-        }
+        if let db, !writeInitiative(record, db: db) { return }
+#endif
+        fallbackProjectInitiatives[record.id] = record
+    }
 
+#if canImport(CSQLite3)
+    func writeInitiative(_ record: InitiativeRecord, db: OpaquePointer) -> Bool {
         let sql =
             """
             INSERT OR REPLACE INTO project_initiatives(
@@ -121,10 +128,7 @@ extension SQLiteStore {
             """
 
         var statement: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
-            fallbackProjectInitiatives[record.id] = record
-            return
-        }
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { return false }
         defer { sqlite3_finalize(statement) }
 
         bindText(record.id, at: 1, statement: statement)
@@ -141,16 +145,9 @@ extension SQLiteStore {
         bindText(isoFormatter.string(from: record.createdAt), at: 12, statement: statement)
         bindText(isoFormatter.string(from: record.updatedAt), at: 13, statement: statement)
 
-        if sqlite3_step(statement) != SQLITE_DONE {
-            fallbackProjectInitiatives[record.id] = record
-            return
-        }
-
-        fallbackProjectInitiatives[record.id] = record
-#else
-        fallbackProjectInitiatives[record.id] = record
-#endif
+        return sqlite3_step(statement) == SQLITE_DONE
     }
+#endif
 
     public func deleteInitiative(projectID: String, initiativeID: String) async -> Bool {
         let removedFallback = fallbackProjectInitiatives.removeValue(forKey: initiativeID)?.projectID == projectID
@@ -208,7 +205,8 @@ extension SQLiteStore {
                 resume_point,
                 status,
                 created_at,
-                updated_at
+                updated_at,
+                linked_task_id
             FROM initiative_decision_packets
             WHERE project_id = ? AND initiative_id = ?
             ORDER BY created_at ASC;
@@ -236,11 +234,23 @@ extension SQLiteStore {
 
     public func saveDecisionPacket(_ record: DecisionPacketRecord) async {
 #if canImport(CSQLite3)
-        guard let db else {
-            fallbackDecisionPacketsByID[record.id] = record
-            return
-        }
+        if let db, !writeDecisionPacket(record, db: db) { return }
+#endif
+        fallbackDecisionPacketsByID[record.id] = record
+    }
 
+#if canImport(CSQLite3)
+    func hasOpenDecision(for goal: InitiativeRecord, db: OpaquePointer) -> Bool {
+        let query = "SELECT 1 FROM initiative_decision_packets WHERE project_id = ? AND initiative_id = ? AND status = 'open' LIMIT 1;"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, query, -1, &statement, nil) == SQLITE_OK else { return true }
+        defer { sqlite3_finalize(statement) }
+        bindText(goal.projectID, at: 1, statement: statement)
+        bindText(goal.id, at: 2, statement: statement)
+        return sqlite3_step(statement) != SQLITE_DONE
+    }
+
+    func writeDecisionPacket(_ record: DecisionPacketRecord, db: OpaquePointer) -> Bool {
         let sql =
             """
             INSERT OR REPLACE INTO initiative_decision_packets(
@@ -254,15 +264,13 @@ extension SQLiteStore {
                 resume_point,
                 status,
                 created_at,
-                updated_at
-            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                updated_at,
+                linked_task_id
+            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
             """
 
         var statement: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
-            fallbackDecisionPacketsByID[record.id] = record
-            return
-        }
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { return false }
         defer { sqlite3_finalize(statement) }
 
         bindText(record.id, at: 1, statement: statement)
@@ -276,17 +284,11 @@ extension SQLiteStore {
         bindText(record.status, at: 9, statement: statement)
         bindText(isoFormatter.string(from: record.createdAt), at: 10, statement: statement)
         bindText(isoFormatter.string(from: record.updatedAt), at: 11, statement: statement)
+        bindOptionalText(record.taskID, at: 12, statement: statement)
 
-        if sqlite3_step(statement) != SQLITE_DONE {
-            fallbackDecisionPacketsByID[record.id] = record
-            return
-        }
-
-        fallbackDecisionPacketsByID[record.id] = record
-#else
-        fallbackDecisionPacketsByID[record.id] = record
-#endif
+        return sqlite3_step(statement) == SQLITE_DONE
     }
+#endif
 
 #if canImport(CSQLite3)
     func initiativeRecord(from statement: OpaquePointer?) -> InitiativeRecord? {
@@ -357,6 +359,7 @@ extension SQLiteStore {
             id: String(cString: idPtr),
             projectID: String(cString: projectIdPtr),
             initiativeID: String(cString: initiativeIdPtr),
+            taskID: optionalText(statement: statement, index: 11),
             summary: String(cString: summaryPtr),
             rationale: String(cString: rationalePtr),
             tradeoffs: tradeoffs,

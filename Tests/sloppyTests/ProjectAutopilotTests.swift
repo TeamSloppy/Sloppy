@@ -1,6 +1,7 @@
 import Foundation
 import AnyLanguageModel
 import Testing
+@testable import AgentRuntime
 @testable import PluginSDK
 @testable import sloppy
 @testable import Protocols
@@ -306,6 +307,73 @@ func projectManualWorkerToolsAlwaysIncludeTaskLifecycleTools() async throws {
     #expect(tools.contains("file"))
     #expect(tools.contains("shell"))
     #expect(tools.contains("browser"))
+}
+
+@Test
+func projectAutopilotCarriesAnInitiativeThroughPlanningAndEvidenceReview() async throws {
+    var config = CoreConfig.test
+    config.models = [.init(title: "Planner", apiKey: "", apiUrl: "", model: "mock:planner")]
+    let service = CoreService(config: config)
+    await service.waitForStartup()
+    await service.runtime.updateWorkerExecutor(AutonomyWaitingExecutor())
+    let planner = AutopilotRecordingModelProvider(
+        models: ["mock:planner"],
+        output: #"{"subtasks":[{"id":"test","title":"Test export","description":"Run export test","dependsOn":[]}]}"#
+    )
+    await service.overrideModelProviderForTests(planner, defaultModel: "mock:planner")
+    let project = ProjectRecord(
+        id: "goal-project", name: "Goal", description: "",
+        channels: [ProjectChannel(id: "main", title: "Main", channelId: "channel")], tasks: [],
+        autopilotSettings: ProjectAutopilotSettings(enabled: true, defaultAgentId: "builder", agentTaskLimits: ["builder": 0])
+    )
+    let goal = InitiativeRecord(id: "export", projectID: project.id, title: "Export", goal: "Export two records",
+                                phase: .intake, executionMode: .singleAgent, successMetrics: ["Two rows"],
+                                constraints: [], metadata: ["sloppy.goalMode": "enabled"])
+    await service.store.saveProject(project)
+    await service.store.saveInitiative(goal)
+    await service.processAutonomousExecution()
+    let planned = try #require(await service.store.project(id: project.id))
+    #expect(await planner.requestedModelsSnapshot() == ["mock:planner"])
+    #expect(planned.tasks.count == 2)
+    #expect(planned.tasks.allSatisfy { $0.initiativeID == goal.id })
+    let child = try #require(planned.tasks.firstIndex(where: { $0.parentTaskId != nil }))
+    #expect(planned.tasks[child].statusValue == .ready)
+    #expect(await service.runtime.workerSnapshots().isEmpty)
+
+    var settings = planned.autopilotSettings
+    settings.agentTaskLimits["builder"] = 1
+    _ = try await service.updateProject(projectID: project.id, request: .init(autopilotSettings: settings))
+    let startDeadline = ContinuousClock.now.advanced(by: .seconds(120))
+    while await service.runtime.workerSnapshots().isEmpty, ContinuousClock.now < startDeadline {
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    let worker = try #require(await service.runtime.workerSnapshots().first)
+    #expect(worker.taskId == planned.tasks[child].id)
+    _ = try await service.updateProjectTask(
+        projectID: project.id, taskID: worker.taskId,
+        request: .init(status: "done", completionConfidence: .done,
+                       completionNote: "Export test parsed two rows.", changedBy: "agent:builder")
+    )
+    let comments = await service.listTaskComments(projectID: project.id, taskID: worker.taskId)
+    let report = try #require(comments.last(where: { $0.kind == .result }))
+    #expect(await service.store.getInitiative(projectID: project.id, initiativeID: goal.id)?.phase != .done)
+    #expect(await planner.requestedModelsSnapshot() == ["mock:planner"])
+    let evaluator = AutopilotRecordingModelProvider(
+        models: ["mock:planner"],
+        output: #"{"verdict":"achieved","reason":"Two records verified","citations":[{"metric":0,"resultID":"\#(report.id)"}]}"#
+    )
+    await service.overrideModelProviderForTests(evaluator, defaultModel: "mock:planner")
+    _ = await service.runtime.workers.completeNow(workerId: worker.workerId, summary: "Export verified")
+    let deadline = ContinuousClock.now.advanced(by: .seconds(120))
+    while await service.store.getInitiative(projectID: project.id, initiativeID: goal.id)?.phase != .done,
+          ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    let saved = try #require(await service.store.getInitiative(projectID: project.id, initiativeID: goal.id))
+    #expect(saved.phase == .done)
+    #expect(saved.metadata["sloppy.goalCitations"]?.contains(report.id) == true)
+    await service.processAutonomousExecution()
+    #expect(await evaluator.requestedModelsSnapshot() == ["mock:planner"])
 }
 
 @Test

@@ -4,6 +4,44 @@ import Testing
 @testable import Protocols
 
 @Test
+func workerRuntimeCancellationStopsScheduledExecution() async throws {
+    let executor = CancellationProbeExecutor()
+    let runtime = WorkerRuntime(eventBus: EventBus(), executor: executor)
+    let spec = WorkerTaskSpec(taskId: "replace", channelId: "general", title: "Test", objective: "Wait",
+                              tools: [], mode: .fireAndForget)
+    let id = await runtime.spawn(spec: spec)
+    let deadline = ContinuousClock.now + .seconds(10)
+    while await !executor.started, ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(5))
+    }
+    try #require(await executor.started)
+    #expect(await runtime.cancel(workerId: id, reason: "Requeued"))
+    while await !executor.cancelled, ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(5))
+    }
+    #expect(await executor.cancelled)
+    #expect(await runtime.snapshot(workerId: id)?.latestReport == "Requeued")
+}
+
+private actor CancellationProbeExecutor: WorkerExecutor {
+    var started = false
+    var cancelled = false
+
+    func execute(workerId: String, spec: WorkerTaskSpec) async throws -> WorkerExecutionResult {
+        started = true
+        defer { cancelled = Task.isCancelled }
+        try await Task.sleep(for: .seconds(20))
+        return .waitingForRoute(report: nil)
+    }
+
+    func route(workerId: String, spec: WorkerTaskSpec, message: String) async throws -> WorkerRouteExecutionResult {
+        .waitingForRoute(report: nil)
+    }
+
+    func cancel(workerId: String, spec: WorkerTaskSpec) async {}
+}
+
+@Test
 func workerRuntimeUsesInjectedExecutorForExecution() async {
     let runtime = WorkerRuntime(
         eventBus: EventBus(),

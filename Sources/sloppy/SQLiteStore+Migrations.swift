@@ -29,7 +29,14 @@ extension SQLiteStore {
     private static let baselineVersion = 1
 
     /// Ordered upgrades applied after the baseline. Versions must be strictly increasing and start at 2.
-    private static let steps: [MigrationStep] = []
+    private static let steps: [MigrationStep] = [
+        MigrationStep(version: 2, name: "Durable project task execution", statements: [
+            "ALTER TABLE dashboard_project_tasks ADD COLUMN execution_json TEXT;"
+        ]),
+        MigrationStep(version: 3, name: "Task links for initiative decisions", statements: [
+            "ALTER TABLE initiative_decision_packets ADD COLUMN linked_task_id TEXT;"
+        ])
+    ]
 
     static var latestSchemaVersion: Int {
         steps.last?.version ?? baselineVersion
@@ -89,6 +96,9 @@ extension SQLiteStore {
         for statement in step.statements {
             if sqlite3_exec(db, statement, nil, nil, nil) != SQLITE_OK {
                 let message = lastError(db: db)
+                // Fresh databases already have these columns from schema.sql.
+                if step.version == 2, message == "duplicate column name: execution_json" { continue }
+                if step.version == 3, message == "duplicate column name: linked_task_id" { continue }
                 sqlite3_exec(db, "ROLLBACK;", nil, nil, nil)
                 return message
             }

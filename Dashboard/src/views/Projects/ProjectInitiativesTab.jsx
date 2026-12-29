@@ -4,11 +4,13 @@ import {
   createProjectInitiative,
   fetchInitiativeArtifacts,
   fetchInitiativeDecisionPackets,
+  fetchProject,
   fetchProjectInitiatives,
   updateInitiativeDecisionPacket,
   updateProjectInitiative
 } from "../../api";
 import { LoadingSkeleton } from "../../components/LoadingSkeleton";
+import { buildTaskReference } from "./utils";
 
 const PHASE_LABELS = {
   intake: "Intake",
@@ -102,6 +104,109 @@ function previewText(value, limit = 220) {
   return normalized.length > limit ? `${normalized.slice(0, limit)}...` : normalized;
 }
 
+function goalCitations(initiative) {
+  if (initiative?.phase !== "done" || !initiative.metadata["sloppy.goalCitations"]) return [];
+  try {
+    const records = JSON.parse(initiative.metadata["sloppy.goalCitations"]);
+    return Array.isArray(records) ? records.filter((item) =>
+      Number.isInteger(item?.metric) && typeof item.taskID === "string" && item.taskID && item.resultID) : [];
+  } catch {
+    return [];
+  }
+}
+
+function goalSetupMessage(project) {
+  if (project?.automaticTaskPickupEnabled === false) return "Enable automatic pickup in project settings to start new tasks.";
+  if (!project?.autopilotSettings?.enabled) return "Enable Autopilot in project settings to plan new steps.";
+  if (!project.autopilotSettings.defaultAgentId) return "Choose a default agent under Project Settings → Workers.";
+  return "";
+}
+
+function InitiativeEditor({ initiative, project, busy, desktop, onCancel, onSave }) {
+  const dialog = useRef(null);
+  useEffect(() => {
+    if (desktop && dialog.current && !dialog.current.open) dialog.current.showModal();
+  }, [desktop]);
+  const [enabled, setEnabled] = useState(initiative?.metadata["sloppy.goalMode"] === "enabled");
+  const setupMessage = goalSetupMessage(project);
+  const [error, setError] = useState("");
+
+  async function submit(event) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    const text = (name) => String(fields.get(name) || "").trim();
+    const lines = (name) => text(name).split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    const successMetrics = lines("metrics");
+    if (!text("title") || !text("goal") || (enabled && !successMetrics.length)) {
+      setError("Enter a title, goal and at least one success metric for autonomous work.");
+      return;
+    }
+    const metadata = { ...initiative?.metadata };
+    if (enabled || metadata["sloppy.goalMode"]) {
+      metadata["sloppy.goalMode"] = enabled ? "enabled" : "paused";
+      metadata["sloppy.goalStepLimit"] = text("limit") || metadata["sloppy.goalStepLimit"] || "3";
+    }
+    setError("");
+    const saveError = await onSave({ title: text("title"), goal: text("goal"), successMetrics, constraints: lines("constraints"), metadata });
+    if (saveError) setError(saveError);
+  }
+
+  const form = (
+    <form className="project-goal-form" onSubmit={submit}>
+      <h4>{initiative ? "Edit initiative" : "New initiative"}</h4>
+      <label>Title<input name="title" autoFocus required maxLength={240} defaultValue={initiative?.title} /></label>
+      <label>Goal<textarea name="goal" rows={3} required defaultValue={initiative?.goal} /></label>
+      <label>Success metrics, one per line
+        <textarea name="metrics" rows={3} required={enabled} defaultValue={initiative?.successMetrics.join("\n")} />
+      </label>
+      <label>Constraints, one per line
+        <textarea name="constraints" rows={2} defaultValue={initiative?.constraints.join("\n")} />
+      </label>
+      <div className="project-goal-switch">
+        <span>Run autonomously</span>
+        <label className="agent-tools-switch">
+          <input type="checkbox" aria-label="Run autonomously" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} />
+          <span className="agent-tools-switch-track" />
+        </label>
+      </div>
+      {enabled && (
+        <>
+          <label>Maximum steps
+            <input name="limit" type="number" min={1} max={10} required
+              defaultValue={initiative?.metadata["sloppy.goalStepLimit"] || 3} />
+          </label>
+          <p className="placeholder-text">
+            Each step can create subtasks. After each step, the agent checks the reports against your metrics.
+            Project permissions and review rules still apply.
+          </p>
+          {setupMessage && <p className="placeholder-text">{setupMessage}</p>}
+        </>
+      )}
+      {error && <p role="alert">{error}</p>}
+      <div className="project-worker-modal-actions">
+        <button className="secondary-action" type="button" disabled={busy} onClick={onCancel}>Cancel</button>
+        <button className="settings-primary-action" type="submit" disabled={busy}>
+          {busy ? "Saving…" : initiative ? "Save changes" : "Create initiative"}
+        </button>
+      </div>
+    </form>
+  );
+  if (!desktop) return form;
+  return (
+    <dialog
+      className="desktop-project-dialog"
+      ref={dialog}
+      aria-label={initiative ? "Edit initiative" : "New initiative"}
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!busy) onCancel();
+      }}
+    >
+      {form}
+    </dialog>
+  );
+}
+
 function ProjectInitiativeCard({
   initiative,
   isSelected,
@@ -128,14 +233,14 @@ function ProjectInitiativeCard({
         {initiative.updatedAt ? <span>{formatDateTime(initiative.updatedAt)}</span> : null}
       </div>
 
-      {initiative.resumePoint ? (
+      {initiative.resumePoint && !initiative.metadata["sloppy.goalMode"] ? (
         <p className="placeholder-text"><strong>Resume:</strong> {initiative.resumePoint}</p>
       ) : null}
       {initiative.blocker ? (
         <p className="placeholder-text"><strong>Blocker:</strong> {initiative.blocker}</p>
       ) : null}
 
-      <div className="project-worker-modal-actions">
+      {!initiative.metadata["sloppy.goalMode"] && <div className="project-worker-modal-actions">
         <button
           type="button"
           className="secondary-action"
@@ -152,15 +257,13 @@ function ProjectInitiativeCard({
         >
           Advance Mode
         </button>
-      </div>
+      </div>}
     </article>
   );
 }
 
-export function ProjectInitiativesTab({ project }) {
+export function ProjectInitiativesTab({ project, onProjectSnapshot }) {
   const desktop = Boolean(globalThis.window?.__SLOPPY_CONFIG__?.desktopConnectionManaged);
-  const editor = useRef(null);
-  const [formError, setFormError] = useState("");
   const projectId = asString(project?.id);
   const [initiatives, setInitiatives] = useState([]);
   const [selectedInitiativeId, setSelectedInitiativeId] = useState("");
@@ -169,7 +272,8 @@ export function ProjectInitiativesTab({ project }) {
   const [activities, setActivities] = useState([]);
   const [statusText, setStatusText] = useState("Loading initiatives...");
   const [isLoading, setIsLoading] = useState(false);
-  const [isCreating, setIsCreating] = useState(false);
+  const [editing, setEditing] = useState(null);
+  const [answers, setAnswers] = useState({});
   const [savingInitiativeId, setSavingInitiativeId] = useState("");
   const [resolvingPacketId, setResolvingPacketId] = useState("");
 
@@ -182,6 +286,8 @@ export function ProjectInitiativesTab({ project }) {
     async function load() {
       setIsLoading(true);
       setStatusText("Loading initiatives...");
+      setEditing(null);
+      setAnswers({});
       try {
         const items = await fetchProjectInitiatives(projectId);
         if (cancelled) return;
@@ -217,6 +323,9 @@ export function ProjectInitiativesTab({ project }) {
     () => initiatives.find((initiative) => initiative.id === selectedInitiativeId) || initiatives[0] || null,
     [initiatives, selectedInitiativeId]
   );
+  const citations = useMemo(() => goalCitations(selectedInitiative), [selectedInitiative]);
+  const blockedTaskId = asString(selectedInitiative?.metadata?.["sloppy.goalBlockedTaskID"]);
+  const blockedTask = blockedTaskId ? buildTaskReference(projectId, blockedTaskId) : "";
 
   const packetCounts = useMemo(() => {
     let open = 0;
@@ -244,6 +353,7 @@ export function ProjectInitiativesTab({ project }) {
       total: linkedTasks.length,
       done: 0,
       blocked: 0,
+      cancelled: 0,
       active: 0
     };
     for (const task of linkedTasks) {
@@ -252,6 +362,8 @@ export function ProjectInitiativesTab({ project }) {
         counts.done += 1;
       } else if (status === "blocked") {
         counts.blocked += 1;
+      } else if (status === "cancelled") {
+        counts.cancelled += 1;
       } else {
         counts.active += 1;
       }
@@ -303,36 +415,70 @@ export function ProjectInitiativesTab({ project }) {
     }
 
     loadRelated();
+    // A missed Kanban event can leave the task list behind the goal. Reconcile
+    // on goal changes, without reloading the project on every poll.
+    if (selectedInitiative.metadata["sloppy.goalMode"] && onProjectSnapshot) {
+      fetchProject(projectId).then((snapshot) => {
+        if (!cancelled && snapshot) onProjectSnapshot(snapshot);
+      }).catch(() => {
+        if (!cancelled) setStatusText("Could not refresh linked tasks.");
+      });
+    }
     return () => {
       cancelled = true;
     };
-  }, [projectId, selectedInitiative?.id]);
+  }, [projectId, selectedInitiative?.id, selectedInitiative?.updatedAt, selectedInitiative?.phase,
+    selectedInitiative?.metadata["sloppy.goalStepsUsed"]]);
 
-  async function handleCreateInitiative(values) {
-    if (!projectId || isCreating) {
-      return;
-    }
-    setIsCreating(true);
-    try {
-      const created = await createProjectInitiative(projectId, {
-        title: values?.title || "New initiative",
-        goal: values?.goal || "Describe the goal and refine it from the Dashboard.",
-        successMetrics: [],
-        constraints: [],
-        metadata: {}
-      });
-      if (!created) {
-        setFormError("Could not save your initiative. Try again.");
-        setStatusText("Failed to create initiative.");
-        return;
+  const hasActiveGoals = initiatives.some((item) => item.metadata["sloppy.goalMode"] === "enabled"
+    && !["done", "abandoned"].includes(item.phase));
+  useEffect(() => {
+    if (!projectId || !hasActiveGoals || editing || savingInitiativeId || resolvingPacketId) return;
+    let cancelled = false;
+    let timer;
+    async function refresh() {
+      try {
+        if (!document.hidden) {
+          const items = await fetchProjectInitiatives(projectId);
+          if (!cancelled) setInitiatives(items.map(normalizeInitiative));
+        }
+      } catch {
+        // Keep the last snapshot on a temporary connection failure.
+      } finally {
+        if (!cancelled) timer = window.setTimeout(refresh, 10000);
       }
-      const normalized = normalizeInitiative(created, initiatives.length);
-      editor.current?.close();
-      setInitiatives((current) => [...current, normalized]);
+    }
+    timer = window.setTimeout(refresh, 5000);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [projectId, hasActiveGoals, editing, savingInitiativeId, resolvingPacketId]);
+
+  async function saveGoal(initiative, fields) {
+    if (!projectId || savingInitiativeId) return;
+    setSavingInitiativeId(initiative?.id || "create");
+    try {
+      const updated = initiative
+        ? await updateProjectInitiative(projectId, initiative.id, fields)
+        : await createProjectInitiative(projectId, fields);
+      if (!updated) {
+        setStatusText("Could not save this initiative.");
+        return "Could not save this initiative.";
+      }
+      const normalized = normalizeInitiative(updated);
+      setInitiatives((items) => initiative
+        ? items.map((item) => item.id === normalized.id ? normalized : item)
+        : [...items, normalized]);
       setSelectedInitiativeId(normalized.id);
-      setStatusText(`Created initiative ${normalized.title}`);
+      setEditing(null);
+      setStatusText(`Saved ${normalized.title}`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Could not save this initiative.";
+      setStatusText(message);
+      return message;
     } finally {
-      setIsCreating(false);
+      setSavingInitiativeId("");
     }
   }
 
@@ -392,7 +538,7 @@ export function ProjectInitiativesTab({ project }) {
     try {
       const resolved = await updateInitiativeDecisionPacket(projectId, selectedInitiative.id, packet.id, {
         status: "resolved",
-        resumePoint: packet.resumePoint || `Resume ${selectedInitiative.title}`
+        resumePoint: answers[packet.id]?.trim() || packet.resumePoint || `Resume ${selectedInitiative.title}`
       });
       if (!resolved) {
         setStatusText(`Failed to resolve ${packet.summary}.`);
@@ -426,42 +572,30 @@ export function ProjectInitiativesTab({ project }) {
         <div className="project-pane-head">
           <div>
             <h4>Initiatives</h4>
-            <p className="placeholder-text">Long-lived goals with explicit phase, execution mode, and decision packets.</p>
+            <p className="placeholder-text">Define a goal and decide how the agent should check its progress.</p>
           </div>
-          <button type="button" className="project-pane-link" onClick={() => {
-            if (!desktop) return handleCreateInitiative();
-            setFormError("");
-            editor.current.showModal();
-          }} disabled={isCreating}>
-            {isCreating ? "Creating..." : "New Initiative"}
+          <button type="button" className="project-pane-link" onClick={() => setEditing("create")} disabled={Boolean(editing || savingInitiativeId)}>
+            New Initiative
           </button>
         </div>
-        {(!desktop || initiatives.length > 0) && <p className="placeholder-text">{statusText}</p>}
+        {(!desktop || initiatives.length > 0) && <p className="placeholder-text" role="status">{statusText}</p>}
+        {editing && (
+          <InitiativeEditor
+            key={editing}
+            desktop={desktop}
+            initiative={editing === "create" ? null : initiatives.find((item) => item.id === editing)}
+            project={project}
+            busy={Boolean(savingInitiativeId)}
+            onCancel={() => setEditing(null)}
+            onSave={(fields) => saveGoal(initiatives.find((item) => item.id === editing), fields)}
+          />
+        )}
       </section>
-      {desktop && <dialog className="desktop-project-dialog" ref={editor} aria-label="New initiative"
-        onClose={() => editor.current?.querySelector("form")?.reset()}>
-        <form onSubmit={event => {
-          event.preventDefault();
-          const data = new FormData(event.currentTarget);
-          const title = data.get("title").trim();
-          const goal = data.get("goal").trim();
-          if (!title || !goal) { setFormError("Enter a title and a goal."); return; }
-          void handleCreateInitiative({ title, goal });
-        }}>
-          <h2>New initiative</h2>
-          <label>Title<input name="title" autoFocus required /></label>
-          <label>Goal<textarea name="goal" rows={4} required /></label>
-          {formError && <p role="alert">{formError}</p>}
-          <footer>
-            <button type="button" onClick={() => editor.current.close()} disabled={isCreating}>Cancel</button>
-            <button type="submit" className="project-primary" disabled={isCreating}>Create initiative</button>
-          </footer>
-        </form>
-      </dialog>}
+
 
       {isLoading ? (
         <LoadingSkeleton label="Loading initiatives…" variant="cards" cards={3} />
-      ) : initiatives.length === 0 ? (
+      ) : initiatives.length === 0 ? editing ? null : (
         <section className="project-pane">
           <p className="placeholder-text">No initiatives yet. Create one to start tracking long-lived autonomous work.</p>
         </section>
@@ -484,10 +618,41 @@ export function ProjectInitiativesTab({ project }) {
           <section className="project-pane">
             <div className="project-pane-head">
               <h4>{selectedInitiative?.title || "Initiative details"}</h4>
+              <button type="button" className="project-pane-link" disabled={Boolean(editing || savingInitiativeId)}
+                onClick={() => setEditing(selectedInitiative.id)}>Edit goal</button>
             </div>
             {selectedInitiative ? (
               <>
                 <p>{selectedInitiative.goal || "No goal provided."}</p>
+                {selectedInitiative.metadata["sloppy.goalMode"] && (
+                  <div className="project-goal-state">
+                    <div className="project-goal-switch">
+                      <strong>{selectedInitiative.phase === "done" && citations.length
+                        ? "Goal verified"
+                        : selectedInitiative.metadata["sloppy.goalMode"] === "paused" ? "Autonomy paused" : "Autonomous goal"}</strong>
+                      <span>{selectedInitiative.metadata["sloppy.goalStepsUsed"] || 0} / {selectedInitiative.metadata["sloppy.goalStepLimit"] || 3} steps</span>
+                    </div>
+                    {selectedInitiative.blocker && <p className="placeholder-text">{selectedInitiative.blocker}</p>}
+                    {blockedTask && selectedInitiative.phase === "blocked" && (
+                      <a className="project-goal-evidence" href={"/tasks/" + encodeURIComponent(blockedTask)}>
+                        Inspect task {blockedTaskId}
+                      </a>
+                    )}
+                    {selectedInitiative.phase === "done" && selectedInitiative.resumePoint && <p>{selectedInitiative.resumePoint}</p>}
+                    {selectedInitiative.metadata["sloppy.goalMode"] === "enabled"
+                      && !["done", "abandoned"].includes(selectedInitiative.phase)
+                      && goalSetupMessage(project) && <p className="placeholder-text">{goalSetupMessage(project)}</p>}
+                    {!["done", "abandoned"].includes(selectedInitiative.phase) && (
+                      <button type="button" className="secondary-action" disabled={Boolean(editing || savingInitiativeId)}
+                        onClick={() => saveGoal(selectedInitiative, { metadata: {
+                          ...selectedInitiative.metadata,
+                          "sloppy.goalMode": selectedInitiative.metadata["sloppy.goalMode"] === "enabled" ? "paused" : "enabled"
+                        } })}>
+                        {selectedInitiative.metadata["sloppy.goalMode"] === "enabled" ? "Pause new work" : "Resume new work"}
+                      </button>
+                    )}
+                  </div>
+                )}
 
                 <div className="project-overview-task-meta">
                   <span>{PHASE_LABELS[selectedInitiative.phase] || selectedInitiative.phase}</span>
@@ -502,7 +667,20 @@ export function ProjectInitiativesTab({ project }) {
                       <p className="placeholder-text">No success metrics defined.</p>
                     ) : (
                       <ul className="project-overview-list">
-                        {selectedInitiative.successMetrics.map((metric) => <li key={metric}>{metric}</li>)}
+                        {selectedInitiative.successMetrics.map((metric, index) => (
+                          <li key={index}>
+                            {metric}
+                            {citations.filter((item) => item.metric === index).map(({ taskID, resultID }) => {
+                              const reference = buildTaskReference(projectId, taskID);
+                              return (
+                                <a className="project-goal-evidence" key={resultID}
+                                  href={"/tasks/" + encodeURIComponent(reference)} title={resultID}>
+                                  View evidence in {taskID}
+                                </a>
+                              );
+                            })}
+                          </li>
+                        ))}
                       </ul>
                     )}
                   </article>
@@ -512,7 +690,7 @@ export function ProjectInitiativesTab({ project }) {
                       <p className="placeholder-text">No constraints defined.</p>
                     ) : (
                       <ul className="project-overview-list">
-                        {selectedInitiative.constraints.map((constraint) => <li key={constraint}>{constraint}</li>)}
+                        {selectedInitiative.constraints.map((constraint, index) => <li key={index}>{constraint}</li>)}
                       </ul>
                     )}
                   </article>
@@ -526,6 +704,7 @@ export function ProjectInitiativesTab({ project }) {
                     <p className="placeholder-text">Total: {linkedTaskCounts.total}</p>
                     <p className="placeholder-text">Done: {linkedTaskCounts.done}</p>
                     <p className="placeholder-text">Blocked: {linkedTaskCounts.blocked}</p>
+                    {linkedTaskCounts.cancelled > 0 && <p className="placeholder-text">Cancelled: {linkedTaskCounts.cancelled}</p>}
                     <p className="placeholder-text">Active: {linkedTaskCounts.active}</p>
                   </article>
                   <article className="project-overview-card">
@@ -586,10 +765,14 @@ export function ProjectInitiativesTab({ project }) {
                           ) : null}
                           {packet.status !== "resolved" ? (
                             <div className="project-worker-modal-actions">
+                              <input aria-label="Decision for the agent" placeholder="Decision for the agent"
+                                value={answers[packet.id] || ""}
+                                onChange={(event) => setAnswers({ ...answers, [packet.id]: event.target.value })} />
                               <button
                                 type="button"
                                 className="secondary-action"
-                                disabled={resolvingPacketId === packet.id}
+                                disabled={Boolean(resolvingPacketId)
+                                  || Boolean(selectedInitiative.metadata["sloppy.goalMode"] && !answers[packet.id]?.trim())}
                                 onClick={() => handleResolvePacket(packet)}
                               >
                                 {resolvingPacketId === packet.id ? "Resolving..." : "Resolve"}
