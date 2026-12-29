@@ -138,6 +138,7 @@ CREATE TABLE IF NOT EXISTS initiative_decision_packets (
     id TEXT NOT NULL,
     project_id TEXT NOT NULL,
     initiative_id TEXT NOT NULL,
+    linked_task_id TEXT,
     summary TEXT NOT NULL,
     rationale TEXT NOT NULL,
     tradeoffs_json TEXT NOT NULL DEFAULT '[]',
@@ -445,6 +446,7 @@ CREATE TABLE IF NOT EXISTS dashboard_project_tasks (
     execution_node_id TEXT,
     stage_assignments_json TEXT,
     active_stage TEXT,
+    execution_json TEXT,
     kanban_column_entered_at TEXT
 );
 

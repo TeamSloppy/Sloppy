@@ -84,6 +84,27 @@ struct SQLiteSchemaVersionTests {
         }
     }
 
+    @Test("version one projects acquire durable execution metadata and decision links")
+    func upgradeDispatchStateFromVersionOne() throws {
+        let (root, path) = try makeTemporaryDatabasePath()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let schema = try loadSchema()
+        let legacy = schema.replacingOccurrences(of: "    execution_json TEXT,", with: "")
+            .replacingOccurrences(of: "    linked_task_id TEXT,", with: "")
+        try withDatabase(path: path) { db in
+            #expect(sqlite3_exec(db, legacy, nil, nil, nil) == SQLITE_OK)
+            #expect(sqlite3_exec(db, "PRAGMA user_version=1", nil, nil, nil) == SQLITE_OK)
+            #expect(!columnNames(table: "dashboard_project_tasks", db: db).contains("execution_json"))
+            #expect(!columnNames(table: "initiative_decision_packets", db: db).contains("linked_task_id"))
+        }
+        #expect(SQLiteStore.prepareDatabase(path: path, schemaSQL: schema) == nil)
+        try withDatabase(path: path) { db in
+            #expect(columnNames(table: "dashboard_project_tasks", db: db).contains("execution_json"))
+            #expect(columnNames(table: "initiative_decision_packets", db: db).contains("linked_task_id"))
+            #expect(SQLiteStore.schemaVersion(db: db) == SQLiteStore.latestSchemaVersion)
+        }
+    }
+
     @Test("database written by a newer build is opened without touching its version")
     func newerDatabaseIsLeftAlone() throws {
         let (root, path) = try makeTemporaryDatabasePath()

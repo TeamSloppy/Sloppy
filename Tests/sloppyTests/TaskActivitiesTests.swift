@@ -1101,14 +1101,19 @@ func workerSessionRuntimeExecReceivesKanbanTaskEnvironment() async throws {
         "SLOPPY_KANBAN_PROJECT": "PROJECT-ENV"
     ], forSession: session.id)
 
+    #if os(Windows)
+    let environmentCommand: [String: JSONValue] = [
+        "command": .string("cmd.exe"), "arguments": .array([.string("/d"), .string("/c"), .string("set SLOPPY_KANBAN_")])
+    ]
+    #else
+    let environmentCommand: [String: JSONValue] = ["command": .string("/usr/bin/env")]
+    #endif
     let result = await service.invokeToolFromRuntime(
         agentID: agentID,
         sessionID: session.id,
         request: ToolInvocationRequest(
             tool: "runtime.exec",
-            arguments: [
-                "command": .string("/usr/bin/env")
-            ]
+            arguments: environmentCommand
         )
     )
 

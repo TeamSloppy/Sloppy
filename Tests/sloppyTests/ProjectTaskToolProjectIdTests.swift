@@ -430,7 +430,8 @@ func taskUpdateCanSetDoneWithCompletionEvidence() async throws {
 func projectUpdateConfiguresAutopilotWithoutResettingOtherSettings() async throws {
     let fixture = try await makeTaskUpdateFixture()
     _ = try await fixture.service.updateProject(projectID: fixture.projectID, request: .init(
-        autopilotSettings: .init(enabled: false, reviewerAgentId: "reviewer", ignoredTags: ["manual"], canCommit: true)
+        autopilotSettings: .init(enabled: false, reviewerAgentId: "reviewer", ignoredTags: ["manual"],
+                                 agentTaskLimits: ["builder": 2, "reviewer": 0], canCommit: true)
     ))
     let result = await ProjectUpdateTool().invoke(arguments: [
         "projectId": .string(fixture.projectID),
@@ -454,6 +455,9 @@ func projectUpdateConfiguresAutopilotWithoutResettingOtherSettings() async throw
     #expect(settings.defaultAgentId == "builder" && settings.reviewerAgentId == "reviewer")
     #expect(settings.includedTags == ["work"] && settings.ignoredTags == ["manual"])
     #expect(settings.trustedAuthors == ["agent:test-agent"] && settings.maxParallelTasks == 3)
+    #expect(settings.agentTaskLimits == ["builder": 2, "reviewer": 0])
+    let limits = result.data?.asObject?["autopilotSettings"]?.asObject?["agentTaskLimits"]?.asObject
+    #expect(limits == ["builder": .number(2), "reviewer": .number(0)])
     #expect(settings.canUseWeb && settings.canEditFiles && settings.canRunCommands && settings.canStartLocalhost)
     #expect(settings.canCommit && !settings.canPush)
     #expect(settings.pickupRules.conditions.first?.field == .source)

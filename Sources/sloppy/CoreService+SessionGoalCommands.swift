@@ -71,11 +71,50 @@ extension CoreService {
         return (try await appendAgentSessionEvents(agentID: agentID, sessionID: sessionID, request: .init(events: events)), nil)
     }
 
-    func persistSessionGoal(_ goal: AgentSessionGoalRecord?, sessionID: String) throws {
+    func persistSessionGoal(
+        _ goal: AgentSessionGoalRecord?, sessionID: String,
+        continuation: AgentSessionPostMessageRequest? = nil
+    ) throws {
         try longChats().transaction { state in
             if state.sessionGoals == nil { state.sessionGoals = [:] }
+            if state.sessionGoals?[sessionID] != goal {
+                state.pendingGoalContinuations?[sessionID] = nil
+            }
             state.sessionGoals?[sessionID] = goal
+            guard let goal, goal.status == .active, let continuation, let id = continuation.clientMessageId else { return }
+            if let chat = state.conversations.first(where: { $0.sessionId == sessionID && $0.agentId == goal.agentId }),
+               state.workerOnlySessionIds?.contains(sessionID) != true {
+                guard chat.userId == continuation.userId else { throw AgentSessionError.invalidPayload }
+                if !state.turns.contains(where: { $0.id == id }) {
+                    state.turns.append(.init(id: id, agentId: goal.agentId, sessionId: sessionID, request: continuation,
+                                             isNotification: false, goalId: goal.id, goalRevision: goal.updatedAt))
+                }
+            } else {
+                if state.pendingGoalContinuations == nil { state.pendingGoalContinuations = [:] }
+                state.pendingGoalContinuations?[sessionID] = continuation
+            }
         }
+    }
+
+    /// The stable message ID joins the two file transactions. A crash after
+    /// enqueueing can only find the same receipt, never issue a second turn.
+    func forwardGoalContinuation(sessionID: String) throws {
+        let storage = try longChats()
+        guard let request = storage.state.pendingGoalContinuations?[sessionID],
+              let id = request.clientMessageId, let goal = storage.state.sessionGoals?[sessionID],
+              goal.status == .active, goal.sessionId == sessionID else { return }
+        let detail = try getAgentSession(agentID: goal.agentId, sessionID: sessionID, eventLimit: 1)
+        guard !detail.summary.isWorker else { throw AgentSessionError.workerSessionReadOnly }
+        let inbox = try sessionMessageInbox()
+        _ = try inbox.enqueue(.init(id: id, agentId: goal.agentId, sessionId: sessionID, request: request,
+                                    goalID: goal.id, goalRevision: goal.updatedAt))
+        try storage.transaction { $0.pendingGoalContinuations?[sessionID] = nil }
+        scheduleSessionInbox(agentID: goal.agentId, sessionID: sessionID)
+    }
+
+    func goalDeliveryIsCurrent(sessionID: String, goalID: String, revision: Date?) throws -> Bool {
+        guard let goal = try longChats().state.sessionGoals?[sessionID] else { return false }
+        return goal.id == goalID && goal.status == .active && (revision == nil || revision == goal.updatedAt)
     }
 
     func sessionGoalContext(agentID: String, sessionID: String) async -> String {

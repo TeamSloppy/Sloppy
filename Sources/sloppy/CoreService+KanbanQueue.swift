@@ -41,7 +41,7 @@ extension CoreService {
             throw KanbanQueueAdmissionError.ineligible
         }
         // Do not race an ordinary Ready pickup already launching in this project.
-        guard !readyTaskPickups.contains(where: { $0.hasPrefix("\(projectID):") }) else { throw KanbanQueueAdmissionError.occupied }
+        guard !pendingTaskLaunches.contains(where: { $0.projectID == projectID }) else { throw KanbanQueueAdmissionError.occupied }
         var run = KanbanQueueRun(projectId: projectID, taskId: task.id, intent: request.intent)
         run.reviewRequired = project.autopilotSettings.reviewerAgentId != nil
             || (project.repoPath != nil && project.reviewSettings.enabled)
@@ -216,7 +216,7 @@ extension CoreService {
         if let currentID = run.currentTaskId, let current = tasksByID[currentID],
            current.status == ProjectTaskStatus.inProgress.rawValue || current.status == ProjectTaskStatus.waitingInput.rawValue,
            kanbanQueueLocalLaunch?.runID != run.id || kanbanQueueLocalLaunch?.taskID != currentID,
-           !readyTaskPickups.contains("\(projectID):\(currentID)") {
+           !pendingTaskLaunches.contains(ProjectTaskKey(projectID: projectID, taskID: currentID)) {
             // Runtime recovery can replay a running snapshot, but that is not a live task.
             // Keep the worktree and do not dispatch a replacement worker after restart.
             guard let latest = await store.project(id: projectID), latest == project else { return }
@@ -241,7 +241,7 @@ extension CoreService {
         if let failed = candidates.first(where: {
             [ProjectTaskStatus.blocked.rawValue, ProjectTaskStatus.cancelled.rawValue].contains($0.status)
                 || (run.currentTaskId == $0.id && $0.status == ProjectTaskStatus.inProgress.rawValue
-                    && !readyTaskPickups.contains("\(projectID):\($0.id)")
+                    && !pendingTaskLaunches.contains(ProjectTaskKey(projectID: projectID, taskID: $0.id))
                     && !workers.contains(where: { $0.taskId == run.currentTaskId && $0.status == .completed }))
         }) {
             if failed.status == ProjectTaskStatus.inProgress.rawValue {
@@ -264,7 +264,7 @@ extension CoreService {
                                      reason: .review, message: "\(reviewing.id) is ready for human review; the queue does not approve or merge.")
             return
         }
-        if picked.contains(where: { tasksByID[$0.taskId] != nil }) || readyTaskPickups.contains(where: { $0.hasPrefix("\(projectID):") }) {
+        if picked.contains(where: { tasksByID[$0.taskId] != nil }) || pendingTaskLaunches.contains(where: { $0.projectID == projectID }) {
             try updateKanbanQueueRun(&run, .waiting, reason: .workerCapacity, message: "Waiting for the project's worker slot.")
             return
         }

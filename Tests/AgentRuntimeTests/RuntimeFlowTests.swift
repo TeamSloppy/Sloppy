@@ -1614,6 +1614,34 @@ func compactionUsesLedgerBackedUtilizationAfterResponse() async throws {
 }
 
 @Test
+func managedWorkerStartAndSteeringStayWithTheirOwnTurn() async {
+    let runtime = RuntimeSystem(modelProvider: NativeToolSequenceModelProvider(toolNames: ["files.list"]),
+                                defaultModel: "mock-model")
+    await withTaskGroup(of: Void.self) { group in
+        for steer in [true, false] {
+            group.addTask {
+                let calls = ToolInvocationCounter()
+                let capture = NativeLoopOutcomeCapture()
+                _ = await runtime.postMessage(
+                    channelId: "worker-\(steer)",
+                    request: .init(userId: "test", content: "Inspect the fixture"),
+                    toolInvoker: { request in
+                        await calls.increment(tool: request.tool)
+                        return .init(tool: request.tool, ok: true)
+                    },
+                    nativeLoopOutcomeHandler: { await capture.store($0) },
+                    shouldYieldAtToolBoundary: { steer },
+                    workerStart: { model in await calls.increment(tool: model) }
+                )
+                let outcome = await capture.value()
+                #expect(outcome?.turnExitReason == (steer ? .steered : .completed))
+                #expect(await calls.toolNames() == (steer ? ["mock-model"] : ["mock-model", "files.list"]))
+            }
+        }
+    }
+}
+
+@Test
 func managedWorkerDoesNotSampleWhenStartupFails() async throws {
     let provider = NativeToolSequenceModelProvider(toolNames: ["files.list"])
     let runtime = RuntimeSystem(modelProvider: provider, defaultModel: "mock-model")

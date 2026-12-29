@@ -5,6 +5,11 @@ actor AgentSessionGoalController {
     private var goals: [String: AgentSessionGoalRecord] = [:]
     private var startRequestIDs: [String: String] = [:]
 
+    func reset() {
+        goals.removeAll()
+        startRequestIDs.removeAll()
+    }
+
     func start(
         agentID: String,
         sessionID: String,

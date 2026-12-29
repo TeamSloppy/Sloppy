@@ -44,6 +44,10 @@ extension CoreService {
         }
 
         let now = Date()
+        var metadata = request.metadata
+        metadata.removeValue(forKey: "sloppy.goalStepsUsed")
+        metadata.removeValue(forKey: "sloppy.goalCitations")
+        metadata.removeValue(forKey: "sloppy.goalBlockedTaskID")
         let initiative = InitiativeRecord(
             id: UUID().uuidString.lowercased(),
             projectID: normalizedID,
@@ -55,11 +59,12 @@ extension CoreService {
             constraints: request.constraints,
             resumePoint: "start framing",
             blocker: nil,
-            metadata: request.metadata,
+            metadata: metadata,
             createdAt: now,
             updatedAt: now
         )
         await store.saveInitiative(initiative)
+        if initiative.allowsGoalWork { requestProjectPass(normalizedID) }
         appendInitiativeActivity(
             projectID: normalizedID,
             initiativeID: initiative.id,
@@ -111,11 +116,19 @@ extension CoreService {
             return
         }
 
-        let targetPhase = inferredInitiativePhase(
-            currentTaskStatus: currentTask.statusValue,
-            previousTaskStatus: previousTask.statusValue,
-            currentInitiativePhase: initiative.phase
-        )
+        if let blocked = initiative.blockedGoalTaskID {
+            guard currentTask.id == blocked, currentTask.statusValue != .blocked else { return }
+        }
+        let targetPhase: InitiativePhase?
+        if initiative.blockedGoalTaskID != nil, currentTask.statusValue == .ready || currentTask.statusValue == .backlog {
+            targetPhase = .planning
+        } else {
+            targetPhase = inferredInitiativePhase(
+                currentTaskStatus: currentTask.statusValue,
+                previousTaskStatus: previousTask.statusValue,
+                currentInitiativePhase: initiative.phase
+            )
+        }
         guard let targetPhase, targetPhase != initiative.phase else {
             return
         }
@@ -123,6 +136,7 @@ extension CoreService {
         var updated = initiative
         let previousPhase = initiative.phase
         updated.phase = targetPhase
+        updated.blockedGoalTaskID = nil
         updated.updatedAt = Date()
         if updated.resumePoint == nil || updated.resumePoint?.isEmpty == true {
             updated.resumePoint = defaultResumePoint(for: targetPhase, task: currentTask)
@@ -229,6 +243,7 @@ extension CoreService {
         let existing = await store.listDecisionPackets(projectID: projectID, initiativeID: initiativeID)
         if let match = existing.last(where: {
             $0.status == "open"
+                && $0.taskID == task.id
                 && $0.summary == normalizedSummary
                 && $0.requestedAction == normalizedAction
         }) {
@@ -240,6 +255,7 @@ extension CoreService {
             id: UUID().uuidString.lowercased(),
             projectID: projectID,
             initiativeID: initiativeID,
+            taskID: task.id,
             summary: normalizedSummary,
             rationale: normalizedRationale,
             tradeoffs: tradeoffs,
@@ -283,12 +299,9 @@ extension CoreService {
             return []
         }
         let packets = await store.listDecisionPackets(projectID: projectID, initiativeID: initiativeID)
-        let openMatches = packets.filter {
-            $0.status == "open"
-                && ($0.summary.contains(task.id)
-                    || $0.requestedAction.contains(task.id)
-                    || ($0.resumePoint?.contains(task.id) ?? false))
-        }
+        // Free text can mention any number of tasks. Unlinked decisions, including
+        // records created before task links were stored, require an explicit answer.
+        let openMatches = packets.filter { $0.status == "open" && $0.taskID == task.id }
         guard !openMatches.isEmpty else {
             return []
         }
@@ -312,18 +325,23 @@ extension CoreService {
             resolved.append(updated)
         }
 
-        if var initiative = await store.getInitiative(projectID: projectID, initiativeID: initiativeID),
-           initiative.phase == .needsUserDecision || initiative.phase == .blocked {
+        await resumeAfterFinalDecision(projectID: projectID, initiativeID: initiativeID, resumePoint: resumePoint)
+        return resolved
+    }
+
+    private func resumeAfterFinalDecision(projectID: String, initiativeID: String, resumePoint: String?) async {
+        guard !(await store.listDecisionPackets(projectID: projectID, initiativeID: initiativeID))
+                .contains(where: { $0.status == "open" }),
+              var initiative = await store.getInitiative(projectID: projectID, initiativeID: initiativeID),
+              initiative.blockedGoalTaskID == nil else { return }
+        if initiative.phase == .needsUserDecision || initiative.phase == .blocked {
             initiative.phase = .planning
             initiative.blocker = nil
-            if let resumePoint, !resumePoint.isEmpty {
-                initiative.resumePoint = resumePoint
-            }
+            if let resumePoint, !resumePoint.isEmpty { initiative.resumePoint = resumePoint }
             initiative.updatedAt = Date()
             await store.saveInitiative(initiative)
         }
-
-        return resolved
+        if initiative.allowsGoalWork { requestProjectPass(projectID) }
     }
 
     func listInitiativeArtifacts(projectID: String, initiativeID: String) async throws -> InitiativeArtifactListResponse {
@@ -361,6 +379,10 @@ extension CoreService {
 
         let allDone = linkedTasks.allSatisfy { $0.status == ProjectTaskStatus.done.rawValue }
         let allCancelled = linkedTasks.allSatisfy { $0.status == ProjectTaskStatus.cancelled.rawValue }
+
+        // The task writer records its completion report after syncing the phase.
+        // Its final notification wakes the evaluator once the evidence is available.
+        if allDone, initiative.goalMode != nil { return }
 
         if allDone {
             initiative.phase = .done
@@ -401,6 +423,7 @@ extension CoreService {
             throw ProjectError.notFound
         }
 
+        let previous = initiative
         if let title = request.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
             initiative.title = title
         }
@@ -426,11 +449,28 @@ extension CoreService {
             initiative.blocker = blocker
         }
         if let metadata = request.metadata {
+            let used = initiative.metadata["sloppy.goalStepsUsed"]
+            let citations = initiative.metadata["sloppy.goalCitations"]
+            let mode = initiative.metadata["sloppy.goalMode"]
             initiative.metadata = metadata
+            if let mode, initiative.goalMode == nil { initiative.metadata["sloppy.goalMode"] = mode }
+            initiative.metadata["sloppy.goalStepsUsed"] = used
+            initiative.metadata["sloppy.goalCitations"] = citations
+            initiative.blockedGoalTaskID = previous.blockedGoalTaskID
+        }
+        if initiative.goalMode != nil,
+           previous.goal != initiative.goal || previous.successMetrics != initiative.successMetrics
+            || previous.constraints != initiative.constraints {
+            initiative.metadata["sloppy.goalCitations"] = nil
+            if previous.phase == .done && request.phase == nil {
+                initiative.phase = .verifying
+                initiative.resumePoint = nil
+            }
         }
         initiative.updatedAt = Date()
 
         await store.saveInitiative(initiative)
+        if initiative.allowsGoalWork { requestProjectPass(normalizedID) }
         return InitiativeDetailResponse(initiative: initiative)
     }
 
@@ -513,16 +553,8 @@ extension CoreService {
             message: "\(packet.summary) -> \(normalizedStatus)"
         )
 
-        if normalizedStatus == "resolved",
-           var initiative = await store.getInitiative(projectID: normalizedID, initiativeID: initiativeID),
-           initiative.phase == .needsUserDecision || initiative.phase == .blocked {
-            initiative.phase = .planning
-            initiative.blocker = nil
-            if let resumePoint = packet.resumePoint, !resumePoint.isEmpty {
-                initiative.resumePoint = resumePoint
-            }
-            initiative.updatedAt = Date()
-            await store.saveInitiative(initiative)
+        if normalizedStatus == "resolved" {
+            await resumeAfterFinalDecision(projectID: normalizedID, initiativeID: initiativeID, resumePoint: packet.resumePoint)
         }
 
         await reconcileInitiativeCompletion(projectID: normalizedID, initiativeID: initiativeID)

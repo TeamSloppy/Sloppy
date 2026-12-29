@@ -489,6 +489,9 @@ public protocol PersistenceStore: Sendable {
     /// Creates or replaces one dashboard project.
     func saveProject(_ project: ProjectRecord) async
 
+    /// Commits the entire project only if the previous snapshot is still current.
+    func replaceProject(_ project: ProjectRecord, ifUnchanged expected: ProjectRecord) async -> Bool
+
     /// Deletes one dashboard project and all nested records.
     func deleteProject(id: String) async
 
@@ -539,6 +542,12 @@ public protocol PersistenceStore: Sendable {
 
     /// Creates or replaces one initiative record.
     func saveInitiative(_ record: InitiativeRecord) async
+
+    /// Apply a goal decision and its queued work or question as a single transaction.
+    func commitGoal(
+        _ updated: InitiativeRecord, ifUnchanged previous: InitiativeRecord, in project: ProjectRecord,
+        adding task: ProjectTask?, decision: DecisionPacketRecord?
+    ) async -> Bool
 
     /// Deletes one initiative and its nested decision packets.
     func deleteInitiative(projectID: String, initiativeID: String) async -> Bool

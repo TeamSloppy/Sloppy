@@ -108,12 +108,8 @@ extension CoreService {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         return ((try? decoder.decode([ProjectTaskRun].self, from: data)) ?? [])
-            .sorted { left, right in
-                if left.startedAt == right.startedAt {
-                    return left.id < right.id
-                }
-                return left.startedAt < right.startedAt
-            }
+            // ISO 8601 files have second precision. Equal timestamps keep their append order.
+            .sorted { $0.startedAt < $1.startedAt }
     }
 
     public func listTaskWorkerHeartbeats(projectID: String, taskID: String) async -> [ProjectTaskWorkerHeartbeat] {
@@ -219,7 +215,9 @@ extension CoreService {
     ) async -> ProjectTaskRun {
         var runs = await listTaskRuns(projectID: projectID, taskID: taskID)
         let now = Date()
-        if let index = runs.indices.reversed().first(where: { runs[$0].endedAt == nil }) {
+        if let index = runs.indices.reversed().first(where: {
+            runs[$0].endedAt == nil && (workerID == nil || runs[$0].workerId == nil || runs[$0].workerId == workerID)
+        }) {
             runs[index].outcome = outcome
             runs[index].summary = normalizedOptionalTaskRunValue(summary) ?? runs[index].summary
             runs[index].metadata = runs[index].metadata.merging(metadata) { _, new in new }

@@ -58,6 +58,23 @@ public struct ProjectTaskRouteStep: Codable, Sendable, Equatable {
     }
 }
 
+/// The durable boundary between deciding to launch a worker and starting it.
+public struct ProjectTaskDispatch: Codable, Sendable, Equatable {
+    public enum Phase: String, Codable, Sendable {
+        case prepared
+        case executing
+        case settled
+    }
+
+    public var workerID: String
+    public var phase: Phase
+
+    public init(workerID: String, phase: Phase) {
+        self.workerID = workerID
+        self.phase = phase
+    }
+}
+
 public struct ProjectTask: Codable, Sendable, Equatable {
     public var id: String
     public var title: String
@@ -101,6 +118,7 @@ public struct ProjectTask: Codable, Sendable, Equatable {
     public var attachments: [AgentAttachmentUpload]
     public var tags: [String]
     public var routeHistory: [ProjectTaskRouteStep]
+    public var dispatch: ProjectTaskDispatch?
     public var isArchived: Bool
     public var createdAt: Date
     public var updatedAt: Date
@@ -140,6 +158,7 @@ public struct ProjectTask: Codable, Sendable, Equatable {
         case attachments
         case tags
         case routeHistory
+        case dispatch
         case isArchived
         case createdAt
         case updatedAt
@@ -179,6 +198,7 @@ public struct ProjectTask: Codable, Sendable, Equatable {
         attachments: [AgentAttachmentUpload] = [],
         tags: [String] = [],
         routeHistory: [ProjectTaskRouteStep] = [],
+        dispatch: ProjectTaskDispatch? = nil,
         isArchived: Bool = false,
         createdAt: Date = Date(),
         updatedAt: Date = Date(),
@@ -217,6 +237,7 @@ public struct ProjectTask: Codable, Sendable, Equatable {
         self.attachments = attachments
         self.tags = tags
         self.routeHistory = routeHistory
+        self.dispatch = dispatch
         self.isArchived = isArchived
         self.createdAt = createdAt
         self.updatedAt = updatedAt
@@ -225,6 +246,7 @@ public struct ProjectTask: Codable, Sendable, Equatable {
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        dispatch = try container.decodeIfPresent(ProjectTaskDispatch.self, forKey: .dispatch)
         id = try container.decode(String.self, forKey: .id)
         title = try container.decode(String.self, forKey: .title)
         description = try container.decode(String.self, forKey: .description)

@@ -212,6 +212,13 @@ extension CoreService {
                 if sessionHasPendingInput(currentDetail) { break }
                 let pendingApprovals = await toolApprovalService.listPending(includeUnpublished: true)
                 if pendingApprovals.contains(where: { $0.sessionId == sessionID }) { break }
+                if let goalID = turn.goalId, let revision = turn.goalRevision,
+                   try !goalDeliveryIsCurrent(sessionID: sessionID, goalID: goalID, revision: revision) {
+                    try storage.transaction { state in
+                        if let i = state.turns.firstIndex(where: { $0.id == turn.id }) { state.turns[i].delivered = true }
+                    }
+                    continue
+                }
                 _ = try persistLongChatTurnIfNeeded(turn)
                 let responseID = "long-chat-response-\(turn.id)"
                 let detail = try getAgentSession(agentID: turn.agentId, sessionID: sessionID)
@@ -594,9 +601,18 @@ extension CoreService {
                 }
             }
             try storage.transaction { state in
-                for index in state.turns.indices where state.turns[index].processing && !state.turns[index].delivered && state.turns[index].peerOrigin != nil {
+                for index in state.turns.indices where state.turns[index].processing && !state.turns[index].delivered {
+                    let turn = state.turns[index]
+                    guard turn.peerOrigin != nil || turn.goalRevision != nil else { continue }
                     state.turns[index].delivered = true
-                    state.turns[index].deliveryError = "Core restarted during peer delivery; inspect the session before sending again."
+                    if let revision = turn.goalRevision {
+                        guard let goal = state.sessionGoals?[turn.sessionId], goal.id == turn.goalId,
+                              goal.updatedAt == revision, goal.status == .active else { continue }
+                        state.sessionGoals?[turn.sessionId]?.status = .paused
+                        state.turns[index].deliveryError = "Core restarted during a goal turn. Inspect the result before resuming."
+                    } else {
+                        state.turns[index].deliveryError = "Core restarted during peer delivery; inspect the session before sending again."
+                    }
                 }
             }
             for turn in storage.state.turns where turn.deliveryError != nil {

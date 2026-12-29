@@ -28,9 +28,14 @@ func automaticTaskPickupDisabledBlocksStartupMaintenanceAndReadyTransitions() as
     let unrelatedUpdate = try await service.updateProject(projectID: project.id, request: .init(name: "Renamed"))
     #expect(unrelatedUpdate.automaticTaskPickupEnabled == false)
     _ = try await service.updateProject(projectID: project.id, request: .init(automaticTaskPickupEnabled: true))
+    // Resuming pickup wakes the queue without a maintenance tick. This fixture has no route.
+    let deadline = ContinuousClock.now.advanced(by: .seconds(120))
+    while await service.store.project(id: project.id)?.tasks.first?.statusValue == .ready, ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(await service.store.project(id: project.id)?.tasks.first?.statusValue == .blocked)
     let resumed = await service.runKanbanMaintenanceNow()
-    #expect(resumed.dispatchAttemptedTaskIds == ["ready"])
-    #expect(await service.store.project(id: project.id)?.tasks.first?.status != "ready")
+    #expect(resumed.dispatchAttemptedTaskIds.isEmpty)
 }
 
 @Test

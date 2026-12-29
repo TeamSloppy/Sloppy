@@ -81,6 +81,15 @@ struct RuntimeProcessTool: CoreTool {
         } else {
             cwdPath = context.currentDirectoryURL.path
         }
+        // Only Core's execution context can establish ownership. A command line
+        // or a value from the agent's .env file cannot attach a process to a project.
+        let owner: ProjectTaskKey?
+        if let projectID = context.environmentOverrides["SLOPPY_KANBAN_PROJECT"],
+           let taskID = context.environmentOverrides["SLOPPY_KANBAN_TASK"] {
+            owner = ProjectTaskKey(projectID: projectID, taskID: taskID)
+        } else {
+            owner = nil
+        }
         let payload = try await context.processRegistry.start(
             sessionID: context.sessionID,
             command: command,
@@ -88,7 +97,8 @@ struct RuntimeProcessTool: CoreTool {
             cwd: cwdPath,
             maxProcesses: context.policy.guardrails.maxProcessesPerSession,
             environmentOverrides: context.agentProcessEnvironmentOverrides(),
-            captureOutput: arguments["captureOutput"]?.asBool == true && CodeMode.enabled(workspaceRoot: context.workspaceRootURL)
+            captureOutput: arguments["captureOutput"]?.asBool == true && CodeMode.enabled(workspaceRoot: context.workspaceRootURL),
+            owner: owner
         )
         return toolSuccess(tool: name, data: payload)
     }

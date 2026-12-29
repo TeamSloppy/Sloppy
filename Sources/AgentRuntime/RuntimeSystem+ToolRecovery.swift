@@ -11,7 +11,7 @@ extension RuntimeSystem {
         outcomeHandler: (@Sendable (NativeAgentLoopOutcome) async -> Void)?,
         contextExhausted: Bool = false
     ) async -> Bool {
-        let continuingAfterTools = Self.isResumingTurn && config.managesPostToolRecovery && !contextExhausted
+        let continuingAfterTools = Self.responseTurn.resuming && config.managesPostToolRecovery && !contextExhausted
         guard await tracker.hasExecutedTools || continuingAfterTools else { return false }
         let entries = await tracker.toolTranscriptEntries
         if !entries.isEmpty, let cached = sessionsByChannel[channelId]?.session {

@@ -1020,44 +1020,33 @@ extension CoreService {
             hasPendingWork: hasPendingWork,
             expectedGoalID: goal.id
         ) else { return }
+        guard let current = await sessionGoalController.goal(agentID: agentID, sessionID: sessionID),
+              current.id == goal.id, current.lastEvaluation == evaluation else { return }
         do {
-            try persistSessionGoal(await sessionGoalController.goal(agentID: agentID, sessionID: sessionID), sessionID: sessionID)
-        } catch {
-            logger.warning("session.goal.persist_failed", metadata: ["error": .string(error.localizedDescription)])
-            return
-        }
-        guard evaluation.shouldContinue,
-              let prompt = evaluation.continuationPrompt?.trimmingCharacters(in: .whitespacesAndNewlines), !prompt.isEmpty else { return }
-
-        Task { [weak self] in
-            do {
-                guard let self,
-                      let current = await self.sessionGoalController.goal(agentID: agentID, sessionID: sessionID),
-                      current.id == goal.id, current.status == .active else { return }
-                var continuation = request
-                continuation.content = prompt
-                continuation.attachments = []
-                continuation.clientMessageId = UUID().uuidString
-                continuation.sessionReferences = nil
-                continuation.spawnSubSession = false
-                if let conversation {
-                    continuation.userId = conversation.userId
-                    _ = try await self.enqueueLongChatMessage(agentID: agentID, sessionID: sessionID,
-                        request: continuation, goalID: goal.id)
-                } else {
-                    continuation.userId = "goal_loop"
-                    _ = try await self.postAgentSessionMessage(agentID: agentID, sessionID: sessionID, request: continuation)
-                }
-            } catch {
-                self?.logger.warning(
-                    "session.goal.continuation_failed",
-                    metadata: [
-                        "agent_id": .string(agentID),
-                        "session_id": .string(sessionID),
-                        "error": .string(error.localizedDescription)
-                    ]
-                )
+            guard evaluation.shouldContinue, current.status == .active,
+                  let prompt = evaluation.continuationPrompt?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !prompt.isEmpty else {
+                try persistSessionGoal(current, sessionID: sessionID)
+                return
             }
+            var continuation = request
+            continuation.userId = conversation?.userId ?? "goal_loop"
+            continuation.content = prompt
+            continuation.attachments = []
+            continuation.clientMessageId = UUID().uuidString
+            continuation.sessionReferences = nil
+            continuation.spawnSubSession = false
+            try persistSessionGoal(current, sessionID: sessionID, continuation: continuation)
+            if conversation != nil {
+                scheduleLongChatTurns(sessionID: sessionID)
+            } else {
+                try forwardGoalContinuation(sessionID: sessionID)
+            }
+        } catch {
+            logger.warning("session.goal.continuation_failed", metadata: [
+                "agent_id": .string(agentID), "session_id": .string(sessionID),
+                "error": .string(error.localizedDescription)
+            ])
         }
     }
 
