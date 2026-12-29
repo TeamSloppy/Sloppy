@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Crash a disposable Core and verify its live commands and autonomous goal."""
+"""Exercise crash recovery or compare two Core versions in a disposable workspace."""
 
 import argparse
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -16,17 +18,17 @@ import time
 import urllib.error
 import urllib.request
 
-from measure_autonomy import measure
+from measure_autonomy import compare, measure
 
 
 class GoalFixture(ThreadingHTTPServer):
     """Loopback-only Chat Completions peer with two predefined decisions, no real model."""
 
-    def __init__(self, interrupt_worker, directory):
+    def __init__(self, interrupt_worker, directory, row_count=2):
         super().__init__(("127.0.0.1", 0), FixtureHandler)
         self.directory = directory
         self.directory.mkdir()
-        self.rows = [{"id": i, "value": secrets.token_hex(8)} for i in (1, 2)]
+        self.rows = [{"id": i + 1, "value": secrets.token_hex(8)} for i in range(row_count)]
         (self.directory / "rows.json").write_text(json.dumps(self.rows), encoding="utf-8")
         self.writes = []
         self.worker_request = None
@@ -51,6 +53,9 @@ class GoalFixture(ThreadingHTTPServer):
         if not self.crashed.wait(60):
             raise RuntimeError("The test did not interrupt Core")
         return None, None
+
+    def worker_target(self, body):
+        return self.plans, f"PROBE-{self.plans * 2}"
 
     def turn(self, body):
         tools = {item["function"]["name"] for item in body.get("tools", [])}
@@ -83,6 +88,7 @@ class GoalFixture(ThreadingHTTPServer):
         if "project_task_update" in tools:
             if self.interrupt_worker and self.crashed.is_set():
                 raise AssertionError("Replayed an interrupted tool after restart")
+            row, task_id = self.worker_target(body)
             receipts = [item for item in body["messages"] if item["role"] == "tool"]
             for receipt in receipts:
                 assert json.loads(receipt["content"])["ok"], receipt
@@ -93,9 +99,8 @@ class GoalFixture(ThreadingHTTPServer):
             elif len(receipts) == 1:
                 name = "files_write"
                 rows = json.loads(json.loads(receipts[0]["content"])["data"]["content"])
-                args = {"path": str(self.directory / f"row-{self.plans}.json"),
-                        "content": json.dumps(rows[self.plans - 1])}
-                self.writes.append(self.plans)
+                args = {"path": str(self.directory / f"row-{row}.json"), "content": json.dumps(rows[row - 1])}
+                self.writes.append(row)
             elif start_command and len(receipts) == 2:
                 name = "runtime_process"
                 args = self.worker_request
@@ -103,14 +108,14 @@ class GoalFixture(ThreadingHTTPServer):
                 if start_command:
                     self.worker_command = json.loads(receipts[-1]["content"])["data"]
                 name = "project_task_update"
-                args = {"projectId": "probe", "taskId": f"PROBE-{self.plans * 2}", "status": "done",
-                        "completionConfidence": "done", "completionNote": f"Verified {self.plans} row(s)."}
+                args = {"projectId": "probe", "taskId": task_id, "status": "done",
+                        "completionConfidence": "done", "completionNote": f"Verified row {row}."}
             elif len(receipts) == 3 + int(start_command):
                 # The tool wrote the result, but there is no terminal worker event yet.
                 if start_command:
                     return self.hold_for_crash()
                 name = "agent_delegate_finish"
-                args = {"status": "completed", "summary": f"Verified {self.plans} row(s)."}
+                args = {"status": "completed", "summary": f"Verified row {row}."}
             else:
                 return "Checked.", None
             assert name in tools, (name, tools)
@@ -155,7 +160,7 @@ class FixtureHandler(BaseHTTPRequestHandler):
             self.wfile.write(json.dumps(dict(meta, object="chat.completion", choices=[choice])).encode())
 
 
-def begin_goal(api, fixture, process):
+def create_project(api, fixture):
     api("agents", {"id": "builder", "displayName": "Builder", "role": "Test", "isSystem": False})
     api("agents/builder/tools", {"version": 1, "defaultPolicy": "deny",
                                 "guardrails": {"allowedWriteRoots": [str(fixture.directory)]},
@@ -163,6 +168,10 @@ def begin_goal(api, fixture, process):
                                           "files.read": True, "files.write": True,
                                           "runtime.process": fixture.interrupt_worker}}, "PUT")
     api("projects", {"id": "probe", "name": "Probe", "channels": [{"title": "Test", "channelId": "loop"}]})
+
+
+def begin_goal(api, fixture, process):
+    create_project(api, fixture)
     api("projects/probe", {"automaticTaskPickupEnabled": True, "autopilotSettings": {
         "enabled": True, "mode": "sequential", "defaultAgentId": "builder", "agentTaskLimits": {"builder": 1},
         "canEditFiles": True, "canRunCommands": fixture.interrupt_worker
@@ -229,7 +238,8 @@ def verify_goal(api, fixture, original_worker):
     print("PASS two steps across crash, both exported files match input, first worker unchanged, final citation verified")
 
 
-def check(executable, root, fixture):
+@contextmanager
+def running_core(executable, root, fixture):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -255,7 +265,7 @@ def check(executable, root, fixture):
     local = root / "AppData" / "Local"
     roaming = root / "AppData" / "Roaming"
     for folder in (local, roaming, root / ".local/share", root / ".cache"):
-        folder.mkdir(parents=True)
+        folder.mkdir(parents=True, exist_ok=True)
     env.update(HOME=str(root), USERPROFILE=str(root), APPDATA=str(roaming), LOCALAPPDATA=str(local),
                USERNAME="sloppy-test")
     # The HTTP tool exposes captureOutput and wait on the QuickJS platforms.
@@ -298,8 +308,25 @@ def check(executable, root, fixture):
             process.wait()
             raise
 
-    with (root / "core.log").open("wb") as log:
+    with (root / "core.log").open("ab") as log:
         process = start(log)
+
+        def restart():
+            nonlocal process
+            assert process.poll() is not None
+            process = start(log)
+
+        try:
+            yield api, process, capture, restart
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                process.wait(timeout=15)
+            time.sleep(0.5)
+
+
+def check(executable, root, fixture):
+    with running_core(executable, root, fixture) as (api, process, capture, restart):
         try:
             agent = "agents/crash-test"
             api("agents", {"id": "crash-test", "displayName": "Recovery test", "role": "Test", "isSystem": False})
@@ -358,7 +385,7 @@ def check(executable, root, fixture):
                     if time.monotonic() >= deadline:
                         raise RuntimeError("The supervisor did not record the offline exit")
                     time.sleep(0.05)
-            process = start(log)
+            restart()
             resumed = tool("status", processId=created["processId"])
             for key in ["processId", "pid", "startedAt"]:
                 assert resumed[key] == created[key], resumed
@@ -408,10 +435,124 @@ def check(executable, root, fixture):
             (root / "release").touch()
             (root / "offline-release").touch()
             (root / "worker-release").touch()
-            if process.poll() is None:
-                process.terminate()
-                process.wait(timeout=15)
-            time.sleep(0.5)
+
+
+class PickupFixture(GoalFixture):
+    """Keep inputs identifiable even if the three released workers finish out of order."""
+
+    def __init__(self, directory):
+        super().__init__(False, directory, row_count=8)
+        self.targets = {}
+
+    def turn(self, body):
+        if not body.get("tools"):
+            return "No changes.", None
+        return super().turn(body)
+
+    def worker_target(self, body):
+        # A random fixture ID is supplied as each card's title.
+        messages = json.dumps(body["messages"])
+        targets = [target for key, target in self.targets.items() if key in messages]
+        assert len(targets) == 1, "Expected exactly one fixture ID in a worker request"
+        return targets[0]
+
+
+def exercise_pickup(api, fixture, project, version):
+    def pickup(enabled):
+        api("projects/probe", {"automaticTaskPickupEnabled": enabled, "autopilotSettings": {
+            "enabled": True, "mode": "parallel", "defaultAgentId": "builder", "maxParallelTasks": 4,
+            "canEditFiles": True, "canRunCommands": False
+        }}, "PATCH")
+
+    def board():
+        if fixture.error:
+            raise fixture.error
+        return {task["id"]: task["status"] for task in api("projects/probe")["tasks"]}
+
+    def settled(task_id):
+        # Both versions write this lifecycle stage after persisting the terminal
+        # worker event. The task update tool can set Done before that happens.
+        log = project / ".meta" / f"task-{task_id}.log"
+        return log.exists() and any(
+            line.partition("] ")[2].startswith(f"stage=status_synced task={task_id} ")
+            for line in log.read_text(encoding="utf-8").splitlines()
+        )
+
+    def move(task_id, status):
+        api(f"projects/probe/tasks/{task_id}", {"status": status}, "PATCH")
+
+    def enqueue():
+        # Both versions record a PATCH transition, even if a create has no activity record.
+        key = secrets.token_hex(16)
+        project = api("projects/probe/tasks", {"title": key, "priority": "medium", "status": "blocked",
+                                               "description": "Copy this JSON row to its output file."})
+        task_id = next(task["id"] for task in project["tasks"] if task["title"] == key)
+        fixture.targets[key] = (len(fixture.targets) + 1, task_id)
+        move(task_id, "ready")
+        return task_id
+
+    def observe(ids):
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            statuses = board()
+            if all(statuses[task] == "done" and settled(task) for task in ids):
+                break
+            time.sleep(0.1)
+        statuses = board()
+        completed = {task for task in ids if statuses[task] == "done"}
+        for row, task_id in fixture.targets.values():
+            if task_id not in ids:
+                continue
+            output = fixture.directory / f"row-{row}.json"
+            if task_id in completed:
+                assert settled(task_id), f"{task_id} did not receive a terminal worker event"
+                assert fixture.writes.count(row) == 1
+                assert json.loads(output.read_text(encoding="utf-8")) == fixture.rows[row - 1]
+            else:
+                assert statuses[task_id] == "ready" and not output.exists(), statuses
+        return completed
+
+    pickup(True)
+    control = enqueue()
+    assert observe([control]) == {control}, f"{version} failed the unpaused control"
+    pickup(False)
+    batch = [enqueue() for _ in range(3)]
+    paused = board()
+    assert all(paused[task] == "ready" for task in batch), paused
+    pickup(True)
+    completed = observe(batch)
+    print(f"{version} control 1/1, after resuming pickup {len(completed)}/3 within 10 seconds")
+    # Prevent old test cards from being picked up during the upgrade.
+    pickup(False)
+    for task in set(batch) - completed:
+        move(task, "cancelled")
+    return 1 + len(completed)
+
+
+def check_rollout(baseline, executable, root, fixture):
+    project = root / "crash-test" / "projects" / "probe"
+    started = datetime.now(timezone.utc)
+    with running_core(baseline, root, fixture) as (api, _, _, _):
+        create_project(api, fixture)
+        before = exercise_pickup(api, fixture, project, "Baseline")
+    # Timestamps in the project history have one-second precision.
+    rollout = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(seconds=1)
+    time.sleep(max(0, (rollout - datetime.now(timezone.utc)).total_seconds()))
+    with running_core(executable, root, fixture) as (api, _, _, _):
+        after = exercise_pickup(api, fixture, project, "Candidate")
+    # Wait until both windows cover the whole workload and the last ticket has
+    # five seconds of follow-up. Read the actual histories without adjusting them.
+    earliest_end = rollout + (rollout - started) + timedelta(seconds=1)
+    time.sleep(max(5.1, (earliest_end - datetime.now(timezone.utc)).total_seconds()))
+    result = compare(project, rollout)
+    print(json.dumps(result, sort_keys=True))
+    for period, count in (("before", before), ("after", after)):
+        stats = result[period]
+        assert stats["first_ready_with_5s_followup"] == 4, stats
+        assert stats["ready_to_done_without_user_status_change"] == count, stats
+        assert stats["tasks_with_worker"] == stats["distinct_worker_attempts"] == count, stats
+    assert after == 4, "Expected all four candidate tasks to complete"
+    print("PASS report matches the exported files across the workspace upgrade")
 
 
 if __name__ == "__main__":
@@ -420,14 +561,24 @@ if __name__ == "__main__":
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--process-only", action="store_true", help="Skip the local model and goal scenario")
     modes.add_argument("--interrupt-worker", action="store_true", help="Stop after the second worker saved its result")
+    modes.add_argument("--compare-with", type=Path, metavar="BASELINE",
+                       help="Compare pickup and completion across two local Core binaries in one disposable workspace")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="sloppy-recovery-") as directory:
         root = Path(directory).resolve()
-        fixture = None if args.process_only else GoalFixture(args.interrupt_worker, root / "export")
+        fixture = None
+        if args.compare_with:
+            fixture = PickupFixture(root / "export")
+        elif not args.process_only:
+            fixture = GoalFixture(args.interrupt_worker, root / "export")
         if fixture:
             threading.Thread(target=fixture.serve_forever, daemon=True).start()
         try:
-            check(args.executable.resolve(strict=True), root, fixture)
+            executable = args.executable.resolve(strict=True)
+            if args.compare_with:
+                check_rollout(args.compare_with.resolve(strict=True), executable, root, fixture)
+            else:
+                check(executable, root, fixture)
         except Exception:
             for log in [root / "core.log", *(root / "crash-test/logs").glob("*.log")]:
                 if log.exists():

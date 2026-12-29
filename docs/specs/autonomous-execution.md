@@ -49,6 +49,10 @@ Recovery covers a Core crash on the same host and workspace. It does not preserv
 
 ## Observed results
 
+### Transaction compatibility
+
+The Swift 6.2 Linux build rejected the SQLite handle passed to the transaction helper and captured by its closure. The connection must stay inside the store actor for the entire synchronous transaction. Both a failed compare-and-swap and a failed write must roll back without updating the fallback cache. Check the Swift 6.2 build as well as the project dispatch and goal recovery tests.
+
 ### Release build regression
 
 On Linux with Swift 6.3.2, the release binary reproducibly exited with SIGSEGV on the first real project worker in `scripts/check-autonomy.py`. LLDB stopped in `swift_task_localValuePush` in the nested turn bindings in `RuntimeSystem.postMessage`. The expected behavior is to reach the worker's first tool call with its own start hook, recovery flag and steering callback. Run the HTTP checks with a release binary as well as a debug one.
@@ -107,6 +111,14 @@ Use a disposable checkout. The HTTP check starts a local test Core and a determi
 
 The `--interrupt-worker` variant crashes Core after the worker saves a result and before the worker confirms its finish. One command exits while Core is down. Its supervisor must record the exit before Core starts again. The test checks that recovery blocks the goal, links the exact task, and waits for manual confirmation. The report must count one human status change in this case and zero during the planning crash.
 
+To compare two binaries, build the target branch in a second checkout and set `BASELINE` to the absolute path of its `sloppy` executable. Keep each executable beside its own SwiftPM resources. The comparison starts that binary first. It creates a control ticket with pickup enabled and waits for the terminal worker event to be recorded. It queues three tickets with pickup paused, then resumes pickup and observes the batch for up to ten seconds. It cancels outstanding Ready tickets after observation so they cannot leak into the candidate run. It upgrades the same disposable workspace and repeats the workload. It checks every exported file and verifies that the two equal windows in the report match the observed completions.
+
+```sh
+python3 -B scripts/check-autonomy.py "$(swift build --show-bin-path)/sloppy" --compare-with "$BASELINE"
+```
+
+Run the crash and regression checks independently.
+
 ```sh
 swift test --no-parallel --filter 'Autonomy|ProjectDispatchTests|InitiativeGoalLoopTests|GoalContinuationRecoveryTests|ProcessRecoveryTests|projectAutopilotCarriesAnInitiative'
 swift build --product sloppy
@@ -124,6 +136,12 @@ SLOPPY_AUTONOMY_BENCHMARK=1 swift test --no-parallel --filter 'AutonomyBaselineT
 
 ## Measurement on a real project
 
+### Measuring all Ready work
+
+With four Ready tickets, one successful worker and three unclaimed tickets, a worker-only report can show 100% success. The queue completion rate must report one of four (25%) for that window. It must include unclaimed work, require a recorded start and final completion, and exclude completions that required a user status change after Ready. If no ticket has enough follow-up time, report `null`.
+
+### Comparing a project before and after rollout
+
 Use the read-only report on a project in the Sloppy workspace. Compare similar task mixes, model versions, agent permissions and review policies, over equal periods. Use UTC timestamps or include a time zone offset. The report reads the local `.meta` JSON histories and emits aggregate counts. No task text or identifiers are emitted. Set `ROLLOUT` to the actual time the new dispatcher was enabled for this project. By default the comparison uses equal windows on each side of the rollout, ending now. Supply `--until` for a reproducible snapshot.
 
 ```sh
@@ -134,6 +152,7 @@ python3 -B scripts/measure_autonomy.py "$WORKSPACE/projects/$PROJECT" --rollout 
 Completion measures use the window in which the first recorded worker started. Outcomes after the cutoff are treated as pending. The `change` section shows the difference between the later and earlier period. Rates use percentage points (`_pp`), times use seconds, and a missing sample gives `null`.
 
 - `first_worker_within_5s_of_ready_percent` uses the first Ready transition, including tickets that never got a worker. It excludes tickets with a prior worker and those without five full seconds of observation before cutoff. A worker start is the recorded reservation. Project pauses, occupied slots and policy holds can reduce this rate.
+- `ready_to_done_without_user_status_change_percent` uses that same Ready group as its denominator. It counts tasks that have reached Done by the cutoff with a recorded worker start, a completed last worker and no user status change after the initial Ready transition. A late start can still count as a completion. Long-running, cancelled and unclaimed tasks reduce this rate. Allow enough time for tasks to finish before comparing windows.
 - `done_without_user_status_change_percent` counts tasks in Done with a completed final worker and no recorded user status change after starting, among tasks with a recorded start status. The single-worker version excludes handoffs and retries. Comments and help in other channels can go unobserved.
 - Compare multiple workers, restarts after failure or reclaim, and tasks reopened after Done. A re-opened task can reflect recovery of an uncertain result or a defect. Inspect the reason before counting it as a quality problem.
 - Ready-to-worker latency uses adjacent Ready and In Progress transitions with second precision. Time to Done starts at the first worker and includes retries. The sample counts, blocked tasks and open attempts help interpret incomplete histories.

@@ -38,7 +38,7 @@ def measure(project, since=None, until=None):
         return (since is None or since <= at) and (until is None or at < until)
 
     tasks = workers = single = repeats = after_failure = reclaimed = blocked = open_attempts = 0
-    ready_without_worker = user_changes = known_starts = 0
+    ready_without_worker = user_changes = known_starts = ready_done = 0
     ready_observed = picked_up = 0
     observed_until = until or datetime.now(timezone.utc)
     done_without_changes = reopened = 0
@@ -72,12 +72,14 @@ def measure(project, since=None, until=None):
         ordered = sorted(runs.values(), key=lambda item: item[0])
         # Also count work that never got a worker. Give both windows the same
         # follow-up time, even when a worker started immediately before cutoff.
-        ready = next((at for at, status, _ in statuses if status == "ready"), None)
-        if ready and included(ready) and (not ordered or ready <= ordered[0][0]):
-            deadline = ready + timedelta(seconds=5)
-            if deadline < observed_until:
-                ready_observed += 1
-                picked_up += bool(ordered) and ordered[0][0] <= deadline
+        ready_index = next((i for i, (_, status, _) in enumerate(statuses) if status == "ready"), None)
+        ready = statuses[ready_index][0] if ready_index is not None else None
+        in_ready_cohort = (ready is not None and included(ready)
+                           and (not ordered or ready <= ordered[0][0])
+                           and ready + timedelta(seconds=5) < observed_until)
+        if in_ready_cohort:
+            ready_observed += 1
+            picked_up += bool(ordered) and ordered[0][0] <= ready + timedelta(seconds=5)
         if not ordered:
             if statuses and statuses[-1][1] == "ready" and included(statuses[-1][0]):
                 ready_without_worker += 1
@@ -108,6 +110,10 @@ def measure(project, since=None, until=None):
             if ordered[-1][1] == "completed" and last_status == "done":
                 done_without_changes += not changed
                 single += len(ordered) == 1 and not changed
+                # Count from Ready, including any manual intervention before the
+                # first worker. Unclaimed tickets stay in the denominator.
+                if in_ready_cohort and ready_index < start_index:
+                    ready_done += not any(actor == "user" for _, _, actor in statuses[ready_index + 1:])
                 if statuses[-1][0] >= first:
                     durations.append((statuses[-1][0] - first).total_seconds())
 
@@ -129,6 +135,8 @@ def measure(project, since=None, until=None):
         "open_attempts_at_cutoff": open_attempts,
         "last_status_ready_without_worker": ready_without_worker,
         "first_ready_with_5s_followup": ready_observed,
+        "ready_to_done_without_user_status_change": ready_done,
+        "ready_to_done_without_user_status_change_percent": percent(ready_done, ready_observed),
         "first_worker_within_5s_of_ready": picked_up,
         "first_worker_within_5s_of_ready_percent": percent(picked_up, ready_observed),
         "ready_to_first_worker_samples": len(lags),
@@ -160,6 +168,7 @@ def compare(project, rollout, since=None, until=None):
             "single_worker_done_pp": delta("single_worker_done_percent"),
             "user_status_change_pp": delta("user_status_change_percent"),
             "first_worker_within_5s_of_ready_pp": delta("first_worker_within_5s_of_ready_percent"),
+            "ready_to_done_without_user_status_change_pp": delta("ready_to_done_without_user_status_change_percent"),
             "median_ready_to_first_worker_seconds": delta("median_ready_to_first_worker_seconds"),
             "median_first_worker_to_done_seconds": delta("median_first_worker_to_done_seconds"),
         },

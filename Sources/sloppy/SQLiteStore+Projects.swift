@@ -327,9 +327,9 @@ extension SQLiteStore {
             next.updatedAt = updated.updatedAt
         }
 #if canImport(CSQLite3)
-        if let db {
-            guard projectTransaction(db, body: {
-                guard readProject(id: project.id) == project,
+        if db != nil {
+            guard projectTransaction({
+                guard let db, readProject(id: project.id) == project,
                       readInitiative(projectID: project.id, initiativeID: previous.id) == previous,
                       !hasOpenDecision(for: previous, db: db),
                       writeInitiative(updated, db: db) else { return false }
@@ -361,8 +361,9 @@ extension SQLiteStore {
 
     private func commitProject(_ project: ProjectRecord, expected: ProjectRecord?) -> Bool {
 #if canImport(CSQLite3)
-        if let db {
-            guard projectTransaction(db, body: {
+        if db != nil {
+            guard projectTransaction({
+                guard let db else { return false }
                 if let expected, readProject(id: project.id) != expected { return false }
                 return writeProject(project, db: db)
             }) else { return false }
@@ -382,8 +383,8 @@ extension SQLiteStore {
     }
 
 #if canImport(CSQLite3)
-    private func projectTransaction(_ db: OpaquePointer, body: () -> Bool) -> Bool {
-        guard sqlite3_exec(db, "BEGIN IMMEDIATE", nil, nil, nil) == SQLITE_OK else { return false }
+    private func projectTransaction(_ body: () -> Bool) -> Bool {
+        guard let db, sqlite3_exec(db, "BEGIN IMMEDIATE", nil, nil, nil) == SQLITE_OK else { return false }
         guard body(), sqlite3_exec(db, "COMMIT", nil, nil, nil) == SQLITE_OK else {
             sqlite3_exec(db, "ROLLBACK", nil, nil, nil)
             return false

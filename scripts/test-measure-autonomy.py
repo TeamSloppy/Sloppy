@@ -104,6 +104,40 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(result["after"]["first_worker_within_5s_of_ready"], 1)
         self.assertEqual(result["change"]["first_worker_within_5s_of_ready_pp"], 100)
 
+    def test_queue_completion_includes_unclaimed_tasks_even_if_every_worker_finished(self):
+        for label, offset, count in [("before", 0, 1), ("after", 15, 4)]:
+            for index in range(4):
+                task = f"{label}-{index}"
+                statuses = [status("ready", offset + 1, "user")]
+                runs = []
+                if index < count:
+                    statuses += [status("in_progress", offset + 3), status("done", offset + 8)]
+                    runs.append(run(task, start=offset + 3, end=offset + 8))
+                self.task(task, runs, statuses)
+        report = compare(self.project, timestamp(at(15)), until=timestamp(at(30)))
+        self.assertEqual(report["before"]["done_without_user_status_change_percent"], 100)
+        self.assertEqual(report["after"]["done_without_user_status_change_percent"], 100)
+        key = "ready_to_done_without_user_status_change"
+        self.assertEqual(report["before"][key], 1)
+        self.assertEqual(report["before"][key + "_percent"], 25)
+        self.assertEqual(report["after"][key + "_percent"], 100)
+        self.assertEqual(report["change"][key + "_pp"], 75)
+
+    def test_queue_completion_requires_evidence_and_no_manual_requeue_before_cutoff(self):
+        ready = [status("ready", 1, "user")]
+        done = [status("in_progress", 4), status("done", 8)]
+        self.task("manual", [run("a")], ready + [status("blocked", 2), status("ready", 3, "user")] + done)
+        self.task("incomplete", [run("b", end=10)], ready + done)
+        self.task("missing-start", [run("c")], ready + [status("done", 8)])
+        self.task("help", [run("d")], ready + [status("in_progress", 4), status("done", 8, "user")])
+        self.task("late", [run("e", start=7)], ready + [status("in_progress", 7), status("done", 8)])
+        key = "ready_to_done_without_user_status_change_percent"
+        self.assertIsNone(measure(self.project, until=timestamp(at(5)))[key])
+        report = measure(self.project, until=timestamp(at(10)))
+        self.assertEqual(report["first_ready_with_5s_followup"], 5)
+        self.assertEqual(report[key], 20)
+        self.assertIsNone(measure(self.project, since=timestamp(at(3)))[key])
+
     def test_corrupt_history_is_not_counted_as_no_activity(self):
         (self.meta / "task-runs-invalid.json").write_text("truncated", encoding="utf-8")
         with self.assertRaises(ValueError):
