@@ -104,7 +104,46 @@ struct ProjectDispatchTests {
         #expect(result.dispatchAttemptedTaskIds.first == "urgent")
         let workers = await service.runtime.workerSnapshots()
         #expect(workers.map(\.taskId) == ["urgent"])
-        #expect(await service.store.project(id: project.id)?.tasks.first?.statusValue == .backlog)
+        #expect(await service.store.project(id: project.id)?.tasks.first?.statusValue == .ready)
+    }
+
+    @Test
+    func readyRootsWaitForTheProjectSlotWithoutReplanning() async throws {
+        let service = await core()
+        var urgent = task("urgent")
+        urgent.priority = "high"
+        var project = board([task("active", .inProgress), task("normal"), urgent])
+        project.autopilotSettings = .init(enabled: true, mode: .parallel, defaultAgentId: "builder", maxParallelTasks: 1)
+        await service.store.saveProject(project)
+        for id in ["normal", "urgent"] {
+            await service.handleTaskBecameReady(projectID: project.id, taskID: id)
+        }
+        let full = try #require(await service.store.project(id: project.id))
+        #expect(full.tasks.map(\.statusValue) == [.inProgress, .ready, .ready])
+        #expect(await service.runtime.workerSnapshots().isEmpty)
+
+        _ = try await service.updateProjectTask(projectID: project.id, taskID: "active",
+                                                request: ProjectTaskUpdateRequest(status: "done"))
+        let deadline = ContinuousClock.now + .seconds(10)
+        while await service.runtime.workerSnapshots().isEmpty, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let worker = try #require(await service.runtime.workerSnapshots().first)
+        #expect(worker.taskId == "urgent")
+        let occupied = try #require(await service.store.project(id: project.id))
+        #expect(occupied.tasks.first { $0.id == "normal" }?.statusValue == .ready)
+        let terminal = EventEnvelope(messageType: .workerFailed, channelId: "channel", taskId: "urgent",
+                                     workerId: worker.workerId, payload: .object(["error": .string("Interrupted")]))
+        await service.handleVisorEvent(terminal)
+        let nextDeadline = ContinuousClock.now + .seconds(10)
+        while await service.runtime.workerSnapshots().count < 2, ContinuousClock.now < nextDeadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let final = try #require(await service.store.project(id: project.id))
+        #expect(final.tasks.count == 3)
+        #expect(final.tasks.first { $0.id == "normal" }?.statusValue == .inProgress)
+        #expect(await service.listTaskRuns(projectID: project.id, taskID: "normal").count == 1)
+        #expect(await service.listTaskRuns(projectID: project.id, taskID: "urgent").count == 1)
     }
 
     @Test
