@@ -38,7 +38,11 @@ The tests use temporary profiles and loopback servers. The identity test starts 
 
 For a narrower check, append `-- --settings` or `-- --navigation` to the desktop test command. Set `SLOPPY_TEST_EXECUTABLE` to the absolute path of a packaged executable to test the app bundle.
 
-## Rebuild a visual review
+## Visual review
+
+[Download the offline storyboard](../docs/storyboards/sloppy-electron-review.zip) and open `Sloppy Electron/index.html` after extracting the archive. It includes 293 Electron screenshots, 55 ClientNative references and 12 walkthroughs. Start with screens 01 and 02 for the import prompt and Work, or choose the Console walkthrough to follow sign-in and instance switching.
+
+### Rebuild the storyboard
 
 Set `SLOPPY_SCREENSHOTS` to a directory to record numbered PNGs from the Electron scenarios. Additional project, agent, browser and device states in the full review were captured on a temporary demo workspace. Include such captures in the same folder using names like `45-kanban.png`. Use disposable data for captures, including expiring pairing codes and configuration fields.
 
