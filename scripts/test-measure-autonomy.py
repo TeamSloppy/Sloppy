@@ -3,6 +3,8 @@
 
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -19,6 +21,21 @@ def run(worker, outcome="completed", start=4, end=8):
 
 def status(value, second, actor="system"):
     return {"field": "status", "createdAt": at(second), "newValue": value, "actorId": actor}
+
+
+class PickupWindowTests(unittest.TestCase):
+    def test_invalid_window_is_rejected_before_starting_core(self):
+        script = Path(__file__).with_name("check-autonomy.py")
+        for options, message in [
+            (["--pickup-window", "90"], "requires --compare-with"),
+            (["--compare-with", "baseline", "--pickup-window", "0"], "must be positive"),
+            (["--compare-with", "baseline", "--pickup-window", "-1"], "must be positive"),
+        ]:
+            with self.subTest(options=options):
+                result = subprocess.run([sys.executable, "-B", str(script), "candidate", *options],
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(message, result.stderr)
 
 
 class ReportTests(unittest.TestCase):

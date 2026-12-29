@@ -1,6 +1,9 @@
 import Foundation
 import PluginSDK
 import Protocols
+#if os(Windows)
+import WinSDK
+#endif
 
 enum WorktreeStorageError: LocalizedError {
     case invalidLimit
@@ -70,6 +73,38 @@ extension CoreService {
         } catch CocoaError.fileReadNoSuchFile {
             return 0
         }
+#if os(Windows)
+        // Walk the checkout without following junctions or symlinks into other
+        // projects. GetCompressedFileSizeW accounts for sparse and compressed files.
+        var pending = [url]
+        var bytes: Int64 = 0
+        let deadline = ContinuousClock.now.advanced(by: .seconds(30))
+        while let item = pending.popLast() {
+            try Task.checkCancellation()
+            guard ContinuousClock.now < deadline else { throw WorktreeStorageError.usageUnavailable }
+            let attributes = item.path.withCString(encodedAs: UTF16.self) { GetFileAttributesW($0) }
+            guard attributes != DWORD.max else { throw WorktreeStorageError.usageUnavailable }
+            if attributes & DWORD(FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+                guard item != url else { throw WorktreeStorageError.usageUnavailable }
+                continue
+            }
+            if attributes & DWORD(FILE_ATTRIBUTE_DIRECTORY) != 0 {
+                pending += try FileManager.default.contentsOfDirectory(at: item, includingPropertiesForKeys: nil)
+                await Task.yield()
+                continue
+            }
+            let size = try item.path.withCString(encodedAs: UTF16.self) { path in
+                var high: DWORD = 0
+                SetLastError(0)
+                let low = GetCompressedFileSizeW(path, &high)
+                guard low != DWORD.max || GetLastError() == 0 else { throw WorktreeStorageError.usageUnavailable }
+                return UInt64(high) << 32 | UInt64(low)
+            }
+            guard size <= UInt64(Int64.max - bytes) else { throw WorktreeStorageError.usageUnavailable }
+            bytes += Int64(size)
+        }
+        return bytes
+#else
         let result = try await runForegroundProcess(
             command: "/usr/bin/du", arguments: ["-sk", url.resolvingSymlinksInPath().path], cwd: nil,
             timeoutMs: 30_000, maxOutputBytes: 16_384
@@ -78,6 +113,7 @@ extension CoreService {
               let blocks = output["stdout"]?.asString?.split(whereSeparator: \.isWhitespace).first.flatMap({ Int64($0) }),
               blocks >= 0, blocks <= Int64.max / 1024 else { throw WorktreeStorageError.usageUnavailable }
         return blocks * 1024
+#endif
     }
 
     func worktreeStorageStatus() async throws -> WorktreeStorageStatus {

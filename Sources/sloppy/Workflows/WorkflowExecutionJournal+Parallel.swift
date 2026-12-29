@@ -8,24 +8,35 @@ extension WorkflowExecutionJournal {
     }
 
     func branchPersistence(_ id: String) -> WorkflowRunner.Persistence {
-        .init(saveRun: { try await self.saveBranch(id, run: $0) },
-              saveStep: { try await self.saveBranch(id, step: $0) },
-              saveAction: { try await self.saveBranch(id, action: $0) })
+        .init(checkpoint: { try await self.saveBranch(id, run: $0, waiting: $1) },
+              saveStep: { try await self.saveBranch(id, step: $0) })
     }
 
-    private func saveBranch(_ id: String, run: WorkflowRun) async throws {
+    private func saveBranch(_ id: String, run: WorkflowRun, waiting: WorkflowRunner.HumanWait?) async throws {
         guard let index = state.parallel?.branches.firstIndex(where: { $0.id == id }) else { throw CoreService.WorkflowError.storageFailure }
         state.parallel?.branches[index].run = run
+        if let waiting {
+            try recordBranchStep(id, step: waiting.step)
+            state.parallel?.branches[index].actions.append(waiting.action)
+            var visible = waiting.action
+            visible.workflowRunId = state.run.id
+            state.actions.append(visible)
+        }
         let cursors = state.parallel?.branches.filter { $0.run.status != .completed }.flatMap { $0.run.currentNodeIds } ?? []
         state.run.currentNodeIds = cursors.isEmpty ? [state.parallel?.nodeID ?? ""] : cursors
         let statuses = state.parallel?.branches.map { $0.run.status } ?? []
         if statuses.allSatisfy({ [.waitingForHuman, .waitingForAgent, .waitingForWorkflow, .completed].contains($0) }) {
             state.run.status = statuses.contains(.waitingForHuman) ? .waitingForHuman : statuses.contains(.waitingForAgent) ? .waitingForAgent : statuses.contains(.waitingForWorkflow) ? .waitingForWorkflow : .running
         } else { state.run.status = .running }
-        try await persistParallelChange()
+        try await persistRunChange(step: waiting?.step, action: waiting?.action)
     }
 
     private func saveBranch(_ id: String, step: WorkflowRunStep) async throws {
+        try recordBranchStep(id, step: step)
+        try await persistRunChange(step: step)
+    }
+
+    private func recordBranchStep(_ id: String, step: WorkflowRunStep) throws {
         guard let parallel = state.parallel, let index = parallel.branches.firstIndex(where: { $0.id == id }) else { throw CoreService.WorkflowError.storageFailure }
         var branch = parallel.branches[index]
         if let retry = branch.retryStepId, step.id != retry, branch.steps.first(where: { $0.id == retry })?.nodeId == step.nodeId { branch.retryStepId = nil }
@@ -34,22 +45,12 @@ extension WorkflowExecutionJournal {
         var visible = step
         visible.runId = state.run.id
         if let existing = state.steps.firstIndex(where: { $0.id == step.id }) { state.steps[existing] = visible } else { state.steps.append(visible) }
-        try await persistParallelChange(step: visible)
-    }
-
-    private func saveBranch(_ id: String, action: WorkflowPendingAction) async throws {
-        guard let index = state.parallel?.branches.firstIndex(where: { $0.id == id }) else { throw CoreService.WorkflowError.storageFailure }
-        state.parallel?.branches[index].actions.append(action)
-        var visible = action
-        visible.workflowRunId = state.run.id
-        state.actions.append(visible)
-        try await persistParallelChange(action: visible)
     }
 
     func selectParallelWinner(_ id: String) async throws {
         guard state.parallel?.winner == nil, state.parallel?.branches.contains(where: { $0.id == id && $0.run.status == .completed }) == true else { return }
         state.parallel?.winner = id
-        try await persistParallelChange()
+        try await persistRunChange()
     }
 
     func recordBranchFailure(_ id: String, message: String, code: String) async throws {
@@ -57,7 +58,7 @@ extension WorkflowExecutionJournal {
         state.parallel?.branches[index].failure = message
         state.parallel?.branches[index].failureCode = code
         if code == "workflow_cancelled" { state.parallel?.branches[index].run.status = .cancelled }
-        try await persistParallelChange()
+        try await persistRunChange()
     }
 
     func cancelParallelWaits() async throws {

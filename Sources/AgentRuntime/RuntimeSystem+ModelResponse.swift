@@ -11,6 +11,7 @@ private struct WorkerLaunchError: LocalizedError {
 
 extension RuntimeSystem {
     func respondInline(
+        turn: ResponseTurn,
         channelId: String,
         userMessage: String,
         model: String?,
@@ -29,7 +30,7 @@ extension RuntimeSystem {
             ?? inheritedModel(for: channelId) ?? defaultModel
 
         guard let modelProvider, let activeModel else {
-            let fallback = Self.responseTurn.workerStart == nil ? "Responded inline" : "No language model is available to start this worker."
+            let fallback = turn.workerStart == nil ? "Responded inline" : "No language model is available to start this worker."
             if let observationHandler {
                 await observationHandler(.thinking("Using fallback inline response because no model provider is configured."))
             }
@@ -55,7 +56,7 @@ extension RuntimeSystem {
             try Task.checkCancellation()
             // The journal owner only has two safe post-tool continuations. Give the
             // transport time to recover, with the response task registered for Stop.
-            if Self.responseTurn.resuming, nativeLoopConfig.managesPostToolRecovery,
+            if turn.resuming, nativeLoopConfig.managesPostToolRecovery,
                reconnectAttempt == 0, rejectedModels.isEmpty, let delay = modelReconnectDelays.first {
                 await modelReconnectSleeper(delay)
                 try Task.checkCancellation()
@@ -74,7 +75,7 @@ extension RuntimeSystem {
             let (initialSession, modelUserMessage) = try await (preparedSession, recalledUserMessage)
             lastActiveModelByChannel[channelId] = activeModel
             toolContinuationUsageByChannel.removeValue(forKey: channelId)
-            if !Self.responseTurn.resuming {
+            if !turn.resuming {
                 workLedgerByChannel[channelId, default: SessionWorkLedger()].recordGoal(userMessage)
             }
             await channels.setContextWindow(
@@ -86,7 +87,11 @@ extension RuntimeSystem {
             let mergedSession = try await mergePendingToolTranscript(
                 channelId: channelId, session: initialSession, activeModel: activeModel, provider: modelProvider
             )
-            let session = try await prepareModelContext(channelId: channelId, session: mergedSession, activeModel: activeModel, provider: modelProvider, userMessage: modelUserMessage, maxOutputTokens: nativeLoopConfig.maxOutputTokens)
+            let session = try await prepareModelContext(
+                channelId: channelId, session: mergedSession, activeModel: activeModel, provider: modelProvider,
+                userMessage: modelUserMessage, maxOutputTokens: nativeLoopConfig.maxOutputTokens,
+                managedWorker: turn.workerStart != nil
+            )
             let contextPrepareMs = elapsedMilliseconds(since: contextPrepareStartedAt)
 
             if let invoker = toolInvoker {
@@ -113,6 +118,7 @@ extension RuntimeSystem {
                 }
                 session.toolExecutionDelegate = makeToolExecutionDelegate(
                     for: session,
+                    yieldAtBoundary: turn.shouldYieldAtToolBoundary,
                     channelId: channelId,
                     model: activeModel,
                     toolCallHandler: observingHandler,
@@ -153,7 +159,7 @@ extension RuntimeSystem {
             streamStartMetadata["session_and_memory_ms"] = .stringConvertible(sessionAndMemoryMs)
             streamStartMetadata["context_prepare_ms"] = .stringConvertible(contextPrepareMs)
             streamStartMetadata["pre_stream_total_ms"] = .stringConvertible(elapsedMilliseconds(since: responseStartedAt))
-            if let beforeWorkerSampling = Self.responseTurn.workerStart {
+            if let beforeWorkerSampling = turn.workerStart {
                 do {
                     try await beforeWorkerSampling(activeModel)
                 } catch is CancellationError {
@@ -167,9 +173,10 @@ extension RuntimeSystem {
             let streamStartedAt = Date()
             let streamIdleTimeoutSeconds = 120
             await tracker.touch()
-            let responseStream = ModelStreamActivity.$onProgress.withValue({ await tracker.touch() }) {
+            let activity = ModelStreamActivity { await tracker.touch() }
+            let responseStream = ModelStreamActivity.$current.withValue(activity) {
                 session.streamResponse(to: modelUserMessage, images: imagesByChannel[channelId] ?? [],
-                    generating: String.self, continuingFromTranscript: Self.responseTurn.resuming, options: options)
+                    generating: String.self, continuingFromTranscript: turn.resuming, options: options)
             }
             do {
                 try await withThrowingTaskGroup(of: Void.self) { group in
@@ -198,7 +205,10 @@ extension RuntimeSystem {
                 }
             } catch is StreamIdleTimeoutError {
                 if await finishToolLoopBlock(channelId: channelId, tracker: tracker, config: nativeLoopConfig, onResponseChunk: onResponseChunk, outcomeHandler: nativeLoopOutcomeHandler) { return }
-                if await haltRetryAfterExecutedTools(channelId: channelId, tracker: tracker, config: nativeLoopConfig, onResponseChunk: onResponseChunk, outcomeHandler: nativeLoopOutcomeHandler) { return }
+                if await haltRetryAfterExecutedTools(
+                    resuming: turn.resuming, channelId: channelId, tracker: tracker, config: nativeLoopConfig,
+                    onResponseChunk: onResponseChunk, outcomeHandler: nativeLoopOutcomeHandler
+                ) { return }
                 let chunks = await tracker.chunks
                 let content = await tracker.latestContent
                 logger.warning(
@@ -218,6 +228,7 @@ extension RuntimeSystem {
                 if streamRetries > 0 {
                     sessionsByChannel.removeValue(forKey: channelId)
                     await respondInline(
+                        turn: turn,
                         channelId: channelId,
                         userMessage: userMessage,
                         model: model,
@@ -275,6 +286,7 @@ extension RuntimeSystem {
                         }
                         freshSession.toolExecutionDelegate = makeToolExecutionDelegate(
                             for: freshSession,
+                            yieldAtBoundary: turn.shouldYieldAtToolBoundary,
                             channelId: channelId,
                             model: activeModel,
                             toolCallHandler: observingHandler,
@@ -283,7 +295,7 @@ extension RuntimeSystem {
                         )
                     }
                     let fallbackResponse = try await freshSession.respond(to: modelUserMessage, images: imagesByChannel[channelId] ?? [],
-                        generating: String.self, continuingFromTranscript: Self.responseTurn.resuming, options: options)
+                        generating: String.self, continuingFromTranscript: turn.resuming, options: options)
                     if await finishToolLoopBlock(channelId: channelId, tracker: tracker, config: nativeLoopConfig, onResponseChunk: onResponseChunk, outcomeHandler: nativeLoopOutcomeHandler) { return }
                     var fallbackContent = fallbackResponse.content
                     var exitReason: NativeAgentLoopTurnExitReason = .streamIdleTimeoutFallback
@@ -377,8 +389,10 @@ extension RuntimeSystem {
                     try Task.checkCancellation()
                     if error is CancellationError { throw error }
                     if isInterruptedModelSessionError(error),
-                       await haltRetryAfterExecutedTools(channelId: channelId, tracker: tracker, config: nativeLoopConfig,
-                           onResponseChunk: onResponseChunk, outcomeHandler: nativeLoopOutcomeHandler) { return }
+                       await haltRetryAfterExecutedTools(
+                           resuming: turn.resuming, channelId: channelId, tracker: tracker, config: nativeLoopConfig,
+                           onResponseChunk: onResponseChunk, outcomeHandler: nativeLoopOutcomeHandler
+                       ) { return }
                     throw StreamIdleTimeoutError()
                 }
             } catch let error as LanguageModelSession.GenerationError {
@@ -386,8 +400,10 @@ extension RuntimeSystem {
                 let latest = await tracker.latestContent
                 let streamChunks = await tracker.chunks
                 if case .exceededContextWindowSize = error {
-                    if await haltRetryAfterExecutedTools(channelId: channelId, tracker: tracker, config: nativeLoopConfig,
-                        onResponseChunk: onResponseChunk, outcomeHandler: nativeLoopOutcomeHandler, contextExhausted: true) { return }
+                    if await haltRetryAfterExecutedTools(
+                        resuming: turn.resuming, channelId: channelId, tracker: tracker, config: nativeLoopConfig,
+                        onResponseChunk: onResponseChunk, outcomeHandler: nativeLoopOutcomeHandler, contextExhausted: true
+                    ) { return }
                     logger.warning(
                         "Context window exceeded, recreating session with summary",
                         metadata: modelCallMetadata(
@@ -400,6 +416,7 @@ extension RuntimeSystem {
                         )
                     )
                     let recovered = await respondAfterContextReset(
+                        turn: turn,
                         channelId: channelId,
                         userMessage: modelUserMessage,
                         activeModel: activeModel,
@@ -462,6 +479,7 @@ extension RuntimeSystem {
                         }
                         sessionsByChannel.removeValue(forKey: channelId)
                         await respondInline(
+                            turn: turn,
                             channelId: channelId,
                             userMessage: userMessage,
                             model: alternative,
@@ -631,7 +649,7 @@ extension RuntimeSystem {
                 )
                 do {
                     let response = try await session.respond(to: modelUserMessage, images: imagesByChannel[channelId] ?? [],
-                        generating: String.self, continuingFromTranscript: Self.responseTurn.resuming, options: options)
+                        generating: String.self, continuingFromTranscript: turn.resuming, options: options)
                     if await finishToolLoopBlock(channelId: channelId, tracker: tracker, config: nativeLoopConfig, onResponseChunk: onResponseChunk, outcomeHandler: nativeLoopOutcomeHandler) { return }
                     latest = response.content
                     await consumeProviderUsageIfAvailable(
@@ -807,8 +825,12 @@ extension RuntimeSystem {
         } catch {
             if await finishToolLoopBlock(channelId: channelId, tracker: tracker, config: nativeLoopConfig, onResponseChunk: onResponseChunk, outcomeHandler: nativeLoopOutcomeHandler) { return }
             if isInterruptedModelSessionError(error),
-               await haltRetryAfterExecutedTools(channelId: channelId, tracker: tracker, config: nativeLoopConfig, onResponseChunk: onResponseChunk, outcomeHandler: nativeLoopOutcomeHandler) { return }
+               await haltRetryAfterExecutedTools(
+                   resuming: turn.resuming, channelId: channelId, tracker: tracker, config: nativeLoopConfig,
+                   onResponseChunk: onResponseChunk, outcomeHandler: nativeLoopOutcomeHandler
+               ) { return }
             if await retryInterruptedModelSessionIfNeeded(
+                turn: turn,
                 channelId: channelId,
                 userMessage: userMessage,
                 model: model,
@@ -863,6 +885,7 @@ extension RuntimeSystem {
     }
 
     func retryInterruptedModelSessionIfNeeded(
+        turn: ResponseTurn,
         channelId: String,
         userMessage: String,
         model: String?,
@@ -899,6 +922,7 @@ extension RuntimeSystem {
         await modelReconnectSleeper(modelReconnectDelays[nextAttempt - 1])
 
         await respondInline(
+            turn: turn,
             channelId: channelId,
             userMessage: userMessage,
             model: model,

@@ -102,11 +102,11 @@ extension CoreService {
             let activeCount = autopilotActiveCount(project: project, includeReady: false)
             let capacity = autopilotCapacity(settings: project.autopilotSettings, activeCount: activeCount)
             if capacity <= 0 {
-                await returnReadyTaskToBacklogForCapacity(
-                    project: project,
-                    taskIndex: taskIndex,
-                    task: task
-                )
+                // A backlog root needs planning. Keep ready roots queued for the
+                // next free slot. Only children are re-released by their parent.
+                if task.parentTaskId != nil {
+                    await returnReadyTaskToBacklogForCapacity(project: project, task: task)
+                }
                 return
             }
         }
@@ -603,7 +603,6 @@ extension CoreService {
 
     func returnReadyTaskToBacklogForCapacity(
         project: ProjectRecord,
-        taskIndex: Int,
         task: ProjectTask
     ) async {
         var task = task
@@ -627,7 +626,7 @@ extension CoreService {
             stage: "autopilot_capacity_wait",
             channelID: resolveExecutionChannelID(project: project, task: task),
             workerID: nil,
-            message: "Task returned to backlog: autopilot sequential capacity is at limit. Will be re-released when active task completes.",
+            message: "Child task returned to backlog until a project slot is available.",
             actorID: task.actorId,
             agentID: task.claimedAgentId
         )

@@ -250,6 +250,7 @@ extension RuntimeSystem {
 
     func makeToolExecutionDelegate(
         for session: LanguageModelSession,
+        yieldAtBoundary: (@Sendable () async -> Bool)?,
         channelId: String? = nil,
         model: String? = nil,
         toolCallHandler: @escaping @Sendable (ToolInvocationRequest) async -> ToolInvocationResult,
@@ -268,7 +269,6 @@ extension RuntimeSystem {
         let emptyArgumentsAllowed = Set(session.tools.compactMap { tool -> String? in
             ModelToolSchemaNormalizer.acceptsEmptyArguments(tool.parameters) ? tool.name : nil
         })
-        let yieldAtBoundary = Self.responseTurn.shouldYieldAtToolBoundary
         let provider = modelProvider
         return SloppyToolExecutionDelegate(
             toolNameMap: resolvedNameMap,
@@ -521,6 +521,7 @@ extension RuntimeSystem {
     /// Rebuilds a model-visible session after safe compaction, retaining recent evidence.
     /// Called when the previous session hit the context window limit.
     func respondAfterContextReset(
+        turn: ResponseTurn,
         channelId: String,
         userMessage: String,
         activeModel: String,
@@ -558,7 +559,11 @@ extension RuntimeSystem {
         }
 
         do {
-            freshSession = try await prepareModelContext(channelId: channelId, session: freshSession, activeModel: activeModel, provider: modelProvider, userMessage: userMessage, maxOutputTokens: nativeLoopConfig.maxOutputTokens, forceSummary: true)
+            freshSession = try await prepareModelContext(
+                channelId: channelId, session: freshSession, activeModel: activeModel, provider: modelProvider,
+                userMessage: userMessage, maxOutputTokens: nativeLoopConfig.maxOutputTokens,
+                forceSummary: true, managedWorker: turn.workerStart != nil
+            )
         } catch { return nil }
         sessionsByChannel[channelId] = CachedLanguageModelSession(model: activeModel, session: freshSession)
 
@@ -575,6 +580,7 @@ extension RuntimeSystem {
             }
             freshSession.toolExecutionDelegate = makeToolExecutionDelegate(
                 for: freshSession,
+                yieldAtBoundary: turn.shouldYieldAtToolBoundary,
                 channelId: channelId,
                 model: activeModel,
                 toolCallHandler: observingHandler,
@@ -586,7 +592,7 @@ extension RuntimeSystem {
         let options = modelProvider.generationOptions(for: activeModel, maxTokens: 1024, reasoningEffort: reasoningEffort)
         var latest = ""
         let responseStream = freshSession.streamResponse(to: userMessage, images: imagesByChannel[channelId] ?? [],
-                        generating: String.self, continuingFromTranscript: Self.responseTurn.resuming, options: options)
+                        generating: String.self, continuingFromTranscript: turn.resuming, options: options)
         do {
             for try await snapshot in responseStream {
                 latest = snapshot.content
@@ -606,7 +612,7 @@ extension RuntimeSystem {
         }
         if latest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             let response = try? await freshSession.respond(to: userMessage, images: imagesByChannel[channelId] ?? [],
-                        generating: String.self, continuingFromTranscript: Self.responseTurn.resuming, options: options)
+                        generating: String.self, continuingFromTranscript: turn.resuming, options: options)
             latest = response?.content ?? ""
             if let onResponseChunk, !latest.isEmpty {
                 _ = await onResponseChunk(latest)

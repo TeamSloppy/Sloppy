@@ -642,8 +642,10 @@ func kanbanReadyPilotHandsOffVerifiedChangesWithoutAutopilotOrCommit() async thr
             let checkout = URL(fileURLWithPath: directory)
             try "verified edit\n".write(to: checkout.appendingPathComponent("fixture.txt"), atomically: true, encoding: .utf8)
             try "new evidence\n".write(to: checkout.appendingPathComponent("new.txt"), atomically: true, encoding: .utf8)
-            let result = try await runForegroundProcess(command: "/bin/sh", arguments: ["-c", "grep -qx 'verified edit' fixture.txt && grep -qx 'new evidence' new.txt"], cwd: checkout, timeoutMs: 10_000, maxOutputBytes: 4096)
-            try #require(result.asObject?["exitCode"]?.asInt == 0)
+            for (file, expected) in [("fixture.txt", "verified edit"), ("new.txt", "new evidence")] {
+                let match = try await runReviewGit(["grep", "--no-index", "-hF", "-e", expected, "--", file], at: checkout)
+                try #require(match == expected)
+            }
             _ = try await service.updateProjectTask(projectID: projectID, taskID: taskID, request: .init(
                 status: "needs_review", completionNote: "Verified fixture.txt and new.txt with grep.", changedBy: "agent:builder"
             ))

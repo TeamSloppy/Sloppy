@@ -18,7 +18,7 @@ import time
 import urllib.error
 import urllib.request
 
-from measure_autonomy import compare, measure
+from measure_autonomy import compare, measure, records, timestamp
 
 
 class GoalFixture(ThreadingHTTPServer):
@@ -457,7 +457,7 @@ class PickupFixture(GoalFixture):
         return targets[0]
 
 
-def exercise_pickup(api, fixture, project, version):
+def exercise_pickup(api, fixture, project, version, pickup_window):
     def pickup(enabled):
         api("projects/probe", {"automaticTaskPickupEnabled": enabled, "autopilotSettings": {
             "enabled": True, "mode": "parallel", "defaultAgentId": "builder", "maxParallelTasks": 4,
@@ -491,15 +491,25 @@ def exercise_pickup(api, fixture, project, version):
         move(task_id, "ready")
         return task_id
 
-    def observe(ids):
-        deadline = time.monotonic() + 10
-        while time.monotonic() < deadline:
-            statuses = board()
-            if all(statuses[task] == "done" and settled(task) for task in ids):
-                break
+    def observe(ids, started):
+        statuses = board()
+        while time.monotonic() - started < pickup_window and any(statuses[task] == "ready" for task in ids):
             time.sleep(0.1)
+            statuses = board()
+        # Freeze the pickup result at the cutoff. Give those workers time to
+        # finish their tools under load, without crediting any later pickup.
+        picked = {task for task in ids if statuses[task] != "ready"}
+        pickup_elapsed = time.monotonic() - started
+        while time.monotonic() - started < pickup_window + 30 and not all(
+            statuses[task] == "done" and settled(task) for task in picked
+        ):
+            time.sleep(0.1)
+            statuses = board()
         statuses = board()
         completed = {task for task in ids if statuses[task] == "done"}
+        assert completed == picked, (picked, statuses)
+        print(f"{version} picked up {len(picked)}/{len(ids)} by {pickup_elapsed:.2f}s, "
+              f"completed {len(completed)}/{len(ids)} by {time.monotonic() - started:.2f}s")
         for row, task_id in fixture.targets.values():
             if task_id not in ids:
                 continue
@@ -513,15 +523,17 @@ def exercise_pickup(api, fixture, project, version):
         return completed
 
     pickup(True)
+    control_started = time.monotonic()
     control = enqueue()
-    assert observe([control]) == {control}, f"{version} failed the unpaused control"
+    control_done = observe([control], control_started)
+    assert control_done == {control}, f"{version} failed the unpaused control"
     pickup(False)
     batch = [enqueue() for _ in range(3)]
     paused = board()
     assert all(paused[task] == "ready" for task in batch), paused
+    resumed_at = time.monotonic()
     pickup(True)
-    completed = observe(batch)
-    print(f"{version} control 1/1, after resuming pickup {len(completed)}/3 within 10 seconds")
+    completed = observe(batch, resumed_at)
     # Prevent old test cards from being picked up during the upgrade.
     pickup(False)
     for task in set(batch) - completed:
@@ -529,22 +541,36 @@ def exercise_pickup(api, fixture, project, version):
     return 1 + len(completed)
 
 
-def check_rollout(baseline, executable, root, fixture):
+def wait_for_history(project, earliest):
+    # Use the same timestamps as the report. A quick batch can finish before
+    # the final Ready transition has five seconds of recorded follow-up.
+    last_ready = max(
+        timestamp(entry["createdAt"])
+        for path in (project / ".meta").glob("task-activities-*.json")
+        for entry in records(path)
+        if entry["field"] == "status" and entry.get("newValue") == "ready"
+    )
+    boundary = max(earliest, datetime.now(timezone.utc), last_ready + timedelta(seconds=5))
+    # History timestamps have one-second precision and the cutoff is exclusive.
+    cutoff = boundary.replace(microsecond=0) + timedelta(seconds=1)
+    while (remaining := (cutoff - datetime.now(timezone.utc)).total_seconds()) > 0:
+        time.sleep(remaining)
+    return cutoff
+
+
+def check_rollout(baseline, executable, root, fixture, pickup_window):
+    print(f"Pickup window: {pickup_window}s per batch, completion deadline: {pickup_window + 30}s")
     project = root / "crash-test" / "projects" / "probe"
-    started = datetime.now(timezone.utc)
+    started = datetime.now(timezone.utc).replace(microsecond=0)
     with running_core(baseline, root, fixture) as (api, _, _, _):
         create_project(api, fixture)
-        before = exercise_pickup(api, fixture, project, "Baseline")
-    # Timestamps in the project history have one-second precision.
-    rollout = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(seconds=1)
-    time.sleep(max(0, (rollout - datetime.now(timezone.utc)).total_seconds()))
+        before = exercise_pickup(api, fixture, project, "Baseline", pickup_window)
+    rollout = wait_for_history(project, started)
     with running_core(executable, root, fixture) as (api, _, _, _):
-        after = exercise_pickup(api, fixture, project, "Candidate")
-    # Wait until both windows cover the whole workload and the last ticket has
-    # five seconds of follow-up. Read the actual histories without adjusting them.
-    earliest_end = rollout + (rollout - started) + timedelta(seconds=1)
-    time.sleep(max(5.1, (earliest_end - datetime.now(timezone.utc)).total_seconds()))
-    result = compare(project, rollout)
+        after = exercise_pickup(api, fixture, project, "Candidate", pickup_window)
+    # Equal windows must include the first control even if the second run is faster.
+    until = wait_for_history(project, rollout + (rollout - started))
+    result = compare(project, rollout, until=until)
     print(json.dumps(result, sort_keys=True))
     for period, count in (("before", before), ("after", after)):
         stats = result[period]
@@ -552,6 +578,8 @@ def check_rollout(baseline, executable, root, fixture):
         assert stats["ready_to_done_without_user_status_change"] == count, stats
         assert stats["tasks_with_worker"] == stats["distinct_worker_attempts"] == count, stats
     assert after == 4, "Expected all four candidate tasks to complete"
+    if baseline == executable:
+        assert before == after, "Identical builds produced different completion counts"
     print("PASS report matches the exported files across the workspace upgrade")
 
 
@@ -563,7 +591,14 @@ if __name__ == "__main__":
     modes.add_argument("--interrupt-worker", action="store_true", help="Stop after the second worker saved its result")
     modes.add_argument("--compare-with", type=Path, metavar="BASELINE",
                        help="Compare pickup and completion across two local Core binaries in one disposable workspace")
+    parser.add_argument("--pickup-window", type=int, metavar="SECONDS",
+                        help="Observe pickup with --compare-with (default 10 seconds, use 90 to include a maintenance sweep)")
     args = parser.parse_args()
+    if args.pickup_window is not None:
+        if not args.compare_with:
+            parser.error("--pickup-window requires --compare-with")
+        if args.pickup_window <= 0:
+            parser.error("--pickup-window must be positive")
     with tempfile.TemporaryDirectory(prefix="sloppy-recovery-") as directory:
         root = Path(directory).resolve()
         fixture = None
@@ -576,7 +611,7 @@ if __name__ == "__main__":
         try:
             executable = args.executable.resolve(strict=True)
             if args.compare_with:
-                check_rollout(args.compare_with.resolve(strict=True), executable, root, fixture)
+                check_rollout(args.compare_with.resolve(strict=True), executable, root, fixture, args.pickup_window or 10)
             else:
                 check(executable, root, fixture)
         except Exception:

@@ -38,14 +38,14 @@ extension RuntimeSystem {
     func prepareModelContext(
         channelId: String, session: LanguageModelSession, activeModel: String,
         provider: any ModelProvider, userMessage: String, maxOutputTokens: Int,
-        forceSummary: Bool = false
+        forceSummary: Bool = false, managedWorker: Bool = false
     ) async throws -> LanguageModelSession {
         let limits = contextLimits(for: activeModel, provider: provider)
         let inputBudget = contextInputBudget(limits: limits, maxOutputTokens: maxOutputTokens)
         let promptTokens = TokenPressureEstimator().estimateTextTokens(userMessage)
             + (imagesByChannel[channelId]?.count ?? 0) * 768
         let budget = max(0, inputBudget - promptTokens)
-        if Self.responseTurn.workerStart != nil {
+        if managedWorker {
             let instructions = session.transcript.filter { if case .instructions = $0 { return true }; return false }
             let required = promptTokens + TranscriptContextManager.estimate(Transcript(entries: Array(instructions)))
             if required > inputBudget || budget == 0 {
@@ -71,10 +71,10 @@ extension RuntimeSystem {
                 transcript, channelId: channelId, activeModel: activeModel, provider: provider,
                 limits: limits, budget: budget, threshold: max(0, threshold - promptTokens), forceSummary: forceSummary
             )
-        } catch TranscriptContextError.protectedContextExceedsBudget where Self.responseTurn.workerStart != nil {
+        } catch TranscriptContextError.protectedContextExceedsBudget where managedWorker {
             throw WorkerContextBudgetError(model: activeModel, estimatedInputTokens: TranscriptContextManager.estimate(transcript) + promptTokens, inputBudget: inputBudget)
         }
-        if Self.responseTurn.workerStart != nil {
+        if managedWorker {
             let required = TranscriptContextManager.estimate(prepared) + promptTokens
             if required > inputBudget {
                 throw WorkerContextBudgetError(model: activeModel, estimatedInputTokens: required, inputBudget: inputBudget)

@@ -162,6 +162,7 @@ jobs:
           python3 -B scripts/test-measure-autonomy.py
           python3 -B scripts/check-autonomy.py .build/release/sloppy
           python3 -B scripts/check-autonomy.py .build/release/sloppy --interrupt-worker
+          python3 -B scripts/check-autonomy.py .build/release/sloppy --compare-with .build/release/sloppy
 
   swift-build-macos:
     name: Swift Build (macOS)
