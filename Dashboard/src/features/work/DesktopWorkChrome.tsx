@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import { fetchProjectWorkingTreeSourceControl } from "../../api";
 import { attachDesktopField } from "./desktopField";
 
@@ -69,11 +69,14 @@ function ProjectChanges({ id, onOpen }: { id: string; onOpen: () => void }) {
     }).catch(() => { if (active) setSummary("Could not read the working tree."); });
     return () => { active = false; };
   }, [expanded, id]);
-  return <section className="desktop-project-changes">
+  return <section className="desktop-inspector-card desktop-project-changes">
     <details onToggle={event => setExpanded(event.currentTarget.open)}>
-      <summary><DesktopWorkIcon name="difference" /> Changes</summary>
-      <p role="status">{summary || "Reading working tree…"}</p>
-      <button type="button" onClick={onOpen}>Review in Work</button>
+      <summary className="desktop-inspector-card-header"><DesktopWorkIcon name="difference" /><span>Changes</span>
+        <DesktopWorkIcon name="expand_more" /></summary>
+      <div className="desktop-project-changes-body">
+        <p role="status">{summary || "Reading working tree…"}</p>
+        <button type="button" onClick={onOpen}>Review in Work</button>
+      </div>
     </details>
   </section>;
 }
@@ -91,7 +94,19 @@ export function DesktopWorkInspector({ server, project, projectId, contextHost, 
   navigation?: React.ReactNode;
   repository?: string;
 }) {
-  return <aside className="desktop-work-inspector" aria-label="Workspace context">
+  const [compactOpen, setCompactOpen] = useState(false);
+  const bodyId = useId();
+  const compactToggle = useRef<HTMLButtonElement>(null);
+  const instance = window.__SLOPPY_CONFIG__?.desktopInstance;
+  const url = new URL(server);
+  const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  return <aside className="desktop-work-inspector" aria-label="Workspace context" onKeyDown={(event) => {
+    if (event.key === "Escape" && compactOpen && !event.defaultPrevented && compactToggle.current?.getClientRects().length) {
+      setCompactOpen(false);
+      compactToggle.current.focus();
+      event.stopPropagation();
+    }
+  }}>
     <header>
       {tools && <details className="desktop-work-tools">
         <summary aria-label="Workspace tools"><DesktopWorkIcon name="add" /><span>Tools</span><DesktopWorkIcon name="expand_more" /></summary>
@@ -100,17 +115,32 @@ export function DesktopWorkInspector({ server, project, projectId, contextHost, 
         }}>{tools}</div>
       </details>}
       <span>Workspace</span>
+      <button ref={compactToggle} type="button" className="desktop-inspector-toggle" aria-label="Workspace details"
+        aria-controls={bodyId} aria-expanded={compactOpen} onClick={() => setCompactOpen(!compactOpen)}>
+        <DesktopWorkIcon name="info" />
+      </button>
     </header>
-    {navigation}
-    <section><h2>Environment</h2><p title={window.__SLOPPY_CONFIG__?.desktopInstance || server}><DesktopWorkIcon name="computer" />{window.__SLOPPY_CONFIG__?.desktopInstance || new URL(server).hostname}</p>
-      {project !== "Personal" && <p><DesktopWorkIcon name="folder_open" />{project}</p>}
-      {repository && <p title={repository}><DesktopWorkIcon name="source" />{repository}</p>}
-      {projectId && openTerminal && <button className="desktop-project-terminal" type="button" onClick={openTerminal}>
-        <DesktopWorkIcon name="terminal" />Open project terminal
-      </button>}
-    </section>
-    {projectId && openReview && <ProjectChanges key={projectId} id={projectId} onOpen={openReview} />}
-    {contextHost && <div ref={contextHost} className="desktop-chat-context" />}
-    {contextFallback && <div className="desktop-project-fallback desktop-chat-context">{contextFallback}</div>}
+    <div id={bodyId} className="desktop-work-inspector-body" data-compact-open={compactOpen}>
+      {navigation}
+      <section className="desktop-inspector-card desktop-inspector-environment" aria-label="Environment">
+        <header className="desktop-inspector-card-header"><h2>Environment</h2></header>
+        <div className="desktop-inspector-environment-row">
+          <DesktopWorkIcon name="computer" />
+          <div><p title={instance || server}>{instance || (local ? "Local" : url.hostname)}</p>
+            {!instance && (local || url.port) && <small>{url.host}</small>}</div>
+        </div>
+        {projectId && <div className="desktop-inspector-environment-row">
+          <DesktopWorkIcon name="folder_open" />
+          <div><p title={project}>{project}</p>
+            {repository && <small className="desktop-inspector-path" title={repository} dir="ltr">{repository}</small>}</div>
+        </div>}
+        {projectId && openTerminal && <button className="desktop-project-terminal" type="button" onClick={openTerminal}>
+          <DesktopWorkIcon name="terminal" />Open project terminal
+        </button>}
+      </section>
+      {projectId && openReview && <ProjectChanges key={projectId} id={projectId} onOpen={openReview} />}
+      {contextHost && <div ref={contextHost} className="desktop-chat-context" />}
+      {contextFallback && <div className="desktop-project-fallback desktop-chat-context">{contextFallback}</div>}
+    </div>
   </aside>;
 }

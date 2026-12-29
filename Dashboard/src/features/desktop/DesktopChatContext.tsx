@@ -2,15 +2,38 @@ import React, { useEffect, useRef, useState } from "react";
 import { DesktopWorkIcon as Icon } from "../work/DesktopWorkChrome";
 import { desktopRequest } from "./desktopData";
 
-type Usage = { inputTokens: number; inputBudgetTokens: number };
+export type ContextUsage = { inputTokens: number; inputBudgetTokens: number; compactionThresholdTokens?: number };
+
+function contextReading(usage: ContextUsage | null) {
+  if (!usage || !Number.isFinite(usage.inputTokens) || !Number.isFinite(usage.inputBudgetTokens) ||
+      usage.inputBudgetTokens <= 0 || usage.inputTokens < 0) return null;
+  const occupancy = 100 * usage.inputTokens / usage.inputBudgetTokens;
+  return {
+    occupancy: Math.min(100, occupancy),
+    percent: Math.round(occupancy),
+    tone: occupancy >= 90 ? "critical" : occupancy >= 60 ? "warning" : "normal",
+    tokens: `${usage.inputTokens.toLocaleString()} of ${usage.inputBudgetTokens.toLocaleString()} tokens`
+  };
+}
+
+export function DesktopComposerContextUsage({ usage }: { usage: ContextUsage | null }) {
+  const reading = contextReading(usage);
+  const label = reading ? `Context usage: ${reading.percent}%, ${reading.tokens}` : "Current context unknown";
+  const threshold = usage?.compactionThresholdTokens;
+  const tone = reading?.tone === "critical" ? "critical" : usage && threshold != null && usage.inputTokens >= threshold ? "warning" : "normal";
+  return <span className="desktop-context-ring" role="img" title={label} aria-label={label}
+    data-tone={reading ? tone : undefined} style={reading ? { "--context-fill": `${reading.occupancy}%` } as React.CSSProperties : undefined}>
+    {!reading && <Icon name="help_outline" />}
+  </span>;
+}
 type Canvas = { id: string; title: string };
 export type DesktopContextHost = {
   container: HTMLElement;
   openCanvas: (id: string) => void;
 };
 
-export function DesktopChatContext({ usage, projectId, files, canvases, addFiles, attachCanvas, openCanvas, readOnly }: {
-  usage: Usage | null;
+export function DesktopChatContext({ usage, projectId, files, canvases, addFiles, attachCanvas, openCanvas, readOnly, workers, todos }: {
+  usage: ContextUsage | null;
   projectId: string | null;
   files: File[];
   canvases: string[];
@@ -18,6 +41,8 @@ export function DesktopChatContext({ usage, projectId, files, canvases, addFiles
   attachCanvas: (id: string) => Promise<void>;
   openCanvas: (id: string) => void;
   readOnly: boolean;
+  workers?: React.ReactNode;
+  todos?: React.ReactNode;
 }) {
   const [choices, setChoices] = useState<Canvas[]>([]);
   const [saving, setSaving] = useState(false);
@@ -26,8 +51,7 @@ export function DesktopChatContext({ usage, projectId, files, canvases, addFiles
   const picker = useRef<HTMLDialogElement>(null);
   const menu = useRef<HTMLDetailsElement>(null);
   const active = useRef(true);
-  const usageKnown = usage != null && usage.inputBudgetTokens > 0 && usage.inputTokens >= 0;
-  const percent = usageKnown ? Math.round(100 * usage.inputTokens / usage.inputBudgetTokens) : 0;
+  const reading = contextReading(usage);
 
   async function loadCanvases() {
     setError("");
@@ -61,15 +85,19 @@ export function DesktopChatContext({ usage, projectId, files, canvases, addFiles
   }
 
   return <>
-    <section>
-      <h2>Context</h2>
-      {usageKnown ? <>
-        <progress value={Math.min(100, percent)} max={100} aria-label="Context used" />
-        <p>{usage.inputTokens.toLocaleString()} of {usage.inputBudgetTokens.toLocaleString()} tokens · {percent}%</p>
-      </> : <p className="desktop-context-unknown">Current context unknown</p>}
+    <section className="desktop-inspector-card desktop-inspector-context" data-tone={reading?.tone}>
+      <header className="desktop-inspector-card-header"><h2>Context</h2>
+        {reading && <span className="desktop-context-percent" aria-hidden="true">{reading.percent}%</span>}
+      </header>
+      {reading ? <>
+        <progress className="desktop-context-progress" value={reading.occupancy} max={100}
+          aria-label="Context used" aria-valuetext={`${reading.percent}%, ${reading.tokens}`} />
+        <p className="desktop-context-detail">{reading.tokens}</p>
+      </> : <p className="desktop-context-detail">Current context unknown</p>}
     </section>
-    <section className="desktop-chat-sources">
-      <header>
+    {workers}
+    <section className="desktop-inspector-card desktop-chat-sources">
+      <header className="desktop-inspector-card-header">
         <h2>Sources</h2>
         {!readOnly && <details ref={menu} className="desktop-work-tools">
           <summary aria-label="Add source"><Icon name="add" /></summary>
@@ -97,5 +125,6 @@ export function DesktopChatContext({ usage, projectId, files, canvases, addFiles
         <button type="button" disabled={saving} onClick={() => picker.current?.close()}>Cancel</button>
       </dialog>
     </section>
+    {todos}
   </>;
 }

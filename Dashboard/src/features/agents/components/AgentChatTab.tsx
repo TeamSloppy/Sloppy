@@ -1,7 +1,9 @@
 import { SessionUISurfaces } from "../ui/SessionUISurfaces";
 import { WorkComposerControls } from "../../work/WorkComposerControls";
+import { DesktopModelPicker } from "../../work/DesktopModelPicker";
 import { DesktopChatGreeting } from "../../work/DesktopWorkChrome";
-import { DesktopChatContext, type DesktopContextHost } from "../../desktop/DesktopChatContext";
+import { DesktopChatContext, DesktopComposerContextUsage, type ContextUsage as SessionContextUsage,
+  type DesktopContextHost } from "../../desktop/DesktopChatContext";
 import { desktopRequest } from "../../desktop/desktopData";
 import { createPortal } from "react-dom";
 import { WorkerTaskCard } from "./WorkerTaskCard";
@@ -1015,7 +1017,7 @@ function getTaskPreviewPosition(anchorElement) {
 
   const rect = anchorElement.getBoundingClientRect();
   const maxWidth = 340;
-  const estimatedHeight = 180;
+  const estimatedHeight = window.sloppyDesktop ? Math.min(230, window.innerHeight - 24) : 180;
   const viewportWidth = window.innerWidth;
   const viewportHeight = window.innerHeight;
   const preferredTop = rect.bottom + 10;
@@ -1416,10 +1418,6 @@ function isSearchingRunStatusShimmerActive(events, eventIndex, stage) {
     return false;
   }
   const safe = Array.isArray(events) ? events : [];
-  const currentStatus = safe[eventIndex]?.runStatus;
-  if (String(currentStatus?.label || "").toLowerCase() !== "executing tool") {
-    return false;
-  }
   let lastRunStatusIdx = -1;
   for (let i = safe.length - 1; i >= 0; i -= 1) {
     const ev = safe[i];
@@ -2127,19 +2125,21 @@ function AgentChatExpandable({
 
 const TECH_GROUP_THRESHOLD = 3;
 
-function groupTimelineItems(items) {
+function groupTimelineItems(items, desktop = false) {
   const result = [];
   let techBuffer = [];
 
   function flush(followedByAssistant, isTail = false) {
     if (techBuffer.length === 0) return;
-    const shouldGroup = techBuffer.length >= TECH_GROUP_THRESHOLD && (followedByAssistant || isTail);
+    const shouldGroup = desktop || (techBuffer.length >= TECH_GROUP_THRESHOLD && (followedByAssistant || isTail));
     if (shouldGroup) {
       result.push({
         kind: "tech-group",
         id: `tech-group-${techBuffer[0]?.id || "g"}`,
         items: [...techBuffer],
-        count: techBuffer.length
+        count: techBuffer.length,
+        toolCount: Math.max(techBuffer.filter((item) => item.eventType === "tool_call").length,
+          techBuffer.filter((item) => item.eventType === "tool_result").length)
       });
     } else {
       result.push(...techBuffer);
@@ -2287,6 +2287,17 @@ function buildTimelineItems({
       continue;
     }
 
+    if (window.sloppyDesktop && eventItem?.type === "message" && eventItem.message?.role === "system") {
+      const detail = segmentsToPlainText(eventItem.message.segments || []).trim();
+      if (detail) {
+        const id = extractEventKey(eventItem, index);
+        timelineItems.push({ id, kind: "technical", eventType: "message", record: {
+          id, title: "System message", detail, createdAt: eventCreatedAt(eventItem)
+        } });
+      }
+      continue;
+    }
+
     if (Array.isArray(eventItem.runStatus?.turnDiff?.files)) {
       timelineItems.push({ id: `${extractEventKey(eventItem, index)}-turn-diff`, kind: "turn_diff",
         diff: eventItem.runStatus.turnDiff });
@@ -2299,6 +2310,7 @@ function buildTimelineItems({
       timelineItems.push({
         id: technicalRecord.id,
         kind: "technical",
+        eventType: eventItem.type,
         record: technicalRecord
       });
     }
@@ -2408,7 +2420,7 @@ function buildProgressDisplayState(status, latestRunStatus) {
   if (stage === "interrupted") {
     const terminalLabel = String(latestRunStatus?.label || "").trim();
     return {
-      status: terminalLabel.toLowerCase().includes("error") ? "blocked" : "interrupted",
+      status: "interrupted",
       label: terminalLabel || "Interrupted"
     };
   }
@@ -2419,7 +2431,7 @@ function buildProgressDisplayState(status, latestRunStatus) {
   };
 }
 
-function BuildProgressPanel({ progress, latestRunStatus }) {
+function BuildProgressPanel({ progress, latestRunStatus, inspector = false }) {
   const title = String(progress?.title || "Progress").trim() || "Progress";
   const items = Array.isArray(progress?.items) ? progress.items : [];
   if (items.length === 0) {
@@ -2427,7 +2439,7 @@ function BuildProgressPanel({ progress, latestRunStatus }) {
   }
 
   return (
-    <section className="agent-build-progress" aria-label="Build progress">
+    <section className={`agent-build-progress${inspector ? " desktop-inspector-todos" : ""}`} aria-label={inspector ? "Todos" : "Build progress"}>
       <div className="agent-build-progress-head">
         <span className="material-symbols-rounded" aria-hidden="true">
           checklist
@@ -2525,6 +2537,8 @@ function DeepResearchProcessPanel({ process }) {
 
 function AgentChatEvents({
   quietEmpty = false,
+  showWorkerCards = true,
+  progressInInspector = false,
   emptyContent = null,
   agentId = "Worker",
   scrollKey,
@@ -2574,7 +2588,10 @@ function AgentChatEvents({
     scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
   }, [timelineItems, isLoadingSession, isSending, latestRunStatus?.id]);
 
-  const displayGroups = useMemo(() => groupTimelineItems(timelineItems), [timelineItems]);
+  const desktop = Boolean(window.sloppyDesktop);
+  const displayGroups = useMemo(() => groupTimelineItems(timelineItems.filter((item) =>
+    (showWorkerCards || (item.kind !== "worker" && item.kind !== "worker_session")) &&
+    (!progressInInspector || item.kind !== "build_progress")), desktop), [timelineItems, showWorkerCards, progressInInspector, desktop]);
   const hasActiveTechnicalRecord = useMemo(
     () => timelineItems.some((item) => item?.kind === "technical" && item?.record?.isActive),
     [timelineItems]
@@ -2680,6 +2697,7 @@ function AgentChatEvents({
   }
 
   const isEmptyTranscript = displayGroups.length === 0 && !isSending;
+  let previousMessageTime = 0;
 
   return (
     <div
@@ -2713,7 +2731,11 @@ function AgentChatEvents({
               const groupId = timelineItem.id;
               const isGroupOpen = Boolean(expandedRecordIds[groupId]);
               const isGroupActive = timelineItem.items.some((item) => item.record?.isActive);
-              const latestGroupTime = timelineItem.items.reduce((latest, item) => {
+              const activeCalls = desktop && !isGroupOpen ? timelineItem.items.filter((item) => item.eventType === "tool_call" && item.record?.isActive) : [];
+              const toolCount = timelineItem.toolCount;
+              const label = desktop ? toolCount > 0 ? `${isGroupActive ? "Running" : "Ran"} ${toolCount} ${toolCount === 1 ? "tool" : "tools"}`
+                : "Activity" : `${timelineItem.count} steps`;
+              const latestGroupTime = desktop ? 0 : timelineItem.items.reduce((latest, item) => {
                 const createdAt = item?.record?.createdAt;
                 const ms = createdAt ? new Date(createdAt).getTime() : 0;
                 return Number.isFinite(ms) && ms > latest ? ms : latest;
@@ -2722,7 +2744,7 @@ function AgentChatEvents({
                 ? formatTechnicalEventTime(new Date(latestGroupTime).toISOString(), timeNowMs)
                 : "";
               return (
-                <div key={groupId} className="agent-chat-tech-group">
+                <div key={groupId} className={`agent-chat-tech-group${desktop ? " desktop-chat-activity-group" : ""}`}>
                   <button
                     type="button"
                     className={`agent-chat-tech-trigger ${isGroupOpen ? "expanded" : ""} ${isGroupActive ? "shimmer" : ""}`}
@@ -2730,7 +2752,7 @@ function AgentChatEvents({
                     aria-expanded={isGroupOpen}
                   >
                     <span className="agent-chat-tech-trigger-label">
-                      {timelineItem.count} steps
+                      {label}
                     </span>
                     {latestGroupTimeLabel ? (
                       <span className="agent-chat-tech-trigger-time" title={formatFullEventDateTime(new Date(latestGroupTime).toISOString())}>
@@ -2745,7 +2767,7 @@ function AgentChatEvents({
                     <div className="agent-chat-tech-group-body">
                       {timelineItem.items.map((innerItem, innerIdx) => renderTechEntry(innerItem, innerIdx))}
                     </div>
-                  ) : null}
+                  ) : activeCalls.map(renderTechEntry)}
                 </div>
               );
             }
@@ -2808,6 +2830,9 @@ function AgentChatEvents({
             const planArtifact = timelineItem.planArtifact || null;
             const generationStartedAtMs = Number(timelineItem.generationStartedAtMs || 0);
             const messageCreatedAtMs = eventCreatedAtMs(eventItem);
+            const showTimestamp = window.sloppyDesktop && messageCreatedAtMs > 0 &&
+              (!previousMessageTime || messageCreatedAtMs - previousMessageTime >= 30 * 60 * 1000);
+            if (messageCreatedAtMs > 0) previousMessageTime = messageCreatedAtMs;
             const generationDurationMs =
               role === "assistant" && generationStartedAtMs > 0
                 ? Math.max(0, (isStreaming ? timeNowMs : messageCreatedAtMs || timeNowMs) - generationStartedAtMs)
@@ -2815,7 +2840,11 @@ function AgentChatEvents({
             const generationDurationLabel = formatGenerationDurationMs(generationDurationMs);
 
             return (
-              <article key={eventKey} className={`agent-chat-message ${role}${isStreaming ? " streaming" : ""}`} data-testid={`agent-chat-message-${role}-${index}`}>
+              <React.Fragment key={eventKey}>
+              {showTimestamp && <time className="desktop-transcript-timestamp" dateTime={new Date(messageCreatedAtMs).toISOString()}>
+                {formatFullEventDateTime(new Date(messageCreatedAtMs).toISOString())}
+              </time>}
+              <article className={`agent-chat-message ${role}${isStreaming ? " streaming" : ""}`} data-testid={`agent-chat-message-${role}-${index}`}>
                 <div className="agent-chat-message-head">
                   <strong>{eventItem?.message?.peerOrigin ? `Agent ${eventItem.message.peerOrigin.agentId}` : role}</strong>
                   <span>{formatEventTime(eventItem?.message?.createdAt || eventItem?.createdAt)}</span>
@@ -2984,6 +3013,7 @@ function AgentChatEvents({
                   </div>
                 ) : null}
               </article>
+              </React.Fragment>
             );
           })}
           {(isSending || isActiveRunStage(latestRunStatus?.stage)) && !hasWaitingStreamIndicator ? (
@@ -3076,12 +3106,6 @@ function AgentChatToolApprovalBanner({
 
 /** Marks session messages that came from a live voice conversation, so they are not read aloud again. */
 const LIVE_VOICE_USER_ID = "voice-live";
-
-type SessionContextUsage = {
-  inputTokens: number;
-  inputBudgetTokens: number;
-  compactionThresholdTokens?: number;
-};
 
 function formatSessionContextUsage(usage: SessionContextUsage) {
   const percentage = Math.round(100 * usage.inputTokens / usage.inputBudgetTokens);
@@ -3478,6 +3502,8 @@ function AgentChatComposer({
     return target.closest(INLINE_TASK_TAG_SELECTOR);
   }
 
+  const desktopSuggestions = workLayout && Boolean(window.sloppyDesktop);
+
   function renderTaskDropdown() {
     if (!isTaskDropdownOpen) {
       return null;
@@ -3485,6 +3511,7 @@ function AgentChatComposer({
 
     return (
       <div className="agent-chat-task-dropdown" role="listbox" aria-label="Task suggestions">
+        {desktopSuggestions && <div className="session-mention-group">Tasks</div>}
         {taskSuggestions.length === 0 ? (
           <p className="agent-chat-task-dropdown-empty">No tasks found</p>
         ) : (
@@ -3495,6 +3522,8 @@ function AgentChatComposer({
                 key={task.reference}
                 ref={isActive ? (el) => el?.scrollIntoView({ block: "nearest" }) : undefined}
                 type="button"
+                role={desktopSuggestions ? "option" : undefined}
+                aria-selected={desktopSuggestions ? isActive : undefined}
                 className={`agent-chat-task-dropdown-item ${isActive ? "active" : ""}`}
                 onMouseDown={(event) => {
                   event.preventDefault();
@@ -3502,11 +3531,14 @@ function AgentChatComposer({
                 }}
                 onMouseEnter={(event) => {
                   setActiveSuggestionIndex(index);
-                  onTaskTagHoverStart(task.reference, event.currentTarget);
+                  if (!desktopSuggestions) onTaskTagHoverStart(task.reference, event.currentTarget);
                 }}
                 onMouseLeave={onTaskTagHoverEnd}
               >
-                <div className="agent-chat-task-dropdown-row">
+                {desktopSuggestions ? <>
+                  <span className="material-symbols-rounded desktop-suggestion-icon" aria-hidden="true">task_alt</span>
+                  <span className="desktop-suggestion-label"><strong title={`#${task.reference}`}>{task.title}</strong><small>{task.status}</small></span>
+                </> : <><div className="agent-chat-task-dropdown-row">
                   <strong>#{task.reference}</strong>
                   <span>{task.status}</span>
                 </div>
@@ -3514,7 +3546,7 @@ function AgentChatComposer({
                 <small>
                   {task.projectName}
                   {task.assignee ? ` · ${task.assignee}` : ""}
-                </small>
+                </small></>}
               </button>
             );
           })
@@ -3530,6 +3562,7 @@ function AgentChatComposer({
 
     return (
       <div className="agent-chat-task-dropdown" role="listbox" aria-label="Project path suggestions">
+        {desktopSuggestions && <div className="session-mention-group">Files</div>}
         {pathSearchError ? (
           <p className="agent-chat-task-dropdown-empty">{pathSearchError}</p>
         ) : pathSearchLoading ? (
@@ -3548,6 +3581,8 @@ function AgentChatComposer({
                 key={`${entry.path}-${index}`}
                 ref={isActive ? (el) => el?.scrollIntoView({ block: "nearest" }) : undefined}
                 type="button"
+                role={desktopSuggestions ? "option" : undefined}
+                aria-selected={desktopSuggestions ? isActive : undefined}
                 className={`agent-chat-task-dropdown-item ${isActive ? "active" : ""}`}
                 onMouseDown={(event) => {
                   event.preventDefault();
@@ -3578,6 +3613,7 @@ function AgentChatComposer({
 
     return (
       <div className="agent-chat-task-dropdown" role="listbox" aria-label={isSkillDropdownOpen ? "Skill suggestions" : "Command suggestions"}>
+        {desktopSuggestions && <div className="session-mention-group">{isSkillDropdownOpen ? "Skills" : "Commands"}</div>}
         {commandSuggestions.length === 0 ? (
           <p className="agent-chat-task-dropdown-empty">{emptyText}</p>
         ) : (
@@ -3588,6 +3624,8 @@ function AgentChatComposer({
                 key={cmd.name}
                 ref={isActive ? (el) => el?.scrollIntoView({ block: "nearest" }) : undefined}
                 type="button"
+                role={desktopSuggestions ? "option" : undefined}
+                aria-selected={desktopSuggestions ? isActive : undefined}
                 className={`agent-chat-task-dropdown-item ${isActive ? "active" : ""}`}
                 onMouseDown={(event) => {
                   event.preventDefault();
@@ -3595,10 +3633,13 @@ function AgentChatComposer({
                 }}
                 onMouseEnter={() => setActiveSlashIndex(index)}
               >
-                <div className="agent-chat-task-dropdown-row">
+                {desktopSuggestions ? <>
+                  <span className="material-symbols-rounded desktop-suggestion-icon" aria-hidden="true">{isSkillDropdownOpen ? "extension" : "keyboard_command_key"}</span>
+                  <span className="desktop-suggestion-label"><strong>{commandInvocationPrefix(cmd)}{cmd.name}</strong><small>{cmd.description}</small></span>
+                </> : <><div className="agent-chat-task-dropdown-row">
                   <strong>{commandInvocationPrefix(cmd)}{cmd.name}</strong>
                 </div>
-                <p>{cmd.description}</p>
+                <p>{cmd.description}</p></>}
               </button>
             );
           })
@@ -3624,7 +3665,7 @@ function AgentChatComposer({
       ) : null}
 
       <div className="agent-chat-compose-shell">
-        {isMentionDropdownOpen ? <SessionMentionDropdown suggestions={mentionSuggestions} machines={Boolean(machineQuery)}
+        {isMentionDropdownOpen ? <SessionMentionDropdown suggestions={mentionSuggestions} machines={Boolean(machineQuery)} desktop={desktopSuggestions}
           activeIndex={activeMentionIndex} loading={mentionLoading} failed={mentionFailed} onSelect={applyMentionSuggestion} /> : null}
         {renderTaskDropdown()}
         {renderPathDropdown()}
@@ -3803,6 +3844,7 @@ function AgentChatComposer({
                   event.currentTarget.replaceChildren();
                 }
                 onInputTextChange(nextText);
+                if (desktopSuggestions) setIsInputFocused(true);
                 updateCaretFromEditor(event.currentTarget);
               }}
               onClick={(event) => {
@@ -4064,7 +4106,7 @@ function AgentChatComposer({
 
           {workLayout ? <WorkComposerControls
             modelPicker={modelPicker} extraOptions={extraOptions} approvalPolicy={approvalPolicy}
-            contextIndicator={<SessionContextIndicator usage={contextUsage} />}
+            contextIndicator={window.sloppyDesktop ? <DesktopComposerContextUsage usage={contextUsage} /> : <SessionContextIndicator usage={contextUsage} />}
             disabled={isInputDisabled} canSend={canSend} hasContent={hasComposeContent}
             busy={isBusy} stopping={isStopPending} onStop={onStop}
             onAttach={() => fileInputRef.current?.click()} onDeepResearch={openDeepResearchConfig}
@@ -4373,6 +4415,7 @@ export function AgentChatTab({
   desktopProjectPicker,
   desktopContext,
   starterPrompt,
+  allowStarterInSession = false,
   onStarterPromptApplied,
   startBlank = false,
   initialSessionId = null,
@@ -4384,7 +4427,8 @@ export function AgentChatTab({
   reviewTag = null,
   onReviewTagConsumed,
   layout = "default",
-  composerExtras = null
+  composerExtras = null,
+  onEditModels
 }: {
   agentId: string;
   desktopWorkspaceName?: string;
@@ -4393,6 +4437,7 @@ export function AgentChatTab({
   desktopProjectPicker?: React.ReactNode;
   desktopContext?: DesktopContextHost;
   starterPrompt?: string;
+  allowStarterInSession?: boolean;
   onStarterPromptApplied?: () => void;
   startBlank?: boolean;
   initialSessionId?: string | null;
@@ -4405,6 +4450,7 @@ export function AgentChatTab({
   onReviewTagConsumed?: (id: string) => void;
   layout?: "default" | "work";
   composerExtras?: React.ReactNode;
+  onEditModels?: () => void;
 }) {
   const [sessions, setSessions] = useState([]);
   const [activeSessionId, setActiveSessionId] = useState(null);
@@ -4436,12 +4482,12 @@ export function AgentChatTab({
   const appliedStarter = useRef(false);
   useEffect(() => {
     if (!starterPrompt) { appliedStarter.current = false; return; }
-    if (!startBlank || isLoadingSessions || appliedStarter.current) return;
+    if ((!startBlank && !allowStarterInSession) || isLoadingSessions || appliedStarter.current) return;
     appliedStarter.current = true;
     setInputText((current) => current.trim() ? `${current.trimEnd()}\n${starterPrompt}` : starterPrompt);
     onStarterPromptApplied?.();
     composeInputRef.current?.focus();
-  }, [starterPrompt, startBlank, isLoadingSessions, onStarterPromptApplied]);
+  }, [starterPrompt, startBlank, allowStarterInSession, isLoadingSessions, onStarterPromptApplied]);
   const [statusText, setStatusText] = useState("Loading sessions...");
   const [pendingToolApprovals, setPendingToolApprovals] = useState([]);
   const [toolApprovalStatusText, setToolApprovalStatusText] = useState("");
@@ -4499,6 +4545,11 @@ export function AgentChatTab({
   const activeSessionIdRef = useRef(null);
   const liveAgentIdRef = useRef(agentId);
   liveAgentIdRef.current = agentId;
+  const refreshDesktopModels = useCallback(async () => {
+    const config = await fetchAgentConfig(agentId);
+    if (!Array.isArray(config?.availableModels)) throw new Error("Models are unavailable.");
+    if (liveAgentIdRef.current === agentId) setAvailableModels(config.availableModels);
+  }, [agentId]);
   const sessionOpenRequestIdRef = useRef(0);
   /** Latest session id from route; bootstrap reads this after async fetch without re-running when URL updates. */
   const initialSessionIdRef = useRef(null);
@@ -6964,6 +7015,7 @@ export function AgentChatTab({
       }),
     [events, activeToolCallRecordIds, optimisticUserEvent, optimisticAssistantText, isSending]
   );
+  const latestBuildProgress = timelineItems.find((item) => item.kind === "build_progress");
   const subagentEvents = Array.isArray(subagentSession?.events) ? subagentSession.events : [];
   const subagentActiveToolCallRecordIds = useMemo(
     () => findPendingToolCallRecordIds(subagentEvents),
@@ -7452,6 +7504,13 @@ export function AgentChatTab({
     >
       {desktopContext && createPortal(
         <DesktopChatContext usage={contextUsage} projectId={projectId}
+          todos={latestBuildProgress && <BuildProgressPanel inspector progress={latestBuildProgress.event.buildProgress}
+            latestRunStatus={latestBuildProgress.latestRunStatus} />}
+          workers={activeSessionId && <LongChatPanel key={activeSessionId} inspector agentId={agentId}
+            sessionId={activeSession?.summary?.kind === "long_chat" ? activeSessionId : null}
+            delegated={timelineItems.filter((item) => item.kind === "worker_session").map(({ child }) => ({
+              sessionId: child.childSessionId, title: child.title
+            }))} onOpenWorker={openSubagentPanel} />}
           files={pendingFiles}
           canvases={Array.from(new Set<string>([activeSession?.summary?.workspaceId,
             ...(activeSession?.summary?.workspaceIds || [])].filter(Boolean)))}
@@ -7768,6 +7827,8 @@ export function AgentChatTab({
             <div className="agent-chat-thread">
               <AgentChatEvents
                 quietEmpty={layout === "work"}
+                showWorkerCards={!desktopContext}
+                progressInInspector={Boolean(desktopContext)}
                 emptyContent={desktopSideChat ? <div className="desktop-side-chat-empty">
                   <h2>Side chat</h2>
                   <p>Start a separate conversation with {desktopAgentName} in {desktopWorkspaceName}.</p>
@@ -7794,7 +7855,7 @@ export function AgentChatTab({
                 onTaskTagHoverEnd={handleTaskTagHoverEnd}
               />
 
-              {activeSession?.summary?.kind === "long_chat" && <LongChatPanel agentId={agentId} sessionId={activeSessionId} onOpenWorker={openSubagentPanel} />}
+              {!desktopContext && activeSession?.summary?.kind === "long_chat" && <LongChatPanel agentId={agentId} sessionId={activeSessionId} onOpenWorker={openSubagentPanel} />}
               <div className="agent-chat-compose-sticky-wrap">
                 <SessionUISurfaces agentId={agentId} sessionId={activeSessionId} />
                 <AgentChatToolApprovalBanner
@@ -7820,9 +7881,14 @@ export function AgentChatTab({
                 <AgentChatComposer
                   workLayout={layout === "work"}
                   desktopAgentName={desktopAgentName}
-                  extraOptions={composerExtras}
+                  extraOptions={window.sloppyDesktop && supportsReasoningEffort ? null : composerExtras}
                   contextUsage={contextUsage}
-                  modelPicker={layout === "work" ? <AggregatedModelPicker
+                  modelPicker={layout === "work" ? window.sloppyDesktop ? <DesktopModelPicker
+                    models={availableModels} selected={selectedModel} disabled={isSending || isLoadingSessions}
+                    reasoning={reasoningEffort} efforts={REASONING_EFFORT_OPTIONS} agentPicker={composerExtras}
+                    onSelectModel={(modelId) => void handleModelSwitch(modelId)} onSelectEffort={setReasoningEffort}
+                    onRefresh={refreshDesktopModels} onEditModels={onEditModels}
+                  /> : <AggregatedModelPicker
                     label={null} value={String(selectedModel || "")} onChange={(modelId) => void handleModelSwitch(modelId)}
                     aggregatedModels={availableModels} disabled={isSending || availableModels.length === 0}
                     className="provider-model-picker" inputClassName="work-composer-model-input"

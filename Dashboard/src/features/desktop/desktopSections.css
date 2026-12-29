@@ -53,8 +53,10 @@
 .page-attention .desktop-section > header { margin-top: 0; }
 .desktop-section .desktop-filter { width: fit-content; }
 .desktop-section .desktop-filter button { white-space: nowrap; }
-.desktop-review-search { display: flex; gap: 6px; align-items: center; }
-.desktop-review-search > input { flex: 1; }
+.desktop-review-search { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.desktop-review-search > input { flex: 1 1 150px; }
+.desktop-review-search > button { display: inline-flex; align-items: center; gap: 5px; }
+.desktop-review-search > button .material-symbols-rounded { font-size: 15px; }
 .desktop-review-search .desktop-work-tools { flex-shrink: 0; }
 .desktop-review-filters {
   position: absolute;
@@ -119,6 +121,18 @@
 .desktop-section-split summary { cursor: pointer; }
 .desktop-section-split .work-picker { flex: 1; min-width: 110px; }
 .desktop-section-split .work-picker input { width: 100%; }
+.desktop-review-chat-actions { align-items: flex-end; }
+.desktop-review-access { display: grid; justify-items: start; gap: 8px; }
+.desktop-section .desktop-review-markdown { min-width: 0; color: var(--text); overflow-wrap: anywhere; }
+.desktop-section .desktop-review-markdown p { color: inherit; margin: 0 0 .7em; white-space: normal; }
+.desktop-section .desktop-review-markdown p:last-child { margin-bottom: 0; }
+.desktop-section .desktop-review-markdown :is(h1, h2, h3, h4, h5, h6) { color: var(--text); text-transform: none; }
+.desktop-section .desktop-review-markdown :is(h1, h2, h3, ul, ol, blockquote, pre, details, .desktop-review-table) { margin-block: .7em; }
+.desktop-section .desktop-review-markdown details { padding: 8px 10px; border: 1px solid var(--line); border-radius: 7px; }
+.desktop-review-table { max-width: 100%; overflow-x: auto; }
+.desktop-review-credential form { display: grid; gap: 14px; }
+.desktop-review-credential label { display: grid; gap: 6px; }
+.desktop-review-credential footer { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
 @media (max-width: 840px) {
   .desktop-section-split, .page-scheduled .desktop-section-split { grid-template-columns: minmax(0, 1fr); }
   .desktop-section-split > section:first-child { border-right: none; padding-right: 0; }

@@ -1,0 +1,103 @@
+.work-dock-slot, .desktop-page-dock-slot { min-width: 0; min-height: 0; }
+.work-dock-slot { grid-area: context; }
+.desktop-page-dock-slot { grid-area: dock; }
+.desktop-workspace-layout:not(.page-dock-open) > .desktop-page-dock-slot { display: none; }
+:is(.work-dock-slot, .desktop-page-dock-slot) > div { display: contents; }
+.desktop-workspace-layout.page-dock-open { position: relative; }
+.desktop-workspace-layout.page-dock-open:not(.inspector-hidden) {
+  grid-template: "toolbar toolbar toolbar" 49px "page context dock" minmax(0, 1fr) /
+    minmax(0, 1fr) clamp(210px, 17vw, 280px) auto;
+}
+.desktop-workspace-layout.page-dock-open.inspector-hidden {
+  grid-template: "toolbar toolbar" 49px "page dock" minmax(0, 1fr) / minmax(0, 1fr) auto;
+}
+.desktop-dock-surface { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.desktop-dock-surface[hidden], .desktop-tool-dock .work-panel-content[hidden] { display: none; }
+.desktop-page-dock-slot .desktop-dock-surface { width: min(var(--work-panel-width), 43vw); }
+.desktop-page-dock-slot .desktop-dock-expanded { width: min(72vw, calc(100vw - 120px)); }
+:root[data-electron-client][data-theme] .desktop-dock-surface .desktop-tool-dock {
+  position: relative; inset: auto; flex: 1; min-height: 0; border: 1px solid var(--line);
+  border-radius: 13px 13px 0 0; background: var(--surface-2); overflow: visible;
+}
+.desktop-tool-dock .work-panel-content { overflow: auto; scrollbar-width: thin; }
+.desktop-tool-dock .work-panel-head { position: relative; z-index: 3; gap: 4px; padding: 3px 6px; }
+.desktop-tool-tab { display: flex; align-items: center; flex: 0 0 auto; max-width: 170px; min-width: 0; border-radius: 8px; }
+.desktop-tool-tab[data-selected="true"] { background: var(--surface-3); }
+.desktop-tool-tab [role="tab"] { min-width: 0; flex: 1; }
+.desktop-tool-tab [role="tab"] > span:last-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+:root[data-electron-client][data-theme] .desktop-tool-tab > button:last-child { padding-inline: 5px; background: transparent; }
+.desktop-tool-dock .work-icon-button { display: inline-grid; place-items: center; list-style: none; flex: 0 0 26px; width: 26px; height: 28px; min-width: 26px; padding: 0; }
+.desktop-tool-dock .work-icon-button > .material-symbols-rounded { font-size: 15px; }
+.desktop-dock-menu { position: relative; }
+.desktop-dock-menu summary::-webkit-details-marker { display: none; }
+.desktop-dock-menu > .desktop-work-tools-menu { left: auto; right: 0; z-index: 25; }
+.desktop-dock-menu:not([open]) .desktop-work-tools-menu { display: none; }
+
+.workspace-browser { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; color: var(--text); }
+.workspace-browser-bar { display: flex; flex: none; align-items: center; gap: 4px; padding: 7px; border-bottom: 1px solid var(--line); }
+.workspace-browser-bar button { padding: 5px; display: grid; place-items: center; }
+.workspace-browser-bar form { display: flex; min-width: 0; flex: 1; align-items: center; border-radius: 20px; background: var(--surface-3); }
+.workspace-browser-bar input { min-width: 0; width: 100%; padding: 7px 10px; border: 0; background: transparent; color: var(--text); font: 13px var(--font-ui); }
+.workspace-browser-bar .material-symbols-rounded, .workspace-browser-start .material-symbols-rounded { flex: 0 0 17px; font-size: 17px; }
+.workspace-browser-page, .workspace-browser-start { flex: 1; min-height: 0; overflow: auto; }
+.workspace-browser-start { width: min(100%, 790px); margin-inline: auto; padding: 22px 14px; }
+.workspace-browser-page p { margin: 12px; color: var(--muted); font: 13px/1.35 var(--font-ui); }
+.workspace-browser-start section { margin-bottom: 20px; }
+.workspace-browser-start h2 { margin: 0 0 8px; font: 600 14px var(--font-ui); }
+.workspace-browser-tools { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 6px; }
+:root[data-electron-client][data-theme] .workspace-browser-bar button,
+:root[data-electron-client][data-theme] .workspace-browser-start :is(button, summary) {
+  border: 0; border-radius: 8px; box-shadow: none; background: transparent; color: var(--text);
+  cursor: pointer; font: 500 13px/1.3 var(--font-ui); text-transform: none;
+}
+:root[data-electron-client][data-theme] .workspace-browser-start :is(section > button, .workspace-browser-tools > button, .workspace-browser-tools summary) {
+  display: flex; width: 100%; align-items: center; gap: 8px; padding: 10px; text-align: left; background: var(--surface-3);
+}
+.workspace-browser-start button > span:not(.material-symbols-rounded) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workspace-browser-start button small { display: block; color: var(--muted); overflow: hidden; text-overflow: ellipsis; margin-top: 3px; }
+.workspace-browser-start section > button + button { margin-top: 5px; }
+.workspace-browser-tools > details > .desktop-work-tools-menu { left: 0; right: auto; }
+
+.desktop-launch { display: flex; align-items: center; gap: 2px; position: relative; -webkit-app-region: no-drag; }
+:root[data-electron-client][data-theme] .desktop-launch button { cursor: pointer; text-transform: none; letter-spacing: normal; }
+:root[data-electron-client][data-theme] .desktop-launch .desktop-launch-primary {
+  display: grid; place-items: center; width: 35px; height: 35px; border: 0; border-radius: 50%; padding: 0;
+  color: var(--bg); background: var(--text); box-shadow: none;
+}
+:root[data-electron-client][data-theme] .desktop-launch .desktop-launch-options-button {
+  display: grid; place-items: center; width: 15px; height: 29px; padding: 0; border: 0; border-radius: 6px;
+  color: var(--muted); background: transparent; box-shadow: none;
+}
+.desktop-launch .material-symbols-rounded { font-size: 18px; }
+.desktop-launch button:disabled, .workspace-browser button:disabled { opacity: .45; cursor: default; }
+.desktop-launch-card {
+  position: absolute; z-index: 80; top: calc(100% + 6px); right: 0; width: min(350px, 90vw); max-height: 70vh; overflow: auto;
+  padding: 10px; border: 1px solid var(--line); border-radius: 13px; background: var(--surface-2); color: var(--text); box-shadow: 0 8px 18px #0005;
+}
+.desktop-launch-card h2 { font: 600 14px var(--font-ui); margin: 2px 6px 6px; }
+.desktop-launch-card p { margin: 6px; font: 12px/1.4 var(--font-ui); overflow-wrap: anywhere; }
+.desktop-launch-card [role="alert"] { color: var(--danger); }
+:root[data-electron-client][data-theme] .desktop-launch-card button {
+  display: flex; align-items: center; gap: 7px; width: 100%; padding: 6px; border: 0; border-radius: 7px;
+  background: transparent; color: var(--text); box-shadow: none; text-align: left; font: 13px/1.35 var(--font-ui);
+}
+:root[data-electron-client][data-theme] .desktop-launch-card button:is(:hover, [aria-pressed="true"]) { background: var(--surface-3); }
+.desktop-launch-card button small { display: block; color: var(--muted); }
+.desktop-launch-card pre { max-height: 220px; overflow: auto; padding: 7px; white-space: pre-wrap; overflow-wrap: anywhere; font: 11px/1.35 var(--font-mono); }
+
+@media (max-width: 1000px) {
+  .desktop-workspace-layout.page-dock-open:not(.inspector-hidden) {
+    grid-template: "toolbar" 49px "context" auto "page" minmax(0, 1fr) / minmax(0, 1fr);
+  }
+  .desktop-workspace-layout.page-dock-open.inspector-hidden {
+    grid-template: "toolbar" 49px "page" minmax(0, 1fr) / minmax(0, 1fr);
+  }
+  .desktop-work-shell > .work-dock-slot, .desktop-workspace-layout.page-dock-open > .desktop-page-dock-slot {
+    position: absolute; z-index: 25; inset: 49px 42px 0 auto; width: min(460px, calc(100% - 44px));
+  }
+  .desktop-work-shell:not(.work-has-panel) > .work-dock-slot { pointer-events: none; }
+  .desktop-workspace-layout.page-dock-open > .desktop-page-dock-slot { right: 0; }
+  .desktop-page-dock-slot .desktop-dock-surface { width: 100%; }
+  .desktop-work-shell.work-panel-expanded > .work-dock-slot { inset: 49px 42px 0 0; width: auto; }
+  .desktop-workspace-layout.page-dock-open > .desktop-page-dock-slot:has(.desktop-dock-expanded) { width: 100%; }
+}

@@ -6,7 +6,7 @@ export interface WorkChat {
   title: string;
 }
 
-export type WorkPanel = "files" | "kanban" | "review" | "side-chat" | "devices";
+export type WorkPanel = "files" | "kanban" | "review" | "side-chat" | "devices" | "browser" | "terminal";
 export interface WorkState {
   projectId: string | null;
   agentId: string | null;
@@ -45,7 +45,7 @@ export function readWorkState(): WorkState {
       tabs, activeKey,
       showDesktopTabs: value.showDesktopTabs === true,
       panel: (["files", "kanban", "review"].includes(value.panel) ||
-        (globalThis.window?.__SLOPPY_CONFIG__?.desktopConnectionManaged && ["side-chat", "devices"].includes(value.panel))) ? value.panel : null,
+        (globalThis.window?.__SLOPPY_CONFIG__?.desktopConnectionManaged && ["side-chat", "devices", "browser", "terminal"].includes(value.panel))) ? value.panel : null,
       terminalOpen: value.terminalOpen === true
     };
   } catch {

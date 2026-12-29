@@ -10,7 +10,7 @@ import { checkImport, checkSettings, settingsFixture } from "./desktop-settings.
 import { checkNavigation } from "./desktop-navigation.mjs";
 
 const appRoot = fileURLToPath(new URL("../", import.meta.url));
-const profile = await mkdtemp(join(tmpdir(), "sloppy-desktop-test-"));
+const profile = await mkdtemp(join(process.env.SLOPPY_TEST_TMPDIR || tmpdir(), "sloppy-desktop-test-"));
 const output = process.env.SLOPPY_SCREENSHOTS;
 const paths = [];
 const now = new Date().toISOString();
@@ -21,6 +21,8 @@ const projects = Array.from({ length: 36 }, (_, index) => ({
   tasks: [], channels: []
 }));
 projects[0].tasks = [{ id: "PRODUCT-LAUNCH-1", title: "Verify launch notes", status: "backlog", priority: "medium", createdAt: now, updatedAt: now }];
+projects[0].icon = "rocket_launch";
+projects[0].directoryPaths = ["/demo/workspaces/team/desktop/repository-with-a-long-name"];
 const agents = [{ id: "avery", displayName: "Avery" }, { id: "review", displayName: "Reviewer" }];
 let openingScene = true;
 const titles = ["Plan the release", "Review the checklist", "Prepare launch notes", "Check screenshots", "Meet the team",
@@ -69,8 +71,21 @@ const sites = [];
 const findings = [];
 const reviews = [];
 const scheduled = [];
+let healthy = true;
+let arcadiaConfigured = false;
+const workerSessions = [];
+let inspectorConversation;
+let contextInputTokens = 1100;
+const launchTarget = { id: "preview-target", hostName: "Test Mac", request: { name: "Web preview", target: "Dashboard", platform: "web" } };
+const launchRuns = [];
+const arcadiaProvider = { id: "arcadia-code-review", displayName: "Arcadia", capabilities: ["host_credentials"] };
 const server = createServer(async (request, response) => {
   const path = new URL(request.url, "http://localhost").pathname;
+  if (["/workspace-demo", "/launch-demo"].includes(path)) {
+    const title = path === "/workspace-demo" ? "Dock sample website" : "Launch sample website";
+    response.writeHead(200, { "content-type": "text/html" }).end(`<!doctype html><title>${title}</title><h1>${title}</h1>`);
+    return;
+  }
   const headers = {
     "content-type": "application/json",
     "access-control-allow-origin": "*",
@@ -88,7 +103,14 @@ const server = createServer(async (request, response) => {
   const fixture = settings.respond(new URL(request.url, "http://localhost"), body, request.headers["content-type"], raw);
   let result = [];
   if (fixture !== undefined) result = fixture;
-  else if (path === "/health") result = { status: "ok", pid: 42 };
+  else if (path === "/health") {
+    if (!healthy) {
+      response.writeHead(503, { ...headers, "access-control-expose-headers": "x-sloppy-request-id", "x-sloppy-request-id": "parity-check-id" })
+        .end(JSON.stringify({ status: "unavailable" }));
+      return;
+    }
+    result = { status: "ok", pid: 42 };
+  }
   else if (path === "/v1/config") {
     if (request.method === "PUT") config = body;
     result = config;
@@ -139,8 +161,25 @@ const server = createServer(async (request, response) => {
   }
   else if (path === "/v1/providers/openai/chatgpt/status") result = { phase: "disconnected", models: [] };
   else if (path === "/v1/agent-sessions") result = openingScene
-    ? [{ ...sessions[1], title: "task-PRODUCT-LAUNCH-2", projectId: projects[0].id }, sessions[0]] : sessions;
-  else if (path === "/v1/token-usage") result = { contextUsage: { inputTokens: 1100, inputBudgetTokens: 2000 } };
+    ? [{ ...sessions[1], title: "task-PRODUCT-LAUNCH-2", projectId: projects[0].id }, sessions[0]]
+    : new URL(request.url, "http://localhost").searchParams.get("includeWorkers") === "true" ? [...sessions, ...workerSessions] : sessions;
+  else if (/\/sessions\/[^/]+\/status$/.test(path)) result = {
+    runStage: path.includes("/worker-failed/") ? "interrupted" : path.includes("/session-0/") ? "done" : null,
+    hasPendingInputRequest: false
+  };
+  else if (path === "/v1/agents/avery/sessions/session-0/launch") result = {
+    configurations: [launchTarget], recommendedConfigurationID: launchTarget.id, runs: launchRuns
+  };
+  else if (path.endsWith("/sessions/session-0/launch/configurations/preview-target/start")) {
+    result = { id: "preview-run", configurationID: launchTarget.id, status: "running", launchSucceeded: true, logs: "Preview ready",
+      previewURL: `http://127.0.0.1:${server.address().port}/launch-demo` };
+    launchRuns.unshift(result);
+  }
+  else if (path.endsWith("/sessions/session-0/launch/runs/preview-run/stop")) {
+    launchRuns[0].status = "stopped";
+    result = { configurations: [launchTarget], recommendedConfigurationID: launchTarget.id, runs: launchRuns };
+  }
+  else if (path === "/v1/token-usage") result = { contextUsage: { inputTokens: contextInputTokens, inputBudgetTokens: 2000 } };
   else if (path === "/v1/workspaces") result = { workspaces: [{ id: "board", title: "Launch board" }] };
   else if (path.endsWith("/workspace") && request.method === "PUT") {
     result = sessions.find(item => path.endsWith("/" + item.id + "/workspace"));
@@ -152,13 +191,23 @@ const server = createServer(async (request, response) => {
   else if (path === "/v1/code-reviews") {
     const params = new URL(request.url, "http://localhost").searchParams;
     result = { items: reviews.filter(review => review.roles.some(role => params.get("roles")?.split(",").includes(role))),
-      providers: [{id: "example", displayName: "Example"}], failures: {} };
+      providers: [{id: "example", displayName: "Example"}, arcadiaProvider], failures: {} };
   }
   else if (path.startsWith("/v1/code-reviews/example/")) {
     result = path.endsWith("/sessions") ? sessions.find(item => item.id === "session-0") : {
-      description: "Update the release dashboard.", sourceBranch: "release", targetBranch: "main",
-      reviewers: ["Avery"], diff: "-Draft\n+Ready", comments: [{ id: "c", author: "Avery", body: "Looks good." }]
+      description: "## Release checks\n\n- Update the release dashboard.\n- Review `app.config`.\n",
+      sourceBranch: "release", targetBranch: "main", reviewers: ["Avery"], diff: "-Draft\n+Ready",
+      comments: [{ id: "c", author: "Avery", body: "Looks good.\n\n<!-- review metadata -->\n\n<details>\n<summary>Review summary</summary>\n\n| Result |\n| --- |\n| Passed |\n\n</details>" }]
     };
+  }
+  else if (path.startsWith(`/v1/code-reviews/${arcadiaProvider.id}/`)) result = {
+    comments: arcadiaConfigured ? [{ id: "arc", body: "Arcanum discussion loaded." }] : [], diff: "",
+    commentsError: arcadiaConfigured ? undefined : "Connect an Arcadia token in Pull Requests settings to read Arcanum comments."
+  };
+  else if (path === `/v1/code-review-credentials/${arcadiaProvider.id}`) {
+    if (request.method === "PUT") arcadiaConfigured = body.token === "fixture-arcanum-token";
+    if (request.method === "DELETE") arcadiaConfigured = false;
+    result = { providerId: arcadiaProvider.id, isConfigured: arcadiaConfigured };
   }
   else if (path.endsWith("/cron")) result = scheduled.filter(task => path.includes("/" + task.agentId + "/"));
   else if (path.includes("/cron/")) result = Object.assign(scheduled.find(task => path.endsWith("/" + task.id)), body);
@@ -183,12 +232,17 @@ const server = createServer(async (request, response) => {
     result = { id: "long", title: "Conversation", agentId: path.split("/")[3], kind: "long_chat", updatedAt: now };
     sessions.unshift(result);
   }
+  else if (path.endsWith("/sessions/inspector-session/long-chat")) result = inspectorConversation;
+  else if (path.endsWith("/sessions/inspector-session/long-chat/tasks/inspector-task/retry")) {
+    inspectorConversation.assignments[0].tasks[0].attempts.push({ id: "retry", number: 2, status: "queued" });
+    result = inspectorConversation;
+  }
   else if (path.endsWith("/title")) {
     result = sessions.find(item => path.endsWith("/" + item.id + "/title"));
     result.title = body.title;
   }
   else if (path.endsWith("/config")) result = { selectedModel: openingScene ? "mock:storyboard" : "demo/model", availableModels: [
-    { id: "demo/model", title: "Demo" }, { id: "demo/fast", title: "Demo Fast" }
+    { id: "demo/model", title: "Demo" }, { id: "demo/fast", title: "Demo Fast", capabilities: ["reasoning"] }
   ] };
   else if (path.endsWith("/approval-policy") || path.endsWith("/chat-approval-default")) result = { mode: "ask_for_approval" };
   else if (path.endsWith("/sessions") && request.method === "POST") {
@@ -207,8 +261,11 @@ const server = createServer(async (request, response) => {
   }
   else if (path.endsWith("/sessions")) result = openingScene ? sessions.slice(0, 2) : sessions;
   else if (/\/sessions\/[^/]+$/.test(path)) {
-    const summary = sessions.find(item => path.endsWith("/" + item.id));
-    const events = summary?.id === "session-0" ? history.slice()
+    const summary = [...sessions, ...workerSessions].find(item => path.endsWith("/" + item.id));
+    const events = summary?.id === "inspector-session" ? [history[0], {
+      id: "delegated", type: "sub_session", createdAt: now,
+      subSession: { childSessionId: "inspector-delegate", title: "Read the notes" }
+    }, history.at(-1)] : summary?.id === "session-0" ? history.slice()
       : summary?.id === "session-1" && !planAnswer ? [question]
       : summary?.id === "session-2" ? [{ id: "working", createdAt: now, type: "run_status", runStatus: { stage: interrupted ? "interrupted" : "thinking" } }]
       : [];
@@ -310,8 +367,14 @@ async function checkNewChat(page) {
   await page.getByRole("option", { name: "Product Launch" }).click();
   await page.getByRole("button", { name: "Composer options" }).click();
   await page.getByRole("menuitemradio", { name: "Plan", exact: true }).click();
-  await page.getByLabel("Select chat model").fill("fast");
-  await page.locator(".provider-model-option").filter({ hasText: "Demo Fast" }).click();
+  await page.getByRole("button", { name: /Select chat model/ }).click();
+  await page.getByRole("textbox", { name: "Search models" }).fill("fast");
+  await page.getByRole("button", { name: "Demo Fast", exact: true }).click();
+  const effort = page.getByRole("slider", { name: "Reasoning effort" });
+  await effort.press("ArrowRight");
+  assert.equal(await effort.getAttribute("aria-valuetext"), "Low");
+  await shot(page, "parity-model-picker");
+  await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Approval mode: Ask for approval" }).click();
   await shot(page, "07-approval");
   const menu = page.getByRole("menu", { name: "Chat approval mode" });
@@ -333,6 +396,7 @@ async function checkNewChat(page) {
   assert.equal(sent.length, 1);
   assert.equal(sent[0].body.content, "Explore this project and explain how it is structured.");
   assert.equal(sent[0].body.selectedModel, "demo/fast");
+  assert.equal(sent[0].body.reasoningEffort, "low");
   assert.equal(sent[0].body.mode, "plan");
   assert.equal(sessions[0].projectId, "product-launch");
   assert.equal(sent[0].path, "/v1/agents/avery/sessions/" + sessions[0].id + "/messages");
@@ -396,8 +460,8 @@ async function checkSidebar(page) {
   await page.locator(".notif-dropdown").waitFor();
   await shot(page, "04-notifications");
   await page.getByRole("button", { name: "Notifications", exact: true }).click();
-  await page.getByRole("button", { name: "Toggle tools" }).click();
-  await page.getByRole("complementary", { name: "Files panel" }).waitFor();
+  await page.getByRole("button", { name: "Side panel" }).click();
+  await page.getByRole("complementary", { name: "Browser panel" }).waitFor();
   await page.getByRole("button", { name: "Close Work panel" }).click();
   await page.getByRole("button", { name: "Search all messages and projects" }).click();
   await page.getByRole("searchbox", { name: "Search all messages and tool output" }).waitFor();
@@ -545,9 +609,10 @@ async function checkTools(page) {
   await page.getByRole("button", { name: "Restore Work panel" }).click();
   await open("Kanban");
   await page.getByText("Verify launch notes", { exact: true }).first().click();
-  await page.locator(".desktop-task-properties").waitFor();
+  const taskPanel = page.getByRole("complementary", { name: "Selected task details" });
+  await taskPanel.locator(".desktop-task-properties").waitFor();
   await shot(page, "78-task");
-  await page.locator(".td-toolbar-project").click();
+  await taskPanel.getByRole("button", { name: "Close task details" }).click();
   await page.locator(".project-kanban-board").waitFor();
   await shot(page, "78-kanban");
   await tools.getByRole("tab", { name: "Files" }).click();
@@ -759,6 +824,392 @@ async function checkSections(page) {
   console.log("36 · Schedule search, pause, resume, creation and cancellation passed");
 }
 
+async function checkReportedIssues(page) {
+  const divider = page.getByRole("separator", { name: "Resize sidebar" });
+  const initial = await divider.boundingBox();
+  assert(initial);
+  await page.mouse.move(initial.x + initial.width / 2, initial.y + 120);
+  await page.mouse.down();
+  await page.mouse.move(initial.x + 70, initial.y + 120, { steps: 4 });
+  await page.mouse.up();
+  const resized = await divider.boundingBox();
+  assert(resized.x > initial.x + 50);
+  await page.getByRole("button", { name: "Collapse sidebar" }).click();
+  await divider.waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "Expand sidebar" }).click();
+  assert.equal((await divider.boundingBox()).x, resized.x);
+  await page.reload();
+  await divider.waitFor();
+  assert.equal((await divider.boundingBox()).x, resized.x);
+  await divider.press("ArrowLeft");
+  assert((await divider.boundingBox()).x < resized.x);
+
+  const connected = page.getByRole("button", { name: "Server connection: Connected" });
+  await connected.hover();
+  await page.getByText("Health check latency", { exact: true }).waitFor();
+  await connected.click();
+  await shot(page, "parity-connection");
+  await page.mouse.move(1, 1);
+  await page.getByText("Open event streams", { exact: true }).waitFor();
+  healthy = false;
+  await page.getByRole("button", { name: "Server connection: Offline" }).waitFor({ timeout: 12000 });
+  await page.getByText("parity-check-id", { exact: true }).waitFor();
+  healthy = true;
+  await connected.waitFor();
+  await page.keyboard.press("Escape");
+  await page.getByText("Health check latency", { exact: true }).waitFor({ state: "hidden" });
+
+  reviews.push(
+    { id: "23", providerId: "example", title: "Prepare for release", repository: "team/client", state: "open",
+      roles: ["review_requested"], url: "https://example.test/pull/23" },
+    { id: "123", providerId: arcadiaProvider.id, title: "Arcadia review", repository: "arcadia", state: "open",
+      roles: ["authored"], url: "https://example.test/review/123" }
+  );
+  await page.getByTestId("sidebar-nav-pull-requests").click();
+  await page.getByRole("button", { name: /Prepare for release/ }).click();
+  await page.getByRole("heading", { name: "Release checks" }).waitFor();
+  await page.getByRole("listitem").filter({ hasText: "Update the release dashboard." }).waitFor();
+  await page.getByText("Review summary", { exact: true }).click();
+  await page.getByRole("cell", { name: "Passed" }).waitFor();
+  assert.equal(await page.getByText("review metadata", { exact: false }).count(), 0);
+  await shot(page, "parity-review-markdown");
+
+  await page.getByRole("button", { name: /Arcadia review/ }).click();
+  await page.getByRole("button", { name: "Configure access token" }).click();
+  const access = page.getByRole("dialog", { name: "Arcadia access" });
+  await access.getByLabel("Access token").fill("fixture-arcanum-token");
+  await access.getByRole("button", { name: "Save token" }).click();
+  await page.getByText("Arcanum discussion loaded.").waitFor();
+  await page.getByRole("button", { name: "Configure Arcadia token" }).click();
+  await access.getByText("A token is saved").waitFor();
+  await access.getByRole("button", { name: "Remove token" }).click();
+  await page.getByRole("button", { name: "Configure access token" }).waitFor();
+  console.log("Sidebar drag and persistence, connection recovery, PR Markdown and Arcadia credential workflow passed");
+}
+
+async function checkWorkspaceParity(page) {
+  workerSessions.push({ ...sessions.find((session) => session.id === "session-0"), id: "worker-failed",
+    kind: "long_chat_worker", parentSessionId: "session-0", title: "Verify the release independently" });
+  const sidebar = page.getByRole("navigation", { name: "Main navigation" });
+  await sidebar.locator(".desktop-sidebar-new-chat").click();
+  await sidebar.getByLabel("Chat list options").click();
+  await sidebar.getByRole("button", { name: "Group by project", exact: true }).click();
+  await sidebar.getByLabel("Chat list options").click();
+  await sidebar.getByRole("button", { name: "Refresh chats" }).click();
+  const project = sidebar.locator(".desktop-project-row").filter({ has: page.getByRole("button", { name: "Product Launch", exact: true }) });
+  await project.locator(".desktop-recent-project-icon").waitFor();
+  assert.equal(await project.locator(".desktop-recent-project-icon").innerText(), "rocket_launch");
+  assert.match(await project.locator(".desktop-project-machine").innerText(), /127\.0\.0\.1/);
+  await project.getByRole("button", { name: "Product Launch", exact: true }).click({ button: "right" });
+  const projectActions = page.getByRole("dialog", { name: "Project actions" });
+  await projectActions.getByRole("button", { name: "Green" }).click();
+  await projectActions.getByRole("button", { name: "Cancel" }).click();
+  assert.match(await project.getAttribute("style"), /--sidebar-row-tint/);
+
+  const chat = sidebar.getByRole("button", { name: /Launch checklist/ }).filter({ hasText: "Launch checklist" });
+  await sidebar.getByRole("button", { name: "Expand subchats for Launch checklist" }).click();
+  const child = sidebar.locator(".desktop-recent-children").getByRole("button", { name: /Verify the release independently/ }).filter({ hasText: "Verify the release independently" });
+  await child.getByRole("img", { name: "Failed or interrupted" }).waitFor();
+  await chat.getByRole("img", { name: "Completed" }).waitFor();
+  await child.click({ button: "right" });
+  const chatActions = page.getByRole("dialog", { name: "Chat actions" });
+  await chatActions.getByRole("button", { name: "Pink" }).click();
+  await chatActions.getByRole("button", { name: "Cancel" }).click();
+  assert.match(await child.locator("..").getAttribute("style"), /--sidebar-row-tint/);
+  await child.click();
+  await page.getByRole("tabpanel", { name: "Verify the release independently" }).waitFor();
+  await page.reload();
+  await child.waitFor();
+  assert.match(await project.getAttribute("style"), /--sidebar-row-tint/);
+  assert.match(await child.locator("..").getAttribute("style"), /--sidebar-row-tint/);
+  await chat.click();
+  const thread = page.getByRole("tabpanel", { name: "Launch checklist" });
+  await thread.getByText("release checklist", { exact: true }).waitFor();
+  const composer = thread.locator(".agent-chat-compose-sticky-wrap");
+  const message = thread.locator(".agent-chat-message.assistant").first();
+  const [composerBounds, messageBounds] = await Promise.all([composer.boundingBox(), message.boundingBox()]);
+  assert(Math.abs(composerBounds.x + composerBounds.width / 2 - messageBounds.x - messageBounds.width / 2) < 14);
+  await shot(page, "workspace-parity-transcript");
+
+  const input = thread.getByRole("textbox", { name: "Message", exact: true });
+  for (const [prefix, label] of [["/", "Command suggestions"], ["@", "Session, file and skill suggestions"], ["#", "Task suggestions"]]) {
+    await input.fill("");
+    await input.pressSequentially(prefix);
+    const options = thread.getByRole("listbox", { name: label });
+    await options.locator(".desktop-suggestion-icon").first().waitFor();
+    const surface = await options.evaluate((element) => {
+      const { position, borderRadius, backgroundColor } = getComputedStyle(element);
+      return { position, borderRadius, backgroundColor };
+    });
+    assert.deepEqual(surface, { position: "static", borderRadius: "16px", backgroundColor: "rgb(25, 25, 25)" });
+    assert.equal(await options.getByRole("option").first().evaluate((element) => getComputedStyle(element).flexDirection), "row");
+    await shot(page, "workspace-parity-" + label.split(" ")[0].replace(",", "").toLowerCase());
+    await input.press("Escape");
+    await options.waitFor({ state: "hidden" });
+  }
+  await thread.getByLabel("Change server", { exact: true }).click();
+  await thread.getByRole("button", { name: "Connect to another server…" }).waitFor();
+  await page.keyboard.press("Escape");
+  console.log("Workspace parity · centered transcript, suggestions, worker tree, status dots, icon, machine label, colors and picker passed");
+}
+
+async function checkInspector(page) {
+  contextInputTokens = 1640;
+  const session = { id: "inspector-session", agentId: "avery", projectId: projects[0].id,
+    title: "Check inspector workers", kind: "long_chat", createdAt: now, updatedAt: now, messageCount: 0 };
+  sessions.unshift(session);
+  workerSessions.push({ ...session, id: "inspector-task-worker", title: "Verify the build", parentSessionId: session.id, kind: "long_chat_worker" },
+    { ...session, id: "inspector-delegate", title: "Read the notes", parentSessionId: session.id, kind: "worker" });
+  inspectorConversation = { assignments: [{ id: "check", title: "Inspect workers", tasks: [{ id: "inspector-task", title: "Verify the build",
+    attempts: [{ id: "first", number: 1, status: "failed", sessionId: "inspector-task-worker" }] }] }] };
+
+  const nav = page.getByRole("navigation", { name: "Main navigation" });
+  await nav.locator(".desktop-sidebar-new-chat").click();
+  await nav.getByLabel("Chat list options").click();
+  await nav.getByRole("button", { name: "Refresh chats" }).click();
+  await nav.getByRole("button", { name: "Check inspector workers", exact: true }).click();
+  const inspector = page.getByRole("complementary", { name: "Workspace context" });
+  const chat = page.getByRole("tabpanel", { name: "Check inspector workers" });
+  await inspector.getByRole("progressbar", { name: "Context used" }).waitFor();
+  const bar = inspector.getByRole("progressbar", { name: "Context used" });
+  assert.equal(await bar.getAttribute("value"), "82");
+  assert.equal(await bar.getAttribute("aria-valuetext"), "82%, 1,640 of 2,000 tokens");
+  assert.equal(await bar.locator("..").getAttribute("data-tone"), "warning");
+  assert.equal(await bar.evaluate((node) => getComputedStyle(node).height), "8px");
+  await chat.getByRole("img", { name: /Context usage: 82%/ }).waitFor();
+  const path = projects[0].directoryPaths[0];
+  const repository = inspector.getByText(path, { exact: true });
+  assert.equal(await repository.getAttribute("title"), path);
+  assert.equal(await repository.evaluate((node) => getComputedStyle(node).textOverflow), "ellipsis");
+
+  const workers = inspector.getByRole("region", { name: "Worker activity" });
+  await workers.getByRole("button", { name: /Workers · 2/ }).click();
+  assert.equal(await chat.getByRole("region", { name: "Worker activity" }).count(), 0);
+  assert.equal(await chat.getByTestId("chat-worker-card").count(), 0);
+  await workers.getByRole("button", { name: /Read the notes/ }).click();
+  await chat.getByTestId("agent-chat-subagent-panel").getByText("Read the notes", { exact: true }).waitFor();
+  await shot(page, "inspector-workers-context");
+  await workers.getByRole("button", { name: "Retry", exact: true }).click();
+  await workers.getByText("1 active", { exact: true }).waitFor();
+  assert(paths.includes("POST /v1/agents/avery/sessions/inspector-session/long-chat/tasks/inspector-task/retry"));
+
+  await (await desktop.browserWindow(page)).evaluate((win) => win.setSize(1000, 780));
+  await inspector.getByRole("button", { name: "Workspace details" }).waitFor();
+  await workers.waitFor({ state: "hidden" });
+  await inspector.getByRole("button", { name: "Workspace details" }).click();
+  await workers.waitFor();
+  await shot(page, "inspector-narrow");
+  await (await desktop.browserWindow(page)).evaluate((win) => win.setSize(1360, 880));
+
+  await nav.locator(".desktop-sidebar-new-chat").click();
+  await inspector.getByText("Current context unknown", { exact: true }).waitFor();
+  await workers.waitFor({ state: "hidden" });
+  console.log("Inspector · native context meter, compact environment, worker placement, open and retry, and narrow layout passed");
+}
+
+async function checkKanban(page) {
+  projects[0].tasks.push({ id: "PRODUCT-LAUNCH-2", title: "Prepare the installer", description: "Check the signed build and update the release notes.",
+    status: "backlog", priority: "high", createdAt: now, updatedAt: now },
+  { id: "PRODUCT-LAUNCH-3", title: "Approve the design", status: "done", priority: "low", createdAt: now, updatedAt: now });
+  const sidebar = page.getByRole("navigation", { name: "Main navigation" });
+  await sidebar.getByLabel("Chat list options").click();
+  await sidebar.getByRole("button", { name: "Group by project", exact: true }).click();
+  await sidebar.getByRole("button", { name: "Product Launch", exact: true }).click();
+  await page.getByRole("button", { name: "Toggle workspace context" }).click();
+  await page.getByRole("button", { name: "Collapse sidebar" }).click();
+  const board = page.locator(".desktop-kanban-layout");
+  const columns = board.locator(".project-kanban-board .project-kanban-column-head");
+  await columns.first().waitFor();
+  const caps = await columns.evaluateAll((elements) => elements.map((header) => {
+    const style = getComputedStyle(header);
+    return [style.getPropertyValue("--kanban-column-color").trim(), style.backgroundColor];
+  }));
+  assert.equal(caps.length, 5);
+  assert.equal(new Set(caps.map(([tone]) => tone)).size, 5);
+  assert.equal(new Set(caps.map(([, background]) => background)).size, 5);
+  const filter = board.getByRole("searchbox", { name: "Filter tasks" });
+  await filter.fill("Verify");
+  const first = board.getByRole("button", { name: /Verify launch notes/ });
+  await first.waitFor();
+  await shot(page, "kanban-filtered");
+  await first.press("Enter");
+  const panel = page.getByRole("complementary", { name: "Selected task details" });
+  await panel.waitFor();
+  assert(await board.locator(".project-kanban-board").isVisible());
+  assert.equal(await panel.getByRole("textbox", { name: "Task title" }).inputValue(), "Verify launch notes");
+  assert.equal(await first.getAttribute("aria-expanded"), "true");
+  assert.equal(await filter.inputValue(), "Verify");
+  assert.equal(await panel.evaluate((element) => document.activeElement === element), true);
+  await page.keyboard.press("Escape");
+  await panel.waitFor({ state: "hidden" });
+  assert.equal(await first.evaluate((element) => document.activeElement === element), true);
+
+  await filter.clear();
+  await shot(page, "kanban-board");
+  await board.getByRole("button", { name: /Prepare the installer/ }).click();
+  await panel.getByRole("textbox", { name: "Task title" }).waitFor();
+  assert.equal(await panel.getByRole("textbox", { name: "Task title" }).inputValue(), "Prepare the installer");
+  assert.equal(await board.locator(".project-kanban-pane").getByRole("region", { name: "Task responsibilities" }).count(), 0);
+  await panel.getByText("Stage responsibilities", { exact: true }).click();
+  await panel.getByRole("region", { name: "Task responsibilities" }).waitFor();
+  await panel.getByText("Stage responsibilities", { exact: true }).click();
+  await panel.locator(".td-main").evaluate((scroller) => { scroller.scrollTop = scroller.scrollHeight; });
+  const closeAtBottom = await panel.getByRole("button", { name: "Close task details" }).boundingBox();
+  const stickyPanelTop = (await panel.boundingBox()).y;
+  assert(closeAtBottom.y >= stickyPanelTop && closeAtBottom.y < stickyPanelTop + 55);
+  await panel.locator(".td-main").evaluate((scroller) => { scroller.scrollTop = 0; });
+  await shot(page, "kanban-task-panel");
+  await (await desktop.browserWindow(page)).evaluate((window) => window.setSize(800, 740));
+  await page.waitForFunction(() => window.innerWidth <= 820);
+  assert.equal(await panel.evaluate((element) => getComputedStyle(element).position), "absolute");
+  const [panelBox, boardBox] = await Promise.all([panel.boundingBox(), board.boundingBox()]);
+  assert(panelBox.x >= boardBox.x && panelBox.x + panelBox.width <= boardBox.x + boardBox.width);
+  await shot(page, "kanban-task-panel-compact");
+  await panel.getByRole("button", { name: "Open task fullscreen" }).click();
+  await panel.waitFor({ state: "hidden" });
+  await page.locator(".td-page--full-view").getByRole("textbox", { name: "Task title" }).waitFor();
+  const full = page.locator(".td-page--full-view");
+  await full.getByRole("button", { name: "Close task details" }).click();
+  await board.locator(".project-kanban-board").waitFor();
+
+  await (await desktop.browserWindow(page)).evaluate((window) => window.setSize(1360, 880));
+  await page.getByRole("button", { name: "Toggle workspace context" }).click();
+  const projectInspector = page.locator(".desktop-workspace-layout .desktop-work-inspector");
+  await projectInspector.getByLabel("Workspace tools", { exact: true }).click();
+  await projectInspector.locator(".desktop-work-tools-menu").getByRole("button", { name: "Kanban", exact: true }).click();
+  const dock = page.getByRole("complementary", { name: "Kanban panel" });
+  await dock.getByRole("button", { name: /Verify launch notes/ }).click();
+  const dockPanel = dock.getByRole("complementary", { name: "Selected task details" });
+  await dockPanel.getByRole("textbox", { name: "Task title" }).waitFor();
+  assert.equal(await dockPanel.getByRole("textbox", { name: "Task title" }).inputValue(), "Verify launch notes");
+  await dockPanel.getByRole("button", { name: "Close task details" }).click();
+  await dock.locator(".project-kanban-board").waitFor();
+  console.log("Kanban · five glass headers, filters, keyboard focus, side panel, compact layout, fullscreen and Work dock passed");
+}
+
+async function checkDockAndLaunch(page, endpoint) {
+  const sidebar = page.getByRole("navigation", { name: "Main navigation" });
+  await sidebar.locator(".desktop-recent-title").filter({ hasText: "Launch checklist" }).click();
+  await page.getByRole("tabpanel", { name: "Launch checklist" }).waitFor();
+  await page.getByTestId("sidebar-nav-today").click();
+  const today = page.getByRole("heading", { name: "Today", exact: true });
+  await today.waitFor();
+  const side = page.getByRole("button", { name: "Side panel", exact: true });
+  await side.click();
+  const dock = page.getByRole("complementary", { name: "Browser panel" });
+  await dock.getByRole("heading", { name: "Tools", exact: true }).waitFor();
+  const workspace = page.getByRole("complementary", { name: "Workspace context" });
+  await workspace.getByRole("heading", { name: "Environment" }).waitFor();
+  assert(await today.isVisible());
+  await shot(page, "dock-today-start");
+  const address = dock.getByRole("textbox", { name: "Search or enter address" });
+  await address.fill(endpoint + "/workspace-demo");
+  await address.press("Enter");
+  const tabs = page.getByRole("tablist", { name: "Open tools" });
+  await tabs.getByRole("tab", { name: "Dock sample website" }).waitFor();
+  const isolated = await desktop.evaluate(async ({ BrowserWindow }) => {
+    const windows = BrowserWindow.getAllWindows();
+    const view = windows[0]?.contentView.children.find((item) => item.webContents?.getURL().endsWith("/workspace-demo"));
+    return windows.length === 1 && view?.getVisible() && view.webContents.executeJavaScript(
+      "document.title === 'Dock sample website' && !window.sloppyDesktop && !window.sloppyBrowser && !window.require"
+    );
+  });
+  assert.equal(isolated, true);
+  await page.locator(".desktop-page-toolbar").getByRole("button", { name: "Work", exact: true }).click();
+  await page.waitForURL(/\/work$/);
+  await tabs.getByRole("tab", { name: "Dock sample website", selected: true }).waitFor();
+  await page.getByTestId("sidebar-nav-today").click();
+  await today.waitFor();
+  await tabs.getByRole("tab", { name: "Dock sample website", selected: true }).waitFor();
+  await side.click();
+  await dock.waitFor({ state: "hidden" });
+  await side.click();
+  await tabs.getByRole("tab", { name: "Dock sample website", selected: true }).waitFor();
+  await dock.getByRole("button", { name: "New browser tab" }).click();
+  await tabs.getByRole("tab", { name: "New tab", selected: true }).waitFor();
+  await dock.getByRole("button", { name: "Files", exact: true }).click();
+  await page.getByRole("complementary", { name: "Files panel" }).getByRole("button", { name: "README.md" }).waitFor();
+  assert(await today.isVisible());
+
+  const run = page.getByRole("button", { name: "Run", exact: true });
+  await run.click();
+  await tabs.getByRole("tab", { name: "Launch sample website", selected: true }).waitFor();
+  assert(paths.includes("POST /v1/agents/avery/sessions/session-0/launch/configurations/preview-target/start"));
+  await page.getByRole("button", { name: "Launch options" }).click();
+  await page.getByRole("button", { name: "Launch logs" }).click();
+  await page.getByText("Preview ready", { exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Stop launch" }).click();
+  await run.waitFor();
+  assert(paths.includes("POST /v1/agents/avery/sessions/session-0/launch/runs/preview-run/stop"));
+  await tabs.getByRole("tab", { name: "Dock sample website" }).click();
+  await tabs.getByRole("tab", { name: "Dock sample website", selected: true }).waitFor();
+  assert(await today.isVisible());
+  await shot(page, "dock-today-running-tab");
+  for (const name of ["Launch sample website", "Dock sample website", "Files", "New tab"]) {
+    await tabs.getByRole("button", { name: `Close ${name}`, exact: true }).click();
+  }
+  await tabs.waitFor({ state: "hidden" });
+  await side.click();
+  await tabs.getByRole("tab", { name: "New tab", selected: true }).waitFor();
+  assert.equal(await tabs.getByRole("tab").count(), 1);
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+w" : "Control+w");
+  await tabs.waitFor({ state: "hidden" });
+  console.log("Workspace dock and Play · Today stays open, sandboxed browsing, tab retention, tools, Core launch, preview, logs and stop passed");
+}
+
+async function checkDesktopPolish(page) {
+  history.splice(history.length - 1, 0, {
+    id: "checklist", type: "build_progress", createdAt: now,
+    buildProgress: { title: "Release tasks", items: [{ id: "check", title: "Verify the package", status: "done",
+      definitionOfDone: "Check the release notes.", details: "Package verified." }] }
+  }, {
+    id: "system-note", type: "message", createdAt: now,
+    message: { role: "system", segments: [{ kind: "text", text: "The workspace was refreshed." }] }
+  });
+  history.at(-1).message.segments[0].text += "\n\n| Check | Result |\n| --- | --- |\n| Build | Passed |";
+  const nav = page.getByRole("navigation", { name: "Main navigation" });
+  await nav.locator(".desktop-recent-title").filter({ hasText: "Launch checklist" }).click();
+  const chat = page.getByRole("tabpanel", { name: "Launch checklist" });
+  const workspace = page.getByRole("complementary", { name: "Workspace context" });
+  const todos = workspace.getByRole("region", { name: "Todos", exact: true });
+  await todos.getByText("Verify the package", { exact: true }).waitFor();
+  assert.equal(await chat.getByText("Verify the package", { exact: true }).count(), 0);
+  const group = chat.getByRole("button", { name: "Ran 1 tool", exact: true });
+  await group.waitFor();
+  assert.equal(await chat.getByText("Tool call: files.read", { exact: true }).count(), 0);
+  await group.click();
+  await chat.getByText("Tool call: files.read", { exact: true }).waitFor();
+  await chat.getByText("Tool result: files.read", { exact: true }).waitFor();
+  await chat.getByRole("button", { name: /System message/ }).click();
+  await chat.getByText("The workspace was refreshed.", { exact: true }).waitFor();
+  await group.click();
+  await chat.getByText("Tool result: files.read", { exact: true }).waitFor({ state: "hidden" });
+  const table = chat.getByRole("table");
+  assert(Number.parseFloat(await table.evaluate((element) => getComputedStyle(element).borderTopLeftRadius)) >= 8);
+  await shot(page, "chat-activity-and-todos");
+
+  await chat.getByRole("button", { name: "Approval mode: Ask for approval" }).click();
+  const approval = chat.getByRole("menu", { name: "Chat approval mode" });
+  assert(Number.parseFloat(await approval.evaluate((element) => getComputedStyle(element).borderTopLeftRadius)) >= 8);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Open settings", exact: true }).click();
+  const settingsDialog = page.getByRole("dialog", { name: "Settings", exact: true });
+  await settingsDialog.getByRole("searchbox", { name: "Search settings" }).fill("UI");
+  await settingsDialog.locator('[data-settings-id="ui"]').click();
+  const failurePolicy = settingsDialog.getByRole("group", { name: "Failure Policy" });
+  const option = failurePolicy.getByRole("button", { name: "Block on failure" });
+  await option.scrollIntoViewIfNeeded();
+  const style = await option.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return { radius: parseFloat(style.borderTopLeftRadius), height: element.getBoundingClientRect().height, direction: style.flexDirection };
+  });
+  assert(style.radius >= 9 && style.height < 80 && style.direction === "row");
+  assert.equal(await option.getAttribute("aria-pressed"), "true");
+  await shot(page, "rounded-settings");
+  console.log("Desktop polish · collapsed system activity, inspectable details, sidebar todos, rounded tables, popup and Settings controls passed");
+}
+
 let desktop;
 try {
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
@@ -812,7 +1263,30 @@ try {
   await checkMigration(page);
   const settingsOnly = process.argv.includes("--settings");
   const navigationOnly = process.argv.includes("--navigation");
-  if (!settingsOnly && !navigationOnly) {
+  const parityOnly = process.argv.includes("--parity");
+  const workspaceOnly = process.argv.includes("--workspace");
+  const inspectorOnly = process.argv.includes("--inspector");
+  const kanbanOnly = process.argv.includes("--kanban");
+  const dockOnly = process.argv.includes("--dock");
+  const polishOnly = process.argv.includes("--polish");
+  const targeted = parityOnly || workspaceOnly || inspectorOnly || kanbanOnly || dockOnly || polishOnly;
+  if (polishOnly) {
+    await checkDesktopPolish(page);
+  } else if (dockOnly) {
+    await checkDockAndLaunch(page, endpoint);
+  } else if (kanbanOnly) {
+    await checkKanban(page);
+  } else if (inspectorOnly) {
+    await checkInspector(page);
+  } else if (workspaceOnly) {
+    await checkWorkspaceParity(page);
+  } else if (parityOnly) {
+    await checkNewChat(page);
+    await checkReportedIssues(page);
+    await checkWorkspaceParity(page);
+    await checkInspector(page);
+    await checkKanban(page);
+  } else if (!settingsOnly && !navigationOnly) {
     await checkNewChat(page);
     await checkTools(page);
     await checkSidebar(page);
@@ -825,8 +1299,8 @@ try {
   }
   config.models = [{ title: "Test model", apiKey: "", apiUrl: "", model: "mock:storyboard" }];
   settings.preferences = true;
-  if (!navigationOnly) await checkSettings(page, settings, shot, settingsOnly ? "Launch checklist" : "Release prep", () => config);
-  if (!settingsOnly) await checkNavigation(page, desktop, endpoint);
+  if (!navigationOnly && !targeted) await checkSettings(page, settings, shot, settingsOnly ? "Launch checklist" : "Release prep", () => config);
+  if (!settingsOnly && !targeted) await checkNavigation(page, desktop, endpoint);
   assert.deepEqual(errors, []);
 } catch (error) {
   const last = desktop?.windows().at(-1);

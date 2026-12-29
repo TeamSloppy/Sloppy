@@ -1,14 +1,13 @@
-import { BrowserWindow, WebContentsView, dialog, ipcMain, session } from "electron";
+import { BrowserWindow, dialog, ipcMain } from "electron";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import { destination, website } from "./address.mjs";
+import { browserProfile, createWebsiteView } from "./web-view.mjs";
 
 // The local toolbar owns the IPC bridge. Websites run in separate sandboxed
 // views with no preload, no Sloppy protocol handler and no Core storage.
 export function createBrowserController({ origin, options, onWork, onDraft, canOpen, connected, searchEngine }) {
-  const profile = session.fromPartition("persist:sloppy-web-profile");
-  profile.setPermissionCheckHandler(() => false);
-  profile.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+  const profile = browserProfile();
   const tabs = new Map();
   const downloads = [];
   let window;
@@ -66,22 +65,11 @@ export function createBrowserController({ origin, options, onWork, onDraft, canO
   }
 
   function createTab() {
-    const view = new WebContentsView({
-      webPreferences: { session: profile, sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false }
-    });
+    const view = createWebsiteView(profile, (url) => navigate(url, true));
     const tab = { id: randomUUID(), view, error: "" };
     tabs.set(tab.id, tab);
     window.contentView.addChildView(view);
     const contents = view.webContents;
-    contents.setWindowOpenHandler(({ url }) => {
-      if (website(url)) navigate(url, true);
-      return { action: "deny" };
-    });
-    for (const event of ["will-navigate", "will-redirect"]) {
-      contents.on(event, (event) => {
-        if (event.isMainFrame && !website(event.url)) event.preventDefault();
-      });
-    }
     for (const event of ["did-navigate", "did-navigate-in-page", "page-title-updated", "did-start-loading", "did-stop-loading"]) {
       contents.on(event, publish);
     }

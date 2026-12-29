@@ -2,7 +2,7 @@ import React from "react";
 import { TASK_STAGES } from "../../features/actors/teamRoles";
 import { taskResponsibility } from "../../features/actors/projectTeamDefaults";
 
-export function TaskResponsibilitySummary({ task, actors, teams, agentDirectory = {}, expanded = false }) {
+export function TaskResponsibilitySummary({ task, actors, teams, agentDirectory = {}, expanded = false, showHeading = true }) {
   const { role, actorId } = taskResponsibility(task);
   const name = (id) => actors.find((actor) => actor.id === id)?.displayName || id || "Unassigned";
   const team = teams.find((item) => item.id === task.teamId);
@@ -13,7 +13,7 @@ export function TaskResponsibilitySummary({ task, actors, teams, agentDirectory 
     {team && <small>{team.name}</small>}
   </div>;
   return <section className="task-responsibility-summary" aria-label="Task responsibilities">
-    <div className="team-board-heading"><strong>{task.id} · Stage responsibilities</strong><span>{team?.name}</span></div>
+    {showHeading && <div className="team-board-heading"><strong>{task.id} · Stage responsibilities</strong><span>{team?.name}</span></div>}
     <div className="task-stage-grid">{TASK_STAGES.map((stage, index) => <div key={stage.id}
       className={`task-responsibility-step${task.activeStage && task.status !== "done" && role === stage.id ? " active" : ""}`}>
       <small>0{index + 1} · {stage.title}</small>

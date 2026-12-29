@@ -7006,11 +7006,11 @@ body.task-side-view-resizing {
 }
 
 @media (max-width: 980px) {
-  .project-tab-layout--with-task-side-view {
+  .project-tab-layout--with-task-side-view:not(.desktop-kanban-layout) {
     flex-direction: column;
   }
 
-  .task-side-view {
+  .task-side-view:not(.task-side-view--desktop) {
     position: fixed;
     inset: 0;
     width: 100% !important;
@@ -7023,7 +7023,7 @@ body.task-side-view-resizing {
     min-height: 0;
   }
 
-  .task-side-view-resize-handle {
+  .task-side-view:not(.task-side-view--desktop) .task-side-view-resize-handle {
     display: none;
   }
 }

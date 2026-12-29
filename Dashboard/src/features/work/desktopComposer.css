@@ -1,11 +1,70 @@
 :root[data-electron-client][data-theme] .work-shell .agent-chat-thread {
   background: var(--bg);
   padding: 4px 10px 12px;
+  --desktop-transcript-width: 880px;
 }
+:root[data-electron-client][data-theme] .work-shell .agent-chat-events:not(.agent-chat-events--empty) {
+  grid-template-columns: minmax(0, var(--desktop-transcript-width, 880px));
+  justify-content: center;
+  gap: 16px;
+  padding: 12px 4px 16px;
+}
+:root[data-electron-client][data-theme] .work-shell .agent-chat-events .agent-chat-message:is(.assistant, .system) { width: 100%; max-width: 100%; }
+:root[data-electron-client][data-theme] .work-shell .agent-chat-events .agent-chat-message.user {
+  width: fit-content; max-width: min(100%, 680px); background: var(--surface-2); border: 1px solid var(--line); border-radius: 15px;
+}
+:root[data-electron-client][data-theme] .work-shell .agent-chat-message .markdown-body { font: 400 14px/1.53 var(--font-ui); color: var(--text); }
+:root[data-electron-client][data-theme] .work-shell .agent-chat-message .markdown-body :is(h1,h2,h3,h4,h5,h6) {
+  text-transform: none; color: var(--text); border: 0; padding-bottom: 0;
+}
+:root[data-electron-client][data-theme] .work-shell .agent-chat-message .markdown-body pre { border-color: var(--line); border-radius: 9px; box-shadow: none; }
+:root[data-electron-client][data-theme] .work-shell .agent-chat-message .markdown-body pre > div { background: transparent !important; }
+:root[data-electron-client][data-theme] .work-shell .agent-chat-tech-group { border: 0; background: transparent; padding: 0; }
+:root[data-electron-client][data-theme] .work-shell .agent-chat-tech-trigger {
+  border: 0; background: transparent; color: var(--muted); font: 12px/1.35 var(--font-ui); box-shadow: none;
+}
+:root[data-electron-client][data-theme] .work-shell .agent-chat-approval-card {
+  border: 0; padding: 0; background: transparent; color: var(--muted); font: 12px/1.35 var(--font-ui);
+}
+:root[data-electron-client][data-theme] .work-shell .agent-chat-approval-card p { color: var(--muted); }
+:root[data-electron-client][data-theme] .work-shell .agent-chat-message-actions button { background: transparent; border: 0; color: var(--muted); }
+.desktop-transcript-timestamp { text-align: center; padding: 8px 0; font: 11px/1.4 var(--font-ui); color: var(--muted); }
 :root[data-electron-client][data-theme] .work-shell .agent-chat-compose-sticky-wrap {
-  width: min(100%, 880px);
+  width: min(100%, var(--desktop-transcript-width, 880px));
   margin: 0 auto;
 }
+:root[data-electron-client][data-theme] .work-shell .agent-chat-compose-shell :is(.agent-chat-task-dropdown, .session-mention-dropdown) {
+  position: static;
+  display: block;
+  max-height: min(320px, 42vh);
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: 16px;
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.2 var(--font-ui);
+}
+:root[data-electron-client][data-theme] .work-shell .agent-chat-compose-shell :is(.agent-chat-task-dropdown-item, .session-mention-option) {
+  display: flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: 9px;
+  width: 100%; min-width: 0; min-height: 38px; padding: 6px 12px;
+  border: 0; border-radius: 9px; background: transparent; color: var(--text); font: inherit; text-align: left; text-transform: none;
+}
+:root[data-electron-client][data-theme] .work-shell .agent-chat-compose-shell :is(.agent-chat-task-dropdown-item, .session-mention-option):is(:hover, .active) {
+  background: var(--surface-3);
+}
+.desktop-suggestion-label { display: grid; min-width: 0; }
+.desktop-suggestion-label :is(strong, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.desktop-suggestion-label strong { font-weight: 500; }
+:root[data-electron-client] .agent-chat-compose-shell :is(.session-mention-group, .session-mention-option small, .desktop-suggestion-label small, .desktop-suggestion-icon) { color: var(--muted); }
+:root[data-electron-client] .agent-chat-compose-shell .session-mention-group { padding: 6px 12px 3px; font-size: 11px; }
+:root[data-electron-client] .agent-chat-compose-shell .desktop-suggestion-icon { flex: 0 0 18px; font-size: 17px; }
+:root[data-electron-client] .agent-chat-compose-shell .session-mention-dropdown > p { padding: 5px 12px; color: var(--muted); }
+:root[data-electron-client] .agent-chat-task-preview { max-height: min(230px, calc(100dvh - 24px)); overflow: hidden; overflow-wrap: anywhere; border-radius: 12px; background: var(--surface-2); border-color: var(--line-strong); }
+:root[data-electron-client] .agent-chat-task-preview-description { display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; color: var(--muted); }
 :root[data-electron-client][data-theme] .work-shell .agent-chat-compose {
   display: grid;
   grid-template-columns: 42px minmax(0, 1fr) auto 42px;
@@ -85,6 +144,104 @@
 }
 .desktop-composer-server .material-symbols-rounded { font-size: 15px; }
 .desktop-composer-server span:nth-child(2) { max-width: 14ch; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+:root[data-electron-client] .work-shell .work-composer-model { flex: 0 1 auto; max-width: min(250px, 100%); }
+:root[data-electron-client][data-theme] .work-shell .desktop-model-trigger {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  min-height: 30px;
+  padding: 3px 6px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font: 550 14px var(--font-ui);
+  white-space: nowrap;
+}
+.desktop-model-trigger > span:first-child, .desktop-model-effort-header button > span:last-child,
+.desktop-model-list button > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.desktop-model-trigger small { color: var(--muted); font: 500 12px var(--font-ui); }
+.desktop-model-trigger .material-symbols-rounded, .desktop-model-popover .material-symbols-rounded { flex-shrink: 0; font-size: 16px; }
+.desktop-model-popover {
+  position: fixed;
+  z-index: 420;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line-strong);
+  border-radius: 20px;
+  background: var(--surface-2);
+  color: var(--text);
+  box-shadow: 0 8px 24px #0005;
+  font: 14px/1.35 var(--font-ui);
+}
+.desktop-model-popover::after {
+  position: absolute;
+  bottom: -7px;
+  left: calc(var(--model-pointer) - 7px);
+  width: 13px;
+  height: 13px;
+  content: "";
+  transform: rotate(45deg);
+  background: inherit;
+  border-right: 1px solid var(--line-strong);
+  border-bottom: 1px solid var(--line-strong);
+  border-bottom-right-radius: 3px;
+}
+:root[data-electron-client][data-theme] .desktop-model-popover button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  box-shadow: none;
+  font: inherit;
+  letter-spacing: normal;
+  text-transform: none;
+}
+:root[data-electron-client][data-theme] :is(.desktop-model-popover button, .work-shell .desktop-model-trigger):enabled:hover { background: var(--surface-3); }
+:root[data-electron-client][data-theme] .desktop-model-popover button:disabled { opacity: .4; }
+.desktop-model-popover.effort { padding: 13px 15px; gap: 12px; --effort-color: var(--accent); }
+.desktop-model-popover[data-effort="default"] { --effort-color: #7784a3; }
+.desktop-model-popover[data-effort="low"] { --effort-color: #579cf0; }
+.desktop-model-popover[data-effort="high"], .desktop-model-popover[data-effort="xhigh"], .desktop-model-popover[data-effort="max"] { --effort-color: var(--warn); }
+.desktop-model-effort-header { display: grid; grid-template-columns: 28px minmax(0, 1fr) 28px; align-items: center; }
+.desktop-model-effort-header button:first-child { grid-column: 2; flex-direction: column; min-width: 0; }
+.desktop-model-effort-header strong { display: inline-flex; align-items: center; font-size: 18px; color: var(--effort-color); }
+.desktop-model-effort-header button > span:last-child { max-width: 100%; color: var(--muted); }
+.desktop-model-effort-scale {
+  position: relative;
+  height: 36px;
+  border: 1px solid var(--line-strong);
+  border-radius: 20px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+.desktop-model-effort-scale::before { content: ""; position: absolute; inset: 0 auto 0 0; width: min(100%, var(--effort-fill)); border-radius: inherit; background: var(--effort-color); }
+.desktop-model-effort-scale:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.desktop-effort-dots { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(var(--effort-count), 1fr); place-items: center; }
+.desktop-effort-dots span { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
+.desktop-effort-dots span[data-selected="true"] { width: 24px; height: 24px; background: #fff; box-shadow: 0 1px 5px #0004; }
+.desktop-model-effort-scale input { position: absolute; inset: 0 0 0 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; margin: 0; }
+.desktop-model-effort-scale input::-webkit-slider-thumb { width: calc(100% / var(--effort-count)); }
+.desktop-model-agent { display: flex; align-items: center; gap: 8px; padding-top: 9px; border-top: 1px solid var(--line); color: var(--muted); }
+.desktop-model-agent .work-picker { flex: 1; min-width: 0; }
+.desktop-model-agent .work-picker label { position: absolute; clip-path: inset(50%); }
+.desktop-model-agent .work-picker-field .actor-team-search { width: 100%; background: transparent; border: 0; color: var(--text); }
+.desktop-model-agent .actor-team-dropdown { top: auto; bottom: calc(100% + 4px); }
+.desktop-model-popover.models > :is(header, footer, label) { display: flex; align-items: center; gap: 8px; padding: 8px 12px; }
+.desktop-model-popover.models header { font-size: 17px; }
+.desktop-model-popover.models footer { justify-content: space-between; border-top: 1px solid var(--line); font-size: 12px; }
+.desktop-model-popover .desktop-model-search { border-bottom: 1px solid var(--line); color: var(--muted); }
+:root[data-electron-client][data-theme] .desktop-model-search input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--text); font: inherit; }
+.desktop-model-list { overflow: auto; min-height: 42px; max-height: 380px; padding: 5px 8px; }
+.desktop-model-list h3 { margin: 7px 7px 4px; color: var(--muted); font: 600 12px var(--font-ui); }
+:root[data-electron-client][data-theme] .desktop-model-list button { width: 100%; min-height: 35px; justify-content: space-between; text-align: left; }
+:root[data-electron-client][data-theme] .desktop-model-list button[aria-pressed="true"] { background: var(--surface-3); }
+.desktop-model-feedback { font-size: 12px; color: var(--muted); padding: 9px 14px; }
 :root[data-electron-client][data-theme] .work-shell .work-composer-model-input {
   text-align: right;
   font: 500 12px var(--font-ui);
@@ -139,16 +296,25 @@
 }
 :root[data-electron-client] .work-shell .agent-chat-compose-sticky-wrap { padding-top: 0; }
 
-.desktop-chat-context > section {
-  border-radius: 10px;
-  border: 1px solid var(--line);
-  padding: 11px 12px;
-  margin-bottom: 8px;
-  min-width: 0;
+.desktop-inspector-context, .desktop-context-ring { --context-color: var(--muted); }
+.desktop-inspector-context[data-tone="warning"], .desktop-context-ring[data-tone="warning"] { --context-color: #e4b56c; }
+.desktop-inspector-context[data-tone="critical"], .desktop-context-ring[data-tone="critical"] { --context-color: #ff646d; }
+.desktop-inspector-context { display: grid; gap: 8px; }
+.desktop-context-percent { color: var(--muted); font: 12px/1.35 var(--font-ui); font-variant-numeric: tabular-nums; }
+.desktop-inspector-context .desktop-context-progress {
+  appearance: none; display: block; width: 100%; height: 8px; border: 0; border-radius: 999px; overflow: hidden;
+  color: var(--context-color); background: color-mix(in srgb, var(--muted) 14%, transparent);
 }
-.desktop-chat-context progress { width: 100%; accent-color: var(--text); height: 7px; }
-.desktop-chat-context p.desktop-context-unknown { font-size: 11px; color: var(--muted); }
-.desktop-chat-sources > header { display: flex; align-items: center; justify-content: space-between; }
+.desktop-context-progress::-webkit-progress-bar { background: transparent; border: 0; }
+.desktop-context-progress::-webkit-progress-value { background: var(--context-color); border-radius: 999px; }
+.desktop-work-inspector .desktop-context-detail { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.desktop-context-ring { display: grid; place-items: center; width: 17px; height: 17px; flex: 0 0 17px; color: var(--context-color); }
+.desktop-context-ring[data-tone] {
+  border-radius: 50%; background: conic-gradient(var(--context-color) var(--context-fill), var(--surface-3) 0);
+}
+.desktop-context-ring[data-tone]::after { content: ""; width: 11px; height: 11px; border-radius: 50%; background: var(--bg); }
+.desktop-context-ring .material-symbols-rounded { font-size: 16px; }
+.desktop-chat-sources > header { min-height: 20px; }
 .desktop-chat-sources > header h2 { margin: 0; }
 .desktop-chat-sources .desktop-work-tools-menu { left: auto; right: 0; }
 :root[data-electron-client][data-theme] .desktop-chat-sources :is(button,summary) {
@@ -170,9 +336,6 @@
 .desktop-chat-sources dialog::backdrop { background: rgb(0 0 0 / 45%); }
 .desktop-chat-sources dialog h2 { color: var(--text); font-size: 17px; }
 .desktop-chat-sources dialog button { width: 100%; margin-top: 6px; }
-@media (max-width: 1100px) {
-  .desktop-chat-context { display: none; }
-}
 .desktop-tool-tabs {
   display: flex;
   flex: 1;
@@ -233,6 +396,6 @@
   font: 13px var(--font-ui); color: var(--text); background: transparent; padding: 8px; border-radius: 7px;
 }
 :root[data-electron-client][data-theme] .desktop-work-tools-menu button:hover { background: #383838; }
-:root[data-electron-client] .desktop-side-chat .desktop-composer-server { display: none; }
+:root[data-electron-client] .desktop-side-chat .composer-machine-picker { display: none; }
 :root[data-electron-client] .work-context .work-panel-content { scrollbar-width: thin; }
 :root[data-electron-client] .work-context .desktop-kanban-filters .actor-team-search-wrap { max-width: 100%; }

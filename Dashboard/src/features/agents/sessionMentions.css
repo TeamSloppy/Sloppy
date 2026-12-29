@@ -26,6 +26,7 @@
 }
 .session-mention-option span, .session-mention-option small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .session-mention-option small { margin-top: 3px; color: #6d7066; }
+.session-mention-label { display: grid; min-width: 0; }
 .session-mention-option.active, .session-mention-option:hover { background: #c8e2ae; }
 .session-mention-option:focus-visible { outline: 2px solid #20261e; outline-offset: -2px; }
 

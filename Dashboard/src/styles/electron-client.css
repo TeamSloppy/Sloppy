@@ -1,8 +1,11 @@
 @import "../features/onboarding/desktopOnboarding.css";
 @import "../features/desktop/desktopProjects.css";
+@import "../features/desktop/desktopKanban.css";
 @import "../features/desktop/desktopAgents.css";
 @import "../features/desktop/desktopSettings.css";
 @import "../features/desktop/desktopUtilities.css";
+@import "../features/work/desktopDock.css";
+@import "../features/desktop/desktopSurfaces.css";
 
 /* The Electron client follows ClientNative's charcoal desktop surfaces. */
 :root[data-electron-client][data-theme="minimal"] {
@@ -80,16 +83,15 @@
 .desktop-work-shell.work-chats-hidden {
   --desktop-context-width: clamp(225px, 21.7vw, 300px);
   --work-panel-size: 0px;
-  grid-template: "header header header" 49px "center context inspector" minmax(0, 1fr) /
-    minmax(0, 1fr) var(--work-panel-size) var(--desktop-context-width);
+  grid-template: "header header header" 49px "center inspector context" minmax(0, 1fr) /
+    minmax(0, 1fr) var(--desktop-context-width) var(--work-panel-size);
 }
-.desktop-work-shell.work-has-panel { --work-panel-size: min(var(--work-panel-width), 40vw); }
+.desktop-work-shell.work-has-panel { --work-panel-size: min(var(--work-panel-width), 43vw); }
 .desktop-work-shell.work-panel-expanded {
-  grid-template: "header header" 49px "context inspector" minmax(0, 1fr) /
-    minmax(0, 1fr) var(--desktop-context-width);
+  grid-template: "header header" 49px "inspector context" minmax(0, 1fr) /
+    var(--desktop-context-width) minmax(0, 1fr);
 }
 .desktop-work-shell.work-panel-expanded .work-center { display: none; }
-.desktop-work-shell.work-panel-expanded .work-context { position: relative; inset: auto; grid-area: context; }
 .desktop-work-header {
   justify-content: center;
   padding: 0 44px;
@@ -198,17 +200,35 @@
 .desktop-work-empty-notice { color: var(--muted); font-size: 12px; margin: 12px 0 0; }
 .desktop-work-inspector {
   grid-area: inspector;
+  display: flex;
+  flex-direction: column;
+  position: relative;
   min-width: 0;
+  min-height: 0;
   align-self: stretch;
   padding: 0 10px;
   color: var(--muted);
 }
-.desktop-work-inspector > header { display: flex; align-items: center; justify-content: space-between; gap: 4px; margin-bottom: 7px; font-size: 11px; }
-.desktop-work-inspector > section { margin-bottom: 8px; border: 1px solid var(--line); border-radius: 10px; padding: 11px 12px; }
-.desktop-work-inspector h2 { margin: 0 0 5px; font: 550 12px/1.4 var(--font-ui); color: var(--muted); }
-.desktop-work-inspector p { display: flex; gap: 6px; align-items: center; min-width: 0; overflow-wrap: anywhere; margin: 0; font-size: 12px; color: var(--text); }
-.desktop-work-inspector p + p { margin-top: 5px; }
-.desktop-work-inspector p .material-symbols-rounded { font-size: 15px; color: var(--muted); }
+.desktop-work-inspector > header { display: flex; align-items: center; justify-content: space-between; gap: 4px; margin-bottom: 7px; font-size: 11px; flex: none; }
+.desktop-work-inspector-body { min-height: 0; min-width: 0; overflow: auto; scrollbar-width: thin; padding-bottom: 15px; }
+:root[data-electron-client][data-theme] .desktop-work-inspector .desktop-inspector-toggle { display: none; }
+.desktop-inspector-card, .desktop-chat-context > section {
+  margin: 0 0 8px;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px;
+  background: var(--bg);
+}
+.desktop-inspector-card-header { display: flex; align-items: center; justify-content: space-between; gap: 6px; color: var(--muted); }
+.desktop-work-inspector h2 { margin: 0; font: 550 13px/1.4 var(--font-ui); color: var(--muted); }
+.desktop-work-inspector p { min-width: 0; overflow-wrap: anywhere; margin: 0; font: 12px/1.4 var(--font-ui); color: var(--text); }
+.desktop-inspector-environment { display: grid; gap: 8px; }
+.desktop-inspector-environment-row { display: grid; align-items: start; grid-template-columns: 17px minmax(0, 1fr); gap: 7px; }
+.desktop-inspector-environment-row > .material-symbols-rounded { font-size: 16px; color: var(--muted); }
+.desktop-inspector-environment-row :is(p, small) { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.desktop-inspector-environment-row small { margin-top: 2px; color: var(--muted); font: 11px/1.35 var(--font-ui); }
+.desktop-inspector-environment-row .desktop-inspector-path { direction: rtl; text-align: left; }
 .desktop-work-tools { position: relative; z-index: 20; }
 .desktop-work-tools summary { display: flex; align-items: center; padding: 4px; gap: 4px; cursor: pointer; list-style: none; }
 .desktop-work-tools summary::-webkit-details-marker { display: none; }
@@ -246,7 +266,26 @@
 @media (max-width: 1100px) {
   .desktop-work-shell, .desktop-work-shell.work-chats-hidden { --desktop-context-width: 42px; }
   .desktop-work-inspector { padding: 0 5px; }
-  .desktop-work-inspector > section,
+  .desktop-work-shell > .desktop-work-inspector > header { flex-direction: column; }
+  .desktop-work-inspector-body { display: none; }
+  .desktop-work-inspector-body[data-compact-open="true"] {
+    display: block;
+    position: absolute;
+    z-index: 31;
+    inset: 0 100% 0 auto;
+    max-height: calc(100dvh - 60px);
+    width: min(295px, calc(100vw - 56px));
+    padding: 8px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--bg);
+    box-shadow: 0 6px 18px #0005;
+  }
+  :root[data-electron-client][data-theme] .desktop-work-inspector .desktop-inspector-toggle {
+    display: grid; place-items: center; width: 30px; height: 28px; padding: 0; cursor: pointer;
+    border: 0; border-radius: 7px; color: var(--muted); background: transparent; box-shadow: none;
+  }
+  .desktop-inspector-toggle[aria-expanded="true"] .material-symbols-rounded { color: var(--text); }
   .desktop-work-inspector > header > span,
   .desktop-work-tools summary span:not(.material-symbols-rounded),
   .desktop-work-tools summary .material-symbols-rounded:last-child { display: none; }
@@ -418,23 +457,19 @@
   min-height: 23px; width: 100%; padding: 3px 0; border: 0; color: var(--muted);
   font: 500 12px/1.35 var(--font-ui); box-shadow: none; cursor: pointer; text-transform: none; letter-spacing: normal;
 }
-.desktop-work-inspector .desktop-project-terminal { margin-top: 5px; }
-.desktop-work-inspector .desktop-project-changes summary::after { content: "⌄"; font-size: 15px; margin-left: auto; }
-.desktop-work-inspector .desktop-project-changes details[open] summary::after { transform: rotate(180deg); }
+.desktop-work-inspector .desktop-project-terminal { margin: 0; }
+.desktop-project-changes summary > :last-child { margin-left: auto; }
+.desktop-project-changes details[open] summary > :last-child { transform: rotate(180deg); }
+.desktop-project-changes-body { padding-top: 6px; }
 .desktop-work-inspector :is(.desktop-project-terminal,.desktop-project-fallback button,.desktop-project-changes summary) .material-symbols-rounded { font-size: 15px; }
 .desktop-work-inspector :is(.desktop-project-terminal,.desktop-project-fallback button,.desktop-project-changes button):enabled:hover { text-decoration: underline; }
 .desktop-page-toolbar { grid-area: toolbar; display: flex; align-items: center; }
 .desktop-page-content { grid-area: page; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: auto; scrollbar-width: thin; }
 .desktop-workspace-layout > .desktop-work-inspector {
   grid-area: context;
-  display: block;
   position: relative;
   min-height: 0;
-  overflow-y: auto;
-  scrollbar-width: thin;
 }
-.desktop-workspace-layout .desktop-work-inspector > header > span,
-.desktop-workspace-layout .desktop-work-inspector > section { display: block; }
 
 .desktop-project-sections {
   display: grid;
@@ -749,10 +784,10 @@
 
 @media (max-width: 1000px) {
   .desktop-workspace-layout { grid-template: "toolbar" 49px "context" auto "page" minmax(0, 1fr) / minmax(0, 1fr); }
-  .desktop-workspace-layout > .desktop-work-inspector { position: static; overflow: visible; }
+  .desktop-workspace-layout > .desktop-work-inspector { overflow: visible; }
+  .desktop-workspace-layout > .desktop-work-inspector .desktop-work-inspector-body[data-compact-open="true"] { inset: 100% 5px auto auto; }
   .desktop-workspace-layout > .desktop-work-inspector > header { justify-content: flex-end; }
   .desktop-workspace-layout > .desktop-work-inspector > header > span { display: none; }
-  .desktop-workspace-layout > .desktop-work-inspector > section { display: none; }
   .desktop-workspace-layout > .desktop-work-inspector > header { margin: 0 0 4px; min-height: 20px; }
   .desktop-project-sections { display: flex; align-items: center; flex-wrap: wrap; }
   .desktop-project-sections h2 { margin-right: auto; }

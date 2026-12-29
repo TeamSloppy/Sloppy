@@ -1289,10 +1289,10 @@ export function ProjectsView({
   }, [selectedProject, selectedTab, routeProjectTaskReference]);
 
   const resolvedSideTask = useMemo(() => {
-    if (!selectedProject || selectedTab !== "tasks" || selectedTask || !sideTask) {
+    if (!selectedProject || selectedTab !== "tasks" || selectedTask || sideTask?.projectId !== selectedProject.id) {
       return null;
     }
-    return resolveTaskByReference(selectedProject.id, selectedProject.tasks, String(sideTask.id || "").trim()) || sideTask;
+    return resolveTaskByReference(selectedProject.id, selectedProject.tasks, String(sideTask.task.id || "").trim()) || sideTask.task;
   }, [selectedProject, selectedTab, selectedTask, sideTask]);
 
   const reviewTask = useMemo(() => {
@@ -1659,20 +1659,16 @@ export function ProjectsView({
     if (!selectedProject || !task) {
       return;
     }
-    if (desktop) {
-      openTaskDetails(task);
-      return;
-    }
     const taskReference = String(task.id || "").trim();
-    const currentSideTaskReference = String(resolvedSideTask?.id || sideTask?.id || "").trim();
+    const currentSideTaskReference = String(resolvedSideTask?.id || "").trim();
     if (currentSideTaskReference && currentSideTaskReference === taskReference) {
-      closeTaskSideView();
+      if (!desktop) closeTaskSideView();
       return;
     }
     if (routeProjectTaskReference) {
       onRouteProjectChange(selectedProject.id, "tasks", null);
     }
-    setSideTask(task);
+    setSideTask({ projectId: selectedProject.id, task });
     openEditTaskModal(task);
   }
 
@@ -1988,9 +1984,10 @@ export function ProjectsView({
       return;
     }
     replaceProjectInState(updated);
+    setSideTask((current) => current?.projectId === selectedProject.id && String(current.task.id || "").trim() === deletedTaskId
+      ? null : current);
     if (selectedTask && String(selectedTask.id || "").trim() === deletedTaskId) {
       onRouteProjectChange(selectedProject.id, "tasks", null);
-      setSideTask(null);
       setIsTaskDetailFullscreen(false);
     }
     closeEditTaskModal();

@@ -538,7 +538,7 @@ export function UIEditor({ draftConfig, mutateDraft }: UIEditorProps) {
             <span style={{ fontSize: "0.85rem", color: "var(--muted)", display: "block", marginBottom: "8px" }}>
               Failure Policy
             </span>
-            <div className="review-approval-options">
+            <div className="review-approval-options pre-tools-failure-options" role="group" aria-label="Failure Policy">
               {[
                 { id: "block", label: "Block on failure" },
                 { id: "allow", label: "Allow on failure" }
@@ -547,6 +547,7 @@ export function UIEditor({ draftConfig, mutateDraft }: UIEditorProps) {
                   key={option.id}
                   type="button"
                   className={`review-approval-option ${preToolsFailurePolicy === option.id ? "active" : ""}`}
+                  aria-pressed={preToolsFailurePolicy === option.id}
                   onClick={() => {
                     mutateDraft((draft) => {
                       if (!draft.toolHooks) draft.toolHooks = {};

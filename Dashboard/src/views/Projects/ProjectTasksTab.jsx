@@ -5,7 +5,7 @@ import { hasTaskFilter, taskFilterStorageKey, taskMatchesFilter } from "../../fe
 import { TaskResponsibilitySummary } from "./TaskResponsibilitySummary";
 import { TeamBoardPanel } from "./TeamBoardPanel";
 import { TASK_STAGES, memberRoles } from "../../features/actors/teamRoles";
-import React, { useState, useRef, useEffect, useCallback, useMemo } from "react";
+import React, { useState, useRef, useEffect, useCallback, useMemo, useId } from "react";
 import {
     TASK_STATUSES,
     TASK_PRIORITIES,
@@ -358,6 +358,11 @@ function ProjectTasksBoard({
     const [contextMenu, setContextMenu] = useState(null);
     const [bulkBusy, setBulkBusy] = useState(false);
     const [sideViewWidthPercent, setSideViewWidthPercent] = useState(readTaskSideViewWidthPercent);
+    const sidePanelId = useId();
+    const sidePanel = useRef(null);
+    const sidePanelTrigger = useRef(null);
+    const focusSidePanel = useRef(false);
+    const resizeOrigin = useRef(null);
     const [isResizingSideView, setIsResizingSideView] = useState(false);
 
     useEffect(() => {
@@ -492,6 +497,31 @@ function ProjectTasksBoard({
     const swarmGroups = buildSwarmGroups(filteredActiveTasks);
     const selectedTaskId = (selectedTask || sideTask) ? String((selectedTask || sideTask).id || "").trim() : "";
     const hasTaskFilters = hasTaskFilter(boardFilters.state.filter);
+    const sidePanelWidth = clampTaskSideViewWidthPercent(sideViewWidthPercent);
+
+    useEffect(() => {
+        if (sideTask && focusSidePanel.current) {
+            focusSidePanel.current = false;
+            sidePanel.current?.focus({ preventScroll: true });
+        }
+    }, [sideTask]);
+
+    function showTaskPanel(task, trigger, keyboard) {
+        if (desktop) {
+            sidePanelTrigger.current = trigger;
+            if (keyboard && selectedTaskId === String(task.id || "").trim()) {
+                sidePanel.current?.focus({ preventScroll: true });
+                return;
+            }
+            focusSidePanel.current = keyboard;
+        }
+        openTaskSideView(task);
+    }
+
+    function dismissTaskPanel() {
+        closeTaskSideView();
+        if (desktop) sidePanelTrigger.current?.focus({ preventScroll: true });
+    }
 
     useEffect(() => {
         if (!isResizingSideView) {
@@ -499,19 +529,24 @@ function ProjectTasksBoard({
         }
         function updateWidth(event) {
             const width = window.innerWidth || document.documentElement.clientWidth || 1;
-            const nextPercent = clampTaskSideViewWidthPercent(((width - event.clientX) / width) * 100);
+            const origin = resizeOrigin.current;
+            const nextWidth = origin ? origin.width + origin.x - event.clientX : width - event.clientX;
+            const nextPercent = clampTaskSideViewWidthPercent(nextWidth / width * 100);
             setSideViewWidthPercent(nextPercent);
         }
         function stopResize() {
+            resizeOrigin.current = null;
             setIsResizingSideView(false);
         }
         document.body.classList.add("task-side-view-resizing");
         window.addEventListener("pointermove", updateWidth);
         window.addEventListener("pointerup", stopResize);
+        window.addEventListener("pointercancel", stopResize);
         return () => {
             document.body.classList.remove("task-side-view-resizing");
             window.removeEventListener("pointermove", updateWidth);
             window.removeEventListener("pointerup", stopResize);
+            window.removeEventListener("pointercancel", stopResize);
         };
     }, [isResizingSideView]);
 
@@ -708,7 +743,7 @@ function ProjectTasksBoard({
     };
 
     return (
-        <section className={`project-tab-layout project-tab-layout--tasks${sideTask ? " project-tab-layout--with-task-side-view" : ""}`}>
+        <section className={`project-tab-layout project-tab-layout--tasks${desktop ? " desktop-kanban-layout" : ""}${sideTask ? " project-tab-layout--with-task-side-view" : ""}`}>
             <section className={`project-pane project-kanban-pane project-team-kanban${compactCards ? " project-team-kanban--compact" : ""}`}>
                 {desktop && <DesktopKanbanFilters filters={boardFilters} tasks={activeTasks} actors={createModalActors} teams={createModalTeams}
                     expanded={boardOptions} onToggle={() => setBoardOptions(!boardOptions)}
@@ -861,8 +896,8 @@ function ProjectTasksBoard({
                                 }}
                             >
                                 <header className={`project-kanban-column-head project-kanban-column-head--${column.id}`}>
-                                    <span>{column.title}</span>
-                                    <strong>{tasks.length}</strong>
+                                    <span className="project-kanban-column-name">{desktop && <span className="desktop-kanban-status-dot" aria-hidden="true" />}{column.title}</span>
+                                    <strong className="project-kanban-column-count">{tasks.length}</strong>
                                     {stageRole && (!desktop || roleOwners.length > 0) && <small className="project-column-owners">{roleOwners.length ? roleOwners.map((actor) => actor.displayName).join(" · ") : `No ${stageRole} assigned`}</small>}
                                 </header>
                                 <div
@@ -925,6 +960,8 @@ function ProjectTasksBoard({
                                                             } ${selectedTaskIdSet.has(String(task.id || "").trim()) ? "project-kanban-task--multi-selected" : ""}`}
                                                         role="button"
                                                         tabIndex={0}
+                                                        aria-expanded={desktop && !selectionMode ? selectedTaskId === String(task.id || "").trim() : undefined}
+                                                        aria-controls={desktop && selectedTaskId === String(task.id || "").trim() ? sidePanelId : undefined}
                                                         draggable={!selectionMode}
                                                         onClick={(event) => {
                                                             if (event.shiftKey) {
@@ -938,17 +975,17 @@ function ProjectTasksBoard({
                                                                 toggleTaskSelection(task.id);
                                                                 return;
                                                             }
-                                                            openTaskSideView(task);
+                                                            showTaskPanel(task, event.currentTarget, false);
                                                         }}
                                                         onContextMenu={(event) => openTaskContextMenu(event, task)}
                                                         onKeyDown={(event) => {
-                                                            if (event.key === "Enter" || event.key === " ") {
+                                                            if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
                                                                 event.preventDefault();
                                                                 if (selectionMode) {
                                                                     toggleTaskSelection(task.id);
                                                                     return;
                                                                 }
-                                                                openTaskSideView(task);
+                                                                showTaskPanel(task, event.currentTarget, true);
                                                             }
                                                         }}
                                                         onDragStart={(event) => {
@@ -989,11 +1026,11 @@ function ProjectTasksBoard({
                                                                 ) : null}
                                                                 <span className="project-task-id">#{task.id}</span>
                                                             </span>
-                                                            <span className="project-task-card-open">
+                                                            <span className="project-task-card-open" aria-hidden={desktop || undefined}>
                                                                 <span className="material-symbols-rounded" aria-hidden="true">
-                                                                    open_in_new
+                                                                    {desktop ? "right_panel_open" : "open_in_new"}
                                                                 </span>
-                                                                Open
+                                                                {!desktop && "Open"}
                                                             </span>
                                                         </div>
                                                         <h5>{task.title}</h5>
@@ -1158,7 +1195,7 @@ function ProjectTasksBoard({
                     })}
                 </div>
 
-                {sideTask && <TaskResponsibilitySummary task={sideTask} actors={createModalActors} teams={createModalTeams} expanded />}
+                {!desktop && sideTask && <TaskResponsibilitySummary task={sideTask} actors={createModalActors} teams={createModalTeams} expanded />}
 
                 <TaskBulkContextMenu
                     menu={contextMenu}
@@ -1234,29 +1271,55 @@ function ProjectTasksBoard({
             </section>
             {sideTask ? (
                 <aside
-                    className="task-side-view"
-                    style={{ width: `${clampTaskSideViewWidthPercent(sideViewWidthPercent)}vw` }}
+                    ref={sidePanel}
+                    id={desktop ? sidePanelId : undefined}
+                    className={`task-side-view${desktop ? " task-side-view--desktop" : ""}`}
+                    style={desktop ? { "--task-panel-width": `${sidePanelWidth}vw` } : { width: `${sidePanelWidth}vw` }}
                     aria-label="Selected task details"
+                    tabIndex={desktop ? -1 : undefined}
+                    onKeyDown={(event) => {
+                        if (!desktop || event.key !== "Escape" || event.defaultPrevented ||
+                            event.target.closest("dialog, [role='listbox'], [role='menu']") ||
+                            event.currentTarget.querySelector("[aria-haspopup][aria-expanded='true']")) return;
+                        event.stopPropagation();
+                        dismissTaskPanel();
+                    }}
                 >
                     <div
                         className="task-side-view-resize-handle"
                         role="separator"
                         aria-orientation="vertical"
                         aria-label="Resize task details panel"
+                        aria-valuemin={desktop ? clampTaskSideViewWidthPercent(0) : undefined}
+                        aria-valuemax={desktop ? clampTaskSideViewWidthPercent(100) : undefined}
+                        aria-valuenow={desktop ? Math.round(sidePanelWidth) : undefined}
                         tabIndex={0}
                         onPointerDown={(event) => {
+                            if (desktop && event.button !== 0) return;
                             event.preventDefault();
+                            if (desktop && sidePanel.current) {
+                                resizeOrigin.current = { x: event.clientX, width: sidePanel.current.getBoundingClientRect().width };
+                            }
                             setIsResizingSideView(true);
+                        }}
+                        onKeyDown={(event) => {
+                            if (!desktop || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+                            event.preventDefault();
+                            const width = (sidePanel.current?.getBoundingClientRect().width || 0) / window.innerWidth * 100;
+                            const next = event.key === "Home" ? 0 : event.key === "End" ? 100 : width + (event.key === "ArrowLeft" ? 2 : -2);
+                            setSideViewWidthPercent(clampTaskSideViewWidthPercent(next));
                         }}
                     />
                     <TaskDetailView
+                        key={desktop ? sideTask.id : "side"}
+                        desktop={desktop}
                         project={project}
                         task={sideTask}
                         editDraft={editDraft}
                         updateEditDraft={updateEditDraft}
                         saveTaskEdit={saveTaskEdit}
                         revertTaskEdit={revertTaskEdit}
-                        closeTaskDetails={closeTaskSideView}
+                        closeTaskDetails={dismissTaskPanel}
                         updateDetailAssignee={updateDetailAssignee}
                         deleteTaskFromModal={deleteTaskFromModal}
                         openTaskDetails={openTaskSideView}

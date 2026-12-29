@@ -29,6 +29,8 @@ import { useUpdateCheck } from "./features/updates/useUpdateCheck";
 import { ArtifactsView } from "./features/artifacts/ArtifactsView";
 import { DesktopToolItems, WorkView, type DesktopWorkHandle } from "./features/work/WorkView";
 import { DesktopModePicker, DesktopWorkIcon, DesktopWorkInspector } from "./features/work/DesktopWorkChrome";
+import { DesktopLaunchControls } from "./features/work/DesktopLaunchControls";
+import type { WorkChat } from "./features/work/workState";
 import { DesktopAttention } from "./features/desktop/DesktopAttention";
 import { DesktopSites } from "./features/desktop/DesktopSites";
 import { DesktopToday } from "./features/desktop/DesktopToday";
@@ -92,6 +94,8 @@ function normalizeSidebarProject(project: AnyRecord): AnyRecord | null {
     name: String(project?.name || id).trim() || id,
     icon: String(project?.icon || "").trim() || null,
     repoPath: String(project?.repoPath || "").trim() || null,
+    directoryPaths: Array.isArray(project.directoryPaths)
+      ? project.directoryPaths.filter((path): path is string => typeof path === "string" && Boolean(path.trim())) : [],
     isFavorite: Boolean(project?.isFavorite),
     isArchived: Boolean(project?.isArchived)
   };
@@ -183,6 +187,10 @@ function DashboardShell({
     setSection("work");
   }), [setSection]);
   const desktopWork = useRef<DesktopWorkHandle>(null);
+  const [pageDockHost, setPageDockHost] = useState<HTMLDivElement | null>(null);
+  const [desktopDockOpen, setDesktopDockOpen] = useState(false);
+  const [launchChat, setLaunchChat] = useState<WorkChat | null>(null);
+  const [workProjectId, setWorkProjectId] = useState<string | null>(null);
   const [desktopProjectNavigationHost, setDesktopProjectNavigationHost] = useState<HTMLDivElement | null>(null);
   const [pageContextHost, setPageContextHost] = useState<HTMLDivElement | null>(null);
   const [inspectorHidden, setInspectorHidden] = useState(false);
@@ -202,6 +210,11 @@ function DashboardShell({
     return () => window.removeEventListener("keydown", open);
   }, []);
   const [sidebarCompact, setSidebarCompact] = useState(() => loadDashboardTheme() === "brutalist");
+  const [sidebarWidth, setSidebarWidth] = useState(() => {
+    if (!desktop) return 280;
+    const stored = Number(localStorage.getItem("sloppy.desktop.sidebarWidth"));
+    return stored >= 220 && stored <= 800 ? stored : 280;
+  });
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [sidebarProjects, setSidebarProjects] = useState<AnyRecord[]>([]);
   const showSidebarProjectChats = resolveDashboardFeatureFlags(window.__SLOPPY_CONFIG__).sidebarProjectChats;
@@ -590,6 +603,11 @@ function DashboardShell({
   const activeProjectRepoPath = activeProjectRecord
     ? String((activeProjectRecord as AnyRecord)?.repoPath || "").trim() || null
     : null;
+  const inspectorProjectId = activeProjectId || workProjectId;
+  const inspectorProject = activeProjectRecord || sidebarProjects.find((project) => project.id === inspectorProjectId);
+  const launch = desktop && <DesktopLaunchControls key={launchChat ? `${launchChat.agentId}:${launchChat.sessionId}` : "no-chat"}
+    chat={launchChat} onPrepare={() => desktopWork.current?.prepareLaunch()}
+    onPreview={(url) => desktopWork.current?.openBrowserTab(url)} />;
   const sidebarActiveItemId =
     sidebarItems.find((item) => item.id === route.section)?.id ?? (desktop ? "" : sidebarItems[0].id);
   const pageContent = isNotFound ? (
@@ -627,7 +645,8 @@ function DashboardShell({
       className={`layout ${route.section === "work" ? "layout-work" : ""}`}
       style={
         {
-          "--terminal-drawer-inset-left": desktop ? (sidebarCompact ? "56px" : "196px") : (sidebarCompact ? "76px" : "228px")
+          "--desktop-sidebar-width": `clamp(220px, ${sidebarWidth}px, min(800px, calc(100vw - 640px)))`,
+          "--terminal-drawer-inset-left": desktop ? (sidebarCompact ? "56px" : "calc(var(--desktop-sidebar-width) + 8px)") : (sidebarCompact ? "76px" : "228px")
         } as React.CSSProperties
       }
     >
@@ -636,6 +655,10 @@ function DashboardShell({
         desktop={desktop}
         onDesktopChatListHost={setDesktopChatListHost}
         onDesktopNewChatHost={setDesktopNewChatHost}
+        onDesktopResize={(width: number) => {
+          setSidebarWidth(width);
+          localStorage.setItem("sloppy.desktop.sidebarWidth", String(width));
+        }}
         activeItemId={sidebarActiveItemId}
         isCompact={sidebarCompact}
         onSearch={() => { setTextSearchOpen(true); setMobileSidebarOpen(false); }}
@@ -767,27 +790,31 @@ function DashboardShell({
         </button>
         {updateStatus && <UpdateBanner status={updateStatus} />}
         {desktop && route.section !== "work" ? (
-          <div className={`desktop-workspace-layout${inspectorHidden ? " inspector-hidden" : ""}`}>
+          <div className={`desktop-workspace-layout${inspectorHidden ? " inspector-hidden" : ""}${desktopDockOpen ? " page-dock-open" : ""}`}>
             <header className="desktop-work-header desktop-page-toolbar">
               <DesktopModePicker onWork={() => setSection("work")} />
               <button type="button" className="desktop-work-search" onClick={() => setTextSearchOpen(true)}>
                 <DesktopWorkIcon name="search" />Search all messages and projects
               </button>
-              <div className="desktop-toolbar-actions">{notifications}
+              <div className="desktop-toolbar-actions">{notifications}{launch}
                 <button className="work-icon-button" type="button" title="Toggle workspace context"
                   aria-label="Toggle workspace context" aria-pressed={!inspectorHidden} onClick={() => setInspectorHidden(!inspectorHidden)}>
+                  <DesktopWorkIcon name="info_outline" />
+                </button>
+                <button className="work-icon-button" type="button" title="Side panel" aria-label="Side panel"
+                  aria-pressed={desktopDockOpen} onClick={() => desktopWork.current?.toggleDock()}>
                   <DesktopWorkIcon name="right_panel_open" />
                 </button>
               </div>
             </header>
             <div className="desktop-page-content" data-section={route.section}>{pageContent}</div>
-            <DesktopWorkInspector server={resolveApiBase()} project={String(activeProjectRecord?.name || "Personal")}
-              repository={activeProjectRepoPath || undefined}
-              projectId={activeProjectId}
-              openReview={() => desktopWork.current?.openTool("review", activeProjectId)}
-              openTerminal={() => desktopWork.current?.openTool("terminal", activeProjectId)}
+            <DesktopWorkInspector server={resolveApiBase()} project={String(inspectorProject?.name || "Personal")}
+              repository={String(inspectorProject?.repoPath || "") || (Array.isArray(inspectorProject?.directoryPaths) ? String(inspectorProject.directoryPaths[0] || "") : undefined)}
+              projectId={inspectorProjectId}
+              openReview={() => desktopWork.current?.openTool("review")}
+              openTerminal={() => desktopWork.current?.openTool("terminal")}
               contextHost={setPageContextHost}
-              tools={<DesktopToolItems open={(panel) => desktopWork.current?.openTool(panel, activeProjectId)} />}
+              tools={<DesktopToolItems open={(panel) => desktopWork.current?.openTool(panel)} />}
               contextFallback={activeProjectId ? <>
                 <section><h2>Context</h2>
                   <button type="button" onClick={() => desktopWork.current?.newProjectChat(activeProjectId)}>New chat in this project</button>
@@ -802,6 +829,7 @@ function DashboardShell({
                 </section>
               </> : null}
               navigation={<div ref={setDesktopProjectNavigationHost} />} />
+            <div className="desktop-page-dock-slot" ref={setPageDockHost} />
           </div>
         ) : pageContent}
         {workOpened ? (
@@ -818,12 +846,17 @@ function DashboardShell({
               pageContextHost={(route.section === "projects" && route.projectTab === "chat") ||
                 (route.section === "agents" && route.agentTab === "chat") ? null : pageContextHost}
               pageProjectId={activeProjectId}
+              pageDockHost={pageDockHost}
+              dockSuspended={desktopSettingsOpen || isTextSearchOpen || reportOpen}
+              onDockOpenChange={desktop ? setDesktopDockOpen : undefined}
+              onLaunchChatChange={desktop ? setLaunchChat : undefined}
+              onWorkspaceProjectChange={desktop ? setWorkProjectId : undefined}
               onOpenWork={desktop ? () => { setSection("work"); setMobileSidebarOpen(false); } : undefined}
               onOpenSearch={() => setTextSearchOpen(true)}
               onOpenAgents={() => { setAgentRoute(null); setMobileSidebarOpen(false); }}
               onOpenProject={(id) => { setProjectRoute(id, "tasks"); setMobileSidebarOpen(false); }}
               onOpenCanvas={setWorkspaceRoute}
-              toolbarActions={route.section === "work" ? notifications : null}
+              toolbarActions={route.section === "work" ? <>{notifications}{launch}</> : null}
               incomingDraft={incomingDraft}
               onDraftApplied={() => setIncomingDraft("")}
               channelState={runtime.channelState}
@@ -832,11 +865,12 @@ function DashboardShell({
               onWorkersChanged={runtime.refreshRuntime}
               onOpenProjects={() => { setProjectRoute(null); setMobileSidebarOpen(false); }}
               onOpenTerminalSettings={() => { setSection("config"); setConfigSection("ui"); }}
+              onEditModels={() => { setSection("config"); setConfigSection("providers"); }}
               onOpenChannelSession={setSessionRoute}
             />
           </div>
         ) : null}
-        {terminalEnabled ? (
+        {terminalEnabled && !desktop ? (
           <TerminalDrawer
             coreApi={dependencies.coreApi}
             currentProjectId={activeProjectId}

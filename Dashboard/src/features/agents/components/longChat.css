@@ -32,3 +32,31 @@
 .long-chat-summary > button:not(.long-chat-summary-toggle) { margin-left: auto; min-height: 44px; border: 0; border-radius: 12px; color: var(--muted); }
 .long-chat-summary > button:not(.long-chat-summary-toggle):hover { color: var(--text); background: var(--surface-hover, #ffffff06); }
 .long-chat-summary button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.desktop-chat-context .desktop-inspector-workers { background: var(--bg); }
+.desktop-inspector-workers .long-chat-summary { display: grid; gap: 5px; }
+:root[data-electron-client][data-theme] .desktop-work-inspector .desktop-inspector-workers .long-chat-summary-toggle {
+  width: 100%; justify-content: space-between; gap: 6px; background: transparent; box-shadow: none;
+}
+.desktop-inspector-workers .long-chat-summary-copy strong { font: 550 13px/1.4 var(--font-ui); color: var(--muted); }
+.desktop-inspector-workers .long-chat-summary-copy > span { font-size: 11px; }
+.desktop-inspector-workers .long-chat-summary .material-symbols-rounded { font-size: 15px; color: var(--muted); }
+.desktop-inspector-workers .long-chat-summary > button:not(.long-chat-summary-toggle) { min-height: 25px; padding: 3px 6px; font-size: 11px; }
+.desktop-inspector-workers .long-chat-workers { grid-template-columns: minmax(0, 1fr); gap: 0; margin-top: 7px; }
+.desktop-inspector-workers .chat-worker-card {
+  border: 0; border-radius: 0; border-top: 1px solid var(--line); background: transparent; padding: 5px 0;
+}
+:root[data-electron-client][data-theme] .desktop-work-inspector .desktop-inspector-workers .chat-worker-card-open {
+  background: transparent; border: 0; box-shadow: none; align-items: center; gap: 7px; padding: 5px 2px;
+}
+:root[data-electron-client][data-theme] .desktop-work-inspector .desktop-inspector-workers .chat-worker-card-open:hover:enabled { background: var(--surface-3); }
+.desktop-inspector-workers .chat-worker-card-open > .material-symbols-rounded { font-size: 14px; color: var(--muted); }
+.desktop-inspector-workers .chat-worker-avatar.agent-pet-icon { width: 20px; height: 20px; }
+.desktop-inspector-workers .chat-worker-card-content { gap: 3px; }
+.desktop-inspector-workers .chat-worker-card-content strong { font: 500 12px/1.32 var(--font-ui); }
+.desktop-inspector-workers .chat-worker-card-agent { display: none; }
+.desktop-inspector-workers .chat-worker-card-status { font-size: 11px; }
+.desktop-inspector-workers .chat-worker-card-actions { padding: 2px 0 2px 29px; gap: 4px; }
+.desktop-inspector-workers .chat-worker-card-actions:empty { display: none; }
+.desktop-inspector-workers .chat-worker-card-actions button { padding: 3px 7px; font: 11px/1.35 var(--font-ui); }
+.desktop-inspector-workers .chat-worker-card-actions summary { font-size: 11px; cursor: pointer; }

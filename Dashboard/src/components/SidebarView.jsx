@@ -17,6 +17,7 @@ export function SidebarView({
   desktop = false,
   onDesktopChatListHost,
   onDesktopNewChatHost,
+  onDesktopResize,
   activeItemId,
   isCompact,
   onToggleCompact,
@@ -33,7 +34,7 @@ export function SidebarView({
   if (desktop) {
     return <DesktopSidebar items={items} selected={activeItemId} compact={isCompact} mobileOpen={isMobileOpen}
       onClose={onRequestClose} onToggle={onToggleCompact} onSelect={onSelect} chatHost={onDesktopChatListHost}
-      newChatHost={onDesktopNewChatHost} footer={footer} />;
+      newChatHost={onDesktopNewChatHost} onResize={onDesktopResize} footer={footer} />;
   }
   return (
     <aside className={`sidebar ${isCompact ? "compact" : "full"} ${isMobileOpen ? "mobile-open" : ""}`}>

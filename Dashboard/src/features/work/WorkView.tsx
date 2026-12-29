@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { CoreApi } from "../../shared/api/coreApi";
 import { resolveApiBase } from "../../shared/api/httpClient";
@@ -9,6 +9,7 @@ import { ProjectsView } from "../../views/ProjectsView";
 import { WorkProjectChats } from "./WorkProjectChats";
 import { WorkPicker } from "./WorkPicker";
 import { WorkTerminal } from "./WorkTerminal";
+import { WorkspaceBrowser } from "./WorkspaceBrowser";
 import { DesktopChatGreeting, DesktopModePicker, DesktopWorkInspector } from "./DesktopWorkChrome";
 import { DesktopRecents } from "../desktop/DesktopRecents";
 import { DesktopDevices } from "../desktop/DesktopDevices";
@@ -21,27 +22,33 @@ type RecordValue = Record<string, any>;
 export type DesktopWorkHandle = {
   refresh: () => void;
   openSession: (agentId: string, sessionId: string) => void;
-  openTool: (panel: WorkPanel | "terminal", project: string | null) => void;
+  openTool: (panel: WorkPanel) => void;
+  openBrowserTab: (url: string) => void;
+  toggleDock: () => void;
+  prepareLaunch: () => void;
   newProjectChat: (project: string | null) => void;
 };
 type ReviewTag = SourceControlComposeTagPayload & { id: string };
+type ToolTab = { id: string; kind: WorkPanel; url?: string; title?: string };
+type ToolDock = { tabs: ToolTab[]; selected: string | null; open: boolean };
+const PREPARE_LAUNCH_DRAFT = "Prepare Play for the result of this chat. Inspect the exact checkout or worktree and save a verified build and launch recipe using session.launch.configure for each runnable target. Recommend the target for this work and use the current uncommitted files. Keep this local to the checkout. If there is no runnable target, explain that clearly.";
 const PANELS: { id: WorkPanel; title: string; icon: string }[] = [
   { id: "files", title: "Files", icon: "folder_open" },
   { id: "kanban", title: "Kanban", icon: "view_kanban" },
   { id: "review", title: "Review", icon: "difference" }
 ];
 const DESKTOP_PANELS: typeof PANELS = [...PANELS,
+  { id: "terminal", title: "Terminal", icon: "terminal" },
   { id: "side-chat", title: "Side chat", icon: "forum" },
-  { id: "devices", title: "Devices", icon: "devices" }
+  { id: "devices", title: "Devices", icon: "devices" },
+  { id: "browser", title: "Browser", icon: "language" }
 ];
 
-export function DesktopToolItems({ open }: { open: (panel: WorkPanel | "terminal") => void }) {
+export function DesktopToolItems({ open }: { open: (panel: WorkPanel) => void }) {
   return <>
     {DESKTOP_PANELS.map((item) => <button key={item.id} type="button" onClick={() => open(item.id)}>
       <Icon name={item.icon} />{item.title}
     </button>)}
-    <button type="button" onClick={() => open("terminal")}><Icon name="terminal" />Terminal</button>
-    <button type="button" onClick={() => window.sloppyDesktop?.openBrowser()}><Icon name="language" />Browser</button>
   </>;
 }
 
@@ -50,20 +57,22 @@ function Icon({ name }: { name: string }) {
 }
 
 // Each open chat owns its stream and draft even while a different tab is visible.
-function WorkChatPane({ tab, active, reviewTag, onSessionChange, onReviewTagConsumed, composerExtras, desktopWorkspaceName,
-  agentName, projectPicker, incomingDraft, onDraftApplied, desktopContext }: {
+function WorkChatPane({ tab, active, reviewTag, onSessionChange, onReviewTagConsumed, composerExtras, onEditModels, desktopWorkspaceName,
+  agentName, projectPicker, incomingDraft, onDraftApplied, desktopContext, prepareLaunch }: {
   tab: WorkChat;
   active: boolean;
   reviewTag: ReviewTag | null;
   onSessionChange: (tab: WorkChat, sessionId: string) => void;
   onReviewTagConsumed: (key: string, id: string) => void;
   composerExtras: React.ReactNode;
+  onEditModels?: () => void;
   desktopWorkspaceName?: string;
   agentName?: string;
   projectPicker?: React.ReactNode;
   desktopContext?: DesktopContextHost;
   incomingDraft?: string;
   onDraftApplied?: () => void;
+  prepareLaunch?: boolean;
 }) {
   const sessionChanged = useCallback((id: string | null) => {
     if (id && id !== tab.sessionId) onSessionChange(tab, id);
@@ -76,9 +85,10 @@ function WorkChatPane({ tab, active, reviewTag, onSessionChange, onReviewTagCons
       desktopProjectPicker={projectPicker}
       desktopContext={desktopContext}
       starterPrompt={incomingDraft}
+      allowStarterInSession={prepareLaunch}
       onStarterPromptApplied={onDraftApplied}
       startBlank={Boolean(desktopWorkspaceName && !tab.sessionId)}
-      layout="work" composerExtras={composerExtras} showSessionSidebar={false} lockPageScroll={false} onActiveSessionIdChange={sessionChanged}
+      layout="work" composerExtras={composerExtras} onEditModels={onEditModels} showSessionSidebar={false} lockPageScroll={false} onActiveSessionIdChange={sessionChanged}
       modeStorageScope={`work:${tab.key}`} reviewTag={reviewTag} onReviewTagConsumed={tagConsumed} />
   </div>;
 }
@@ -86,8 +96,9 @@ function WorkChatPane({ tab, active, reviewTag, onSessionChange, onReviewTagCons
 export function WorkView({
   coreApi, projects, terminalEnabled, visible = true, desktop = false, desktopChatListHost, desktopNewChatHost,
   onOpenWork, onOpenSearch, channelState = {}, workers = [], bulletins = [], onWorkersChanged, onOpenProjects,
-  onOpenTerminalSettings, onOpenChannelSession, onOpenAgents, onOpenProject, toolbarActions, incomingDraft, onDraftApplied,
-  onOpenCanvas, desktopHandle, pageContextHost, pageProjectId
+  onOpenTerminalSettings, onEditModels, onOpenChannelSession, onOpenAgents, onOpenProject, toolbarActions, incomingDraft, onDraftApplied,
+  onOpenCanvas, desktopHandle, pageContextHost, pageProjectId, pageDockHost, dockSuspended,
+  onDockOpenChange, onLaunchChatChange, onWorkspaceProjectChange
 }: {
   coreApi: CoreApi;
   projects: RecordValue[];
@@ -104,6 +115,11 @@ export function WorkView({
   desktopHandle?: React.Ref<DesktopWorkHandle>;
   pageContextHost?: HTMLElement | null;
   pageProjectId?: string | null;
+  pageDockHost?: HTMLElement | null;
+  dockSuspended?: boolean;
+  onDockOpenChange?: (open: boolean) => void;
+  onLaunchChatChange?: (chat: WorkChat | null) => void;
+  onWorkspaceProjectChange?: (id: string | null) => void;
   toolbarActions?: React.ReactNode;
   incomingDraft?: string;
   onDraftApplied?: () => void;
@@ -113,6 +129,7 @@ export function WorkView({
   onWorkersChanged?: () => void;
   onOpenProjects: () => void;
   onOpenTerminalSettings: () => void;
+  onEditModels?: () => void;
   onOpenChannelSession?: (id: string) => void;
 }) {
   const [state, setState] = useState(readWorkState);
@@ -129,7 +146,13 @@ export function WorkView({
   const [terminalHeight, setTerminalHeight] = useState(260);
   const [panelWidth, setPanelWidth] = useState(460);
   const [panelExpanded, setPanelExpanded] = useState(false);
-  const [toolTabs, setToolTabs] = useState<WorkPanel[]>([]);
+  const [dock, setDock] = useState<ToolDock>(() => {
+    const restored = desktop ? state.panel || (state.terminalOpen ? "terminal" : null) : null;
+    return { tabs: restored ? [{ id: restored, kind: restored }] : [], selected: restored, open: Boolean(restored) };
+  });
+  const [dockPortal] = useState(() => desktop ? document.createElement("div") : null);
+  const workDockHost = useRef<HTMLDivElement>(null);
+  const [launchDraftKey, setLaunchDraftKey] = useState<string | null>(null);
   const [sideAgent, setSideAgent] = useState("");
   const [sideSessions, setSideSessions] = useState<Record<string, string>>({});
   const [sideGeneration, setSideGeneration] = useState(0);
@@ -140,6 +163,8 @@ export function WorkView({
   const refreshEpochRef = useRef(0);
   const navigationEpoch = useRef(0);
   const project = projects.find((item) => item.id === state.projectId);
+  const dockProjectId = !visible && pageProjectId ? pageProjectId : state.projectId;
+  const toolProject = projects.find((item) => item.id === dockProjectId);
   const activeTab = state.tabs.find((tab) => tab.key === state.activeKey);
   const inspector = visible ? contextHost : (!pageProjectId || pageProjectId === state.projectId) ? pageContextHost : null;
   useEffect(() => {
@@ -149,19 +174,56 @@ export function WorkView({
   }, [desktop, state.activeKey, state.showDesktopTabs, visible]);
   const selectedAgentId = agents.some((agent) => agent.id === state.agentId) ? state.agentId : String(agents[0]?.id || "");
   const sideAgentId = agents.some(agent => agent.id === sideAgent) ? sideAgent : selectedAgentId;
-  const sideKey = JSON.stringify([state.projectId, sideAgentId]);
+  const sideKey = JSON.stringify([dockProjectId, sideAgentId]);
   const sideSession = sideSessions[sideKey];
-  const panel = state.panel;
-  const panelTabs = desktop && panel ? (toolTabs.includes(panel) ? toolTabs : [...toolTabs, panel]) : panel ? [panel] : [];
+  const activeTool = desktop ? dock.tabs.find((tab) => tab.id === dock.selected) : undefined;
+  const panel = desktop ? activeTool?.kind : state.panel;
+  const dockOpen = desktop ? dock.open && Boolean(activeTool) : Boolean(state.panel);
+  const panelTabs = desktop ? dock.tabs : state.panel ? [{ id: state.panel, kind: state.panel } as ToolTab] : [];
+  useLayoutEffect(() => {
+    const host = visible ? workDockHost.current : pageDockHost;
+    if (!host || !dockPortal) return;
+    host.append(dockPortal);
+    return () => dockPortal.remove();
+  }, [dockPortal, pageDockHost, visible]);
+  useEffect(() => { onDockOpenChange?.(dockOpen); }, [dockOpen, onDockOpenChange]);
+  useEffect(() => { onWorkspaceProjectChange?.(state.projectId); }, [state.projectId, onWorkspaceProjectChange]);
+  const selectedSummary = sessions.find((session) => session.id === activeTab?.sessionId && session.agentId === activeTab?.agentId);
+  const launchChat = activeTab && !["worker", "long_chat_worker"].includes(selectedSummary?.kind) ? activeTab : null;
+  useEffect(() => { onLaunchChatChange?.(launchChat); }, [launchChat, onLaunchChatChange]);
   useEffect(() => {
-    if (desktop && panel) setToolTabs(tabs => tabs.includes(panel) ? tabs : [...tabs, panel]);
-    if (desktop && panel) shellRef.current?.querySelector(".desktop-tool-tabs [aria-selected=true]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [desktop, panel]);
-  function closePanel() {
-    const remaining = panelTabs.filter(item => item !== panel);
-    setPanelExpanded(false);
-    setToolTabs(remaining);
-    setState(previous => ({ ...previous, panel: remaining[remaining.length - 1] || null }));
+    if (dockOpen) dockPortal?.querySelector(".desktop-tool-tabs [aria-selected=true]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [dockOpen, dock.selected, dockPortal]);
+
+  function openDesktopTool(kind: WorkPanel, url?: string) {
+    const tab: ToolTab = { id: kind === "browser" ? crypto.randomUUID() : kind, kind, url };
+    setDock((current) => ({
+      tabs: current.tabs.some((item) => item.id === tab.id) ? current.tabs : [...current.tabs, tab], selected: tab.id, open: true
+    }));
+  }
+
+  function setToolTitle(id: string, title: string) {
+    setDock((current) => current.tabs.some((item) => item.id === id && item.title !== title)
+      ? { ...current, tabs: current.tabs.map((item) => item.id === id ? { ...item, title } : item) }
+      : current);
+  }
+
+  function toggleDock() {
+    if (!dock.tabs.length) openDesktopTool("browser");
+    else setDock((current) => ({ ...current, open: !current.open }));
+  }
+
+  function closePanel(id = dock.selected) {
+    if (!desktop) { setPanelExpanded(false); setState((previous) => ({ ...previous, panel: null })); return; }
+    if (!id) return;
+    if (dock.tabs.find((tab) => tab.id === id)?.kind === "browser") void window.sloppyDesktop?.workspaceBrowserAction(id, "close");
+    if (dock.tabs.length === 1) setPanelExpanded(false);
+    setDock((current) => {
+      const index = current.tabs.findIndex((tab) => tab.id === id);
+      if (index < 0) return current;
+      const tabs = current.tabs.filter((tab) => tab.id !== id);
+      return { tabs, selected: current.selected === id ? tabs[Math.min(index, tabs.length - 1)]?.id || null : current.selected, open: current.open && tabs.length > 0 };
+    });
   }
   // Keep the new editor mounted when the first message gives it a real session.
   const draftTab = useMemo<WorkChat | null>(() =>
@@ -172,9 +234,9 @@ export function WorkView({
   useEffect(() => {
     if (incomingDraft) setState((previous) => ({ ...previous, activeKey: null }));
   }, [incomingDraft]);
-  const currentBoardRoute = boardRoute.projectId === state.projectId ? boardRoute : { tab: "tasks", task: null };
+  const currentBoardRoute = boardRoute.projectId === dockProjectId ? boardRoute : { tab: "tasks", task: null };
 
-  useEffect(() => { writeWorkState(state); }, [state]);
+  useEffect(() => { writeWorkState(desktop ? { ...state, panel: dockOpen ? activeTool?.kind || null : null, terminalOpen: false } : state); }, [state, desktop, dockOpen, activeTool?.kind]);
   useEffect(() => {
     aliveRef.current = true;
     return () => { aliveRef.current = false; };
@@ -184,7 +246,7 @@ export function WorkView({
     const epoch = ++refreshEpochRef.current;
     try {
       const [sessionList, agentList] = await Promise.all([
-        coreApi.fetchAllAgentSessions({ limit: 500 }), coreApi.fetchAgents()
+        coreApi.fetchAllAgentSessions({ limit: 500, includeWorkers: desktop }), coreApi.fetchAgents()
       ]);
       if (!aliveRef.current || epoch !== refreshEpochRef.current) return;
       if (!Array.isArray(sessionList) || !Array.isArray(agentList)) throw new Error("Could not load chats and agents. Check the Core connection.");
@@ -206,7 +268,7 @@ export function WorkView({
     } finally {
       if (aliveRef.current && epoch === refreshEpochRef.current) setLoading(false);
     }
-  }, [coreApi]);
+  }, [coreApi, desktop]);
 
   useEffect(() => {
     if (!visible && !desktop) return;
@@ -294,11 +356,12 @@ export function WorkView({
   useImperativeHandle(desktopHandle, () => ({
     refresh: () => void refresh(),
     newProjectChat: startProjectChat,
-    openTool(panel, id) {
-      if (id && id !== state.projectId) selectProject(id);
-      setPanelExpanded(false);
-      if (panel === "terminal") setTerminalStarted(true);
-      setState((previous) => panel === "terminal" ? { ...previous, terminalOpen: true } : { ...previous, panel });
+    openTool: openDesktopTool,
+    openBrowserTab: (url) => openDesktopTool("browser", url),
+    toggleDock,
+    prepareLaunch() {
+      if (!launchChat) return;
+      setLaunchDraftKey(launchChat.key);
       onOpenWork?.();
     },
     openSession(agentId, sessionId) {
@@ -362,22 +425,26 @@ export function WorkView({
   }
 
   function toggleTerminal() {
+    if (desktop) { openDesktopTool("terminal"); return; }
     setTerminalStarted(true);
     setState((previous) => ({ ...previous, terminalOpen: !previous.terminalOpen }));
   }
 
   useEffect(() => {
-    if (!visible) return;
+    if (!visible && !desktop) return;
     function onKeyDown(event: KeyboardEvent) {
       if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "j") {
         event.preventDefault();
-        setTerminalStarted(true);
-        setState((previous) => ({ ...previous, terminalOpen: !previous.terminalOpen }));
+        toggleTerminal();
+      }
+      if (desktop && dockOpen && (event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === "w") {
+        event.preventDefault();
+        closePanel();
       }
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [visible]);
+  }, [visible, desktop, dock, dockOpen]);
 
   function startResize(event: React.PointerEvent<HTMLDivElement>, target: "panel" | "terminal") {
     event.preventDefault();
@@ -394,8 +461,9 @@ export function WorkView({
     handle.addEventListener("pointercancel", stop);
   }
 
+  const composerAgents = agents.map((agent) => ({ id: String(agent.id), label: String(agent.displayName || agent.id) }));
   const agentOptions = <WorkPicker label="Agent for new chats" value={selectedAgentId || ""}
-    options={agents.map((agent) => ({ id: String(agent.id), label: String(agent.displayName || agent.id) }))}
+    options={composerAgents}
     onChange={(agentId) => setState((previous) => ({ ...previous, agentId }))} />;
   const projectName = String(project?.name || state.projectId || "Personal");
   const projectPicker = desktop && draftTab ? <WorkPicker label="Choose chat context" value={state.projectId || ""}
@@ -410,7 +478,97 @@ export function WorkView({
     {!projects.length ? <button type="button" className="work-projects-link" onClick={onOpenProjects}><Icon name="create_new_folder" />Open projects</button> : null}
   </>;
 
-  return <main ref={shellRef} className={`work-shell ${desktop ? "desktop-work-shell" : ""} ${chatsVisible ? "" : "work-chats-hidden"} ${state.panel ? "work-has-panel" : ""} ${panelExpanded ? "work-panel-expanded" : ""}`}
+  function renderTool(tab: ToolTab) {
+    const active = desktop ? dockOpen && dock.selected === tab.id && !dockSuspended : visible;
+    const kind = tab.kind;
+    if (kind === "browser") return <WorkspaceBrowser id={tab.id} active={active} initialURL={tab.url}
+      onNewTab={(url) => openDesktopTool("browser", url)} onClose={() => closePanel(tab.id)}
+      onTitle={setToolTitle}
+      tools={<>
+        {(["review", "terminal", "files", "side-chat", "devices"] as const).map((tool) => {
+          const item = DESKTOP_PANELS.find((entry) => entry.id === tool)!;
+          return <button key={tool} type="button" onClick={() => openDesktopTool(tool)}><Icon name={item.icon} />{item.title}</button>;
+        })}
+        <details className="desktop-dock-menu"><summary><Icon name="grid_view" />More tools</summary>
+          <div className="desktop-work-tools-menu"><DesktopToolItems open={openDesktopTool} /></div>
+        </details>
+      </>} />;
+    if (kind === "terminal") return terminalEnabled ? <WorkTerminal coreApi={coreApi} projectId={dockProjectId}
+      repoPath={toolProject?.repoPath || null} visible={active} height={500} onClose={() => closePanel(tab.id)} />
+      : <div className="work-terminal-unavailable"><Icon name="terminal" /><p>Enable the dashboard terminal to run commands here.</p>
+        <button type="button" onClick={onOpenTerminalSettings}>Terminal settings</button></div>;
+    if (kind === "devices") return active ? <DesktopDevices /> : null;
+    if (kind === "side-chat") return <div className="desktop-side-chat" aria-label="Side chat">
+      <header><WorkPicker label="Side chat agent" value={sideAgentId}
+        options={agents.map(item => ({ id: item.id, label: item.displayName || item.id }))} onChange={setSideAgent} />
+        <button type="button" className="work-icon-button" aria-label="New side chat" disabled={!sideSession} onClick={() => {
+          setSideSessions(previous => ({ ...previous, [sideKey]: "" }));
+          setSideGeneration(previous => previous + 1);
+        }}><Icon name="add" /></button>
+      </header>
+      {sideAgentId ? <AgentChatTab key={sideKey + sideGeneration} agentId={sideAgentId}
+        initialSessionId={sideSession || null} startBlank={!sideSession} layout="work" showSessionSidebar={false}
+        lockPageScroll={false} desktopSideChat projectId={dockProjectId} onEditModels={onEditModels}
+        composerExtras={<WorkPicker label="Chat agent" value={sideAgentId} options={composerAgents} onChange={setSideAgent} />}
+        desktopAgentName={agents.find(item => item.id === sideAgentId)?.displayName || sideAgentId}
+        desktopWorkspaceName={String(toolProject?.name || "Personal")} modeStorageScope={"side:" + sideKey}
+        onActiveSessionIdChange={(session) => {
+          if (!session || session === sideSession) return;
+          setSideSessions(previous => ({ ...previous, [sideKey]: session }));
+          void refresh();
+        }} /> : <p className="work-muted">Create an agent to start a side chat.</p>}
+    </div>;
+    if (!toolProject) return <div className="work-panel-empty"><Icon name="folder_open" />
+      <p>Choose a project to open this tool.</p><button type="button" onClick={desktop ? onOpenProjects : () => setChatsVisible(true)}>Show projects</button></div>;
+    if (kind === "files") return <ProjectFilesTab key={toolProject.id} project={toolProject} />;
+    if (kind === "review") return <ProjectSourceControlDiffPanel key={toolProject.id} projectId={toolProject.id} open
+      onClose={() => closePanel(tab.id)} onAddSourceControlComposeTag={(payload) => void addReviewTag(payload)} />;
+    return <ProjectsView key={toolProject.id} embedded desktop={desktop} channelState={channelState} workers={workers} bulletins={bulletins}
+      routeProjectId={toolProject.id} routeProjectTab={currentBoardRoute.tab} routeProjectTaskReference={currentBoardRoute.task}
+      onRouteProjectChange={(_id, tab, task) => setBoardRoute({ projectId: toolProject.id, tab: tab === "review" ? "review" : "tasks", task: task || null })}
+      onWorkersChanged={onWorkersChanged} onNavigateToChannelSession={onOpenChannelSession} />;
+  }
+
+  const toolPanel = panelTabs.length > 0 && <aside hidden={!dockOpen} className={`work-context work-context-${panel} ${desktop ? "desktop-tool-dock" : ""}`}
+    aria-label={`${DESKTOP_PANELS.find((item) => item.id === panel)?.title || "Workspace"} panel`}>
+    <div className="work-resizer work-resizer-vertical" role="separator" aria-label="Panel width" aria-orientation="vertical" tabIndex={0}
+      onPointerDown={(event) => startResize(event, "panel")} onKeyDown={(event) => {
+        if (["ArrowLeft", "ArrowRight"].includes(event.key)) setPanelWidth((width) => Math.max(320, Math.min(800, width + (event.key === "ArrowLeft" ? 20 : -20))));
+      }} />
+    <header className="work-panel-head">
+      {desktop ? <>
+        <div className="desktop-tool-tabs" role="tablist" aria-label="Open tools">
+          {panelTabs.map((tab) => {
+            const tool = DESKTOP_PANELS.find((item) => item.id === tab.kind)!;
+            const title = tab.title || (tab.kind === "browser" ? "New tab" : tool.title);
+            return <div className="desktop-tool-tab" key={tab.id} data-selected={dock.selected === tab.id}>
+              <button type="button" role="tab" aria-selected={dock.selected === tab.id} title={title}
+                onClick={() => setDock((current) => ({ ...current, selected: tab.id }))}><Icon name={tool.icon} /><span>{title}</span></button>
+              <button type="button" aria-label={`Close ${title}`} onClick={() => closePanel(tab.id)}><Icon name="close" /></button>
+            </div>;
+          })}
+        </div>
+        <button className="work-icon-button" type="button" aria-label="New browser tab" title="New browser tab" onClick={() => openDesktopTool("browser")}><Icon name="add" /></button>
+        <details className="desktop-dock-menu">
+          <summary className="work-icon-button" aria-label="More tools" title="More tools"><Icon name="more_horiz" /></summary>
+          <div className="desktop-work-tools-menu" onClick={(event) => {
+            if ((event.target as HTMLElement).closest("button")) event.currentTarget.closest("details")?.removeAttribute("open");
+          }}><DesktopToolItems open={openDesktopTool} /></div>
+        </details>
+      </> : <><Icon name={PANELS.find((item) => item.id === panel)?.icon || "folder"} /><h2>{PANELS.find((item) => item.id === panel)?.title}</h2></>}
+      <button type="button" className="work-icon-button" aria-label={panelExpanded ? "Restore Work panel" : "Expand Work panel"}
+        onClick={() => setPanelExpanded(!panelExpanded)}><Icon name={panelExpanded ? "close_fullscreen" : "open_in_full"} /></button>
+      <button type="button" className="work-icon-button" aria-label="Close Work panel" onClick={() => closePanel()}><Icon name="close" /></button>
+    </header>
+    {panelTabs.map((tab) => <div key={tab.id} className="work-panel-content" hidden={desktop && dock.selected !== tab.id}
+      role={desktop ? "tabpanel" : undefined}>{renderTool(tab)}</div>)}
+  </aside>;
+  const dockStyle = { "--work-panel-width": `${panelWidth}px` } as React.CSSProperties;
+  const dockSurface = <div className={`desktop-dock-surface${panelExpanded ? " desktop-dock-expanded" : ""}`} hidden={!dockOpen} style={dockStyle}>
+    {toolPanel}
+  </div>;
+
+  return <main ref={shellRef} className={`work-shell ${desktop ? "desktop-work-shell" : ""} ${chatsVisible ? "" : "work-chats-hidden"} ${dockOpen ? "work-has-panel" : ""} ${dockOpen && panelExpanded ? "work-panel-expanded" : ""}`}
     data-testid="work-view" style={{ "--work-panel-width": `${panelWidth}px`, "--work-terminal-height": `${terminalHeight}px` } as React.CSSProperties}>
     {desktop ? <header className="work-header desktop-work-header">
       <h1 className="desktop-visually-hidden">Work</h1>
@@ -420,8 +578,8 @@ export function WorkView({
       </button>
       <div className="desktop-toolbar-actions">
         {toolbarActions}
-        <button className="work-icon-button" type="button" aria-label="Toggle tools" title="Toggle tools"
-          aria-pressed={Boolean(state.panel)} onClick={() => togglePanel(state.panel || "files")}><Icon name="right_panel_open" /></button>
+        <button className="work-icon-button" type="button" aria-label="Side panel" title="Side panel"
+          aria-pressed={dockOpen} onClick={toggleDock}><Icon name="right_panel_open" /></button>
       </div>
     </header> : <header className="work-header">
       <button type="button" className="work-icon-button" aria-label={chatsVisible ? "Hide chats" : "Show chats"} aria-pressed={chatsVisible} onClick={() => setChatsVisible((value) => !value)}><Icon name="left_panel_open" /></button>
@@ -467,10 +625,17 @@ export function WorkView({
             ? { container: inspector, openCanvas: onOpenCanvas } : undefined}
           agentName={desktop ? agents.find((agent) => agent.id === tab.agentId)?.displayName || tab.agentId : undefined}
           projectPicker={tab === draftTab ? projectPicker : null}
-          incomingDraft={tab === draftTab ? incomingDraft : undefined}
-          onDraftApplied={onDraftApplied}
+          incomingDraft={tab.key === launchDraftKey ? PREPARE_LAUNCH_DRAFT : tab === draftTab ? incomingDraft : undefined}
+          prepareLaunch={tab.key === launchDraftKey}
+          onDraftApplied={tab.key === launchDraftKey ? () => setLaunchDraftKey(null) : onDraftApplied}
           desktopWorkspaceName={desktop ? String(projects.find((item) => item.id === tab.projectId)?.name || "Personal") : undefined}
-          reviewTag={reviewTags[tab.key] || null} onSessionChange={sessionChanged} onReviewTagConsumed={reviewTagConsumed} composerExtras={agentOptions} />)}
+          reviewTag={reviewTags[tab.key] || null} onSessionChange={sessionChanged} onReviewTagConsumed={reviewTagConsumed}
+          composerExtras={desktop ? <WorkPicker label="Chat agent" value={tab.agentId} options={composerAgents}
+            onChange={(agentId) => {
+              if (agentId === tab.agentId) return;
+              navigationEpoch.current++;
+              setState((previous) => ({ ...previous, agentId, projectId: tab.projectId, activeKey: null }));
+            }} /> : agentOptions} onEditModels={onEditModels} />)}
         {!activeTab && desktop && !draftTab && <DesktopChatGreeting name={projectName} canDraft={false}
           notice={loadError || (loading ? "Loading agents…" : "Create an agent in Agents to start chatting.")} />}
         {!activeTab && !desktop ? <div className="work-empty-state"><div className="work-empty"><Icon name="chat_bubble_outline" /><h2>Room to work.</h2><p>Open a chat, bring in your files,<br />and keep everything in one place.</p>
@@ -478,7 +643,7 @@ export function WorkView({
           <div className="work-empty-tools">{PANELS.map((panel) => <button type="button" key={panel.id} onClick={() => togglePanel(panel.id)}><Icon name={panel.icon} />{panel.title}</button>)}</div>
         </div><div className="work-start-composer">{agentOptions}<button type="button" disabled={!selectedAgentId || creating} onClick={() => void createChat()}><Icon name="add" />New chat</button></div></div> : null}
       </div>
-      <div className="work-terminal-slot" hidden={!state.terminalOpen}>
+      {!desktop && <div className="work-terminal-slot" hidden={!state.terminalOpen}>
         <div className="work-resizer work-resizer-horizontal" role="separator" aria-label="Terminal height" aria-orientation="horizontal" tabIndex={0}
           onPointerDown={(event) => startResize(event, "terminal")} onKeyDown={(event) => {
             if (["ArrowUp", "ArrowDown"].includes(event.key)) { event.preventDefault(); setTerminalHeight((value) => Math.max(140, Math.min(500, value + (event.key === "ArrowUp" ? 20 : -20)))); }
@@ -486,59 +651,17 @@ export function WorkView({
         {terminalStarted && terminalEnabled ? <WorkTerminal coreApi={coreApi} projectId={state.projectId} repoPath={project?.repoPath || null}
           visible={visible && state.terminalOpen} height={terminalHeight} onClose={() => setState((previous) => ({ ...previous, terminalOpen: false }))} /> : null}
         {!terminalEnabled ? <div className="work-terminal-unavailable"><Icon name="terminal" /><p>Enable the dashboard terminal to run commands here.</p><button type="button" onClick={onOpenTerminalSettings}>Terminal settings</button></div> : null}
-      </div>
+      </div>}
     </section>
-    {state.panel && visible ? <aside className={`work-context work-context-${state.panel}`} aria-label={`${DESKTOP_PANELS.find((panel) => panel.id === state.panel)?.title} panel`}>
-      <div className="work-resizer work-resizer-vertical" role="separator" aria-label="Panel width" aria-orientation="vertical" tabIndex={0}
-        onPointerDown={(event) => startResize(event, "panel")} onKeyDown={(event) => {
-          if (["ArrowLeft", "ArrowRight"].includes(event.key)) { event.preventDefault(); setPanelWidth((value) => Math.max(320, Math.min(800, value + (event.key === "ArrowLeft" ? 20 : -20)))); }
-        }} />
-      <header className="work-panel-head">
-        {desktop ? <div role="tablist" aria-label="Open tools" className="desktop-tool-tabs">
-          {panelTabs.map(id => {
-            const tool = DESKTOP_PANELS.find(item => item.id === id);
-            return tool && <button key={id} type="button" role="tab" aria-selected={state.panel === id} title={tool.title}
-              onClick={() => setState(previous => ({ ...previous, panel: id }))}><Icon name={tool.icon} /><span>{tool.title}</span></button>;
-          })}
-        </div> : <><Icon name={PANELS.find((panel) => panel.id === state.panel)?.icon || "folder"} /><h2>{PANELS.find((panel) => panel.id === state.panel)?.title}</h2></>}
-        <button type="button" className="work-icon-button" aria-label={panelExpanded ? "Restore Work panel" : "Expand Work panel"} title={panelExpanded ? "Restore panel" : "Expand panel"} onClick={() => setPanelExpanded((value) => !value)}><Icon name={panelExpanded ? "close_fullscreen" : "open_in_full"} /></button>
-        <button type="button" className="work-icon-button" aria-label="Close Work panel" onClick={closePanel}><Icon name="close" /></button></header>
-      {panelTabs.map(id => <div key={id} className="work-panel-content" hidden={state.panel !== id} role={desktop ? "tabpanel" : undefined}>
-        {!project && id !== "devices" && id !== "side-chat" ? <div className="work-panel-empty"><Icon name="folder_open" /><p>Choose a project to open {id === "kanban" ? "its board" : id === "review" ? "its changes" : "its files"}.</p><button type="button" onClick={desktop ? onOpenProjects : () => setChatsVisible(true)}>Show projects</button></div> : null}
-        {project && id === "files" ? <ProjectFilesTab key={project.id} project={project} /> : null}
-        {project && id === "review" ? <ProjectSourceControlDiffPanel key={project.id} projectId={project.id} open
-          onClose={closePanel} onAddSourceControlComposeTag={(payload) => void addReviewTag(payload)} /> : null}
-        {id === "devices" && state.panel === id && <DesktopDevices />}
-        {id === "side-chat" && <div className="desktop-side-chat" aria-label="Side chat">
-          <header><WorkPicker label="Side chat agent" value={sideAgentId}
-            options={agents.map(item => ({ id: item.id, label: item.displayName || item.id }))} onChange={setSideAgent} />
-            <button type="button" className="work-icon-button" aria-label="New side chat" disabled={!sideSession} onClick={() => {
-              setSideSessions(previous => ({ ...previous, [sideKey]: "" }));
-              setSideGeneration(previous => previous + 1);
-            }}><Icon name="add" /></button>
-          </header>
-          {sideAgentId ? <AgentChatTab key={sideKey + sideGeneration} agentId={sideAgentId}
-            initialSessionId={sideSession || null} startBlank={!sideSession} layout="work" showSessionSidebar={false}
-            lockPageScroll={false} desktopSideChat projectId={state.projectId}
-            desktopAgentName={agents.find(item => item.id === sideAgentId)?.displayName || sideAgentId}
-            desktopWorkspaceName={projectName} modeStorageScope={"side:" + sideKey}
-            onActiveSessionIdChange={(session) => {
-              if (!session || session === sideSession) return;
-              setSideSessions(previous => ({ ...previous, [sideKey]: session }));
-              void refresh();
-            }} /> : <p className="work-muted">Create an agent to start a side chat.</p>}
-        </div>}
-        {project && id === "kanban" ? <ProjectsView key={project.id} embedded desktop={desktop} channelState={channelState} workers={workers} bulletins={bulletins}
-          routeProjectId={project.id} routeProjectTab={currentBoardRoute.tab} routeProjectTaskReference={currentBoardRoute.task}
-          onRouteProjectChange={(_id, tab, task) => setBoardRoute({ projectId: project.id, tab: tab === "review" ? "review" : "tasks", task: task || null })}
-          onWorkersChanged={onWorkersChanged} onNavigateToChannelSession={onOpenChannelSession} /> : null}
-      </div>)}
-    </aside> : null}
+    {desktop ? <>
+      <div className="work-dock-slot" ref={workDockHost} />
+      {dockPortal && createPortal(dockSurface, dockPortal)}
+    </> : visible ? toolPanel : null}
     {desktop ? <DesktopWorkInspector server={resolveApiBase()} project={projectName} contextHost={setContextHost}
-      repository={project?.repoPath || undefined}
-      projectId={state.projectId} openReview={() => { setPanelExpanded(false); setState(previous => ({ ...previous, panel: "review" })); }}
-      openTerminal={() => { setTerminalStarted(true); setState(previous => ({ ...previous, terminalOpen: true })); }}
-      tools={<DesktopToolItems open={(panel) => panel === "terminal" ? toggleTerminal() : togglePanel(panel)} />} /> : <nav className="work-tool-rail" aria-label="Work panels">
+      repository={project?.repoPath || project?.directoryPaths?.[0] || undefined}
+      projectId={state.projectId} openReview={() => openDesktopTool("review")}
+      openTerminal={() => openDesktopTool("terminal")}
+      tools={<DesktopToolItems open={openDesktopTool} />} /> : <nav className="work-tool-rail" aria-label="Work panels">
       {PANELS.map((panel) => <button type="button" key={panel.id} className={`work-icon-button ${state.panel === panel.id ? "active" : ""}`}
         aria-label={panel.title} title={panel.title} aria-pressed={state.panel === panel.id} onClick={() => togglePanel(panel.id)}><Icon name={panel.icon} /></button>)}
       <span className="work-tool-rail-separator" />

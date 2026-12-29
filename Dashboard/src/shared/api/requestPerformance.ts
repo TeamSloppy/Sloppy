@@ -12,7 +12,26 @@ let active = 0;
 let peak = 0;
 let completed = 0;
 let coalesced = 0;
+let sentBytes = 0;
+let receivedBytes = 0;
+let openStreams = 0;
 const pendingReads = new Map<string, Promise<unknown>>();
+
+export function connectionTrafficSnapshot() {
+  return { active, sentBytes, receivedBytes, openStreams };
+}
+
+export function recordCorePayload(direction: "sent" | "received", data: unknown) {
+  if (!globalThis.window?.__SLOPPY_CONFIG__?.desktopConnectionManaged) return;
+  const bytes = typeof data === "string" ? new TextEncoder().encode(data).byteLength
+    : data instanceof Blob ? data.size : data instanceof ArrayBuffer ? data.byteLength : 0;
+  if (direction === "sent") sentBytes += bytes;
+  else receivedBytes += bytes;
+}
+
+export function changeOpenCoreStreams(change: 1 | -1) {
+  if (globalThis.window?.__SLOPPY_CONFIG__?.desktopConnectionManaged) openStreams += change;
+}
 
 export function requestPerformanceSnapshot() {
   return { active, peak, completed, coalesced, samples: [...samples] };

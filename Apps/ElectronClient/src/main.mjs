@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serveAsset } from "./content.mjs";
 import { createBrowserController } from "./browser/controller.mjs";
+import { installWorkspaceBrowser } from "./browser/workspace.mjs";
 import { createLocalBackend } from "./backend.mjs";
 import { deviceInventory } from "./devices.mjs";
 import { desktopUpdate, releasesURL } from "./updates.mjs";
@@ -201,9 +202,10 @@ function guardWindow(window, host) {
   contents.on("will-attach-webview", (event) => event.preventDefault());
 }
 
-function createConnectionWindow(screen = currentServer ? "setup" : "welcome") {
+function createConnectionWindow(screen = currentServer ? "setup" : "welcome", instanceId) {
   const url = new URL(connectionURL);
   url.searchParams.set("view", screen);
+  if (instanceId) url.searchParams.set("instance", instanceId);
   if (connectionWindow) {
     if (connectionWindow.webContents.getURL() !== url.href) {
       void connectionWindow.loadURL(url.href).catch(() => {});
@@ -326,6 +328,7 @@ async function start() {
       else createConnectionWindow();
     }
   });
+  installWorkspaceBrowser({ canOpen: isDashboard, searchEngine: () => preferences.engine });
   const consoleClient = new ConsoleClient({
     fetch: (url, options) => net.fetch(url, options),
     store: createConsoleStore(settingsDirectory, safeStorage)
@@ -361,7 +364,8 @@ async function start() {
     }
     if (url.pathname === "/config.json") {
       return Response.json({ ...clientConfig, apiBase: managed ? clientURL(url.host).slice(0, -1) : server,
-        desktopInstance: managed?.name, desktopRelay: Boolean(managed), desktopConnectionManaged: true, desktopPlatform: process.platform }, {
+        desktopInstance: managed?.name, desktopInstanceId: managed?.id,
+        desktopRelay: Boolean(managed), desktopConnectionManaged: true, desktopPlatform: process.platform }, {
         headers: { "cache-control": "no-store" }
       });
     }
@@ -407,6 +411,11 @@ async function start() {
   ipcMain.handle("dashboard:directory", async (event) => {
     if (!isDashboard(event)) throw new Error("No active workspace.");
     return consoleClient.run(async () => (await consoleClient.loadDirectory()).directory);
+  });
+  ipcMain.on("dashboard:select-instance", (event, id) => {
+    if (isDashboard(event) && typeof id === "string" && id.length > 0 && id.length <= 256 && id !== currentRelay?.id) {
+      createConnectionWindow("console", id);
+    }
   });
   ipcMain.on("dashboard:manage-devices", (event) => {
     if (isDashboard(event)) void shell.openExternal(consoleOrigin).catch(() => {});

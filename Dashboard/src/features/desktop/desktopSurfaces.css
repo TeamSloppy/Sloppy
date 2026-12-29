@@ -1,0 +1,111 @@
+:root[data-electron-client][data-theme] {
+  --desktop-control-radius: 9px;
+  --desktop-panel-radius: 13px;
+  --desktop-dialog-radius: 18px;
+  --shadow-brutalist: none;
+  --shadow-brutalist-sm: none;
+}
+
+:root[data-electron-client][data-theme] :is(button, input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]), textarea, select, [role="button"]) {
+  border-radius: var(--desktop-control-radius);
+}
+:root[data-electron-client][data-theme] :is(.actor-team-search, .agent-chat-action-button, .agent-chat-icon-button, .agent-chat-expandable-toggle, .chat-approval-mode-trigger, .td-toolbar-action) {
+  border-radius: var(--desktop-control-radius);
+}
+:root[data-electron-client][data-theme] :is(.actor-team-dropdown, .kf-menu, .providers-dropdown, .provider-model-picker-menu,
+  .chat-approval-mode-dropdown, .project-task-context-menu, .td-actions-menu, .kf-editor, .kf-save) {
+  border-radius: var(--desktop-panel-radius);
+  border-color: var(--line);
+  background-color: var(--surface-2);
+  box-shadow: 0 8px 20px #0005;
+}
+:root[data-electron-client][data-theme] :is(.actor-team-dropdown-item, .providers-dropdown-item,
+  .provider-model-option, .chat-approval-mode-option, .project-task-context-menu button, .td-actions-menu button) {
+  border-radius: var(--desktop-control-radius);
+}
+:root[data-electron-client][data-theme] :is(dialog, .auth-dialog, .project-task-modal, .project-task-edit-modal) {
+  border-radius: var(--desktop-dialog-radius);
+}
+:root[data-electron-client][data-theme] :is(.hover-levitate, .review-approval-option):is(:hover, :active) {
+  transform: none;
+  box-shadow: none;
+}
+
+:root[data-electron-client][data-theme] .review-approval-option {
+  height: auto;
+  min-height: 0;
+  gap: 7px;
+  border-radius: var(--desktop-panel-radius);
+  background: var(--surface-2);
+  box-shadow: none;
+}
+:root[data-electron-client][data-theme] .review-approval-option:is(:hover, .active) { background: var(--surface-3); }
+:root[data-electron-client][data-theme] .pre-tools-failure-options { grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); }
+:root[data-electron-client][data-theme] .pre-tools-failure-options .review-approval-option {
+  flex-direction: row;
+  align-items: center;
+  min-height: 44px;
+  padding: 8px 11px;
+}
+.pre-tools-failure-options .review-approval-icon { flex: 0 0 auto; }
+
+:root[data-electron-client][data-theme] :is(.agent-chat-technical, .agent-chat-expandable, .agent-chat-approval-card,
+  .agent-chat-tool-approval-banner, .agent-build-progress, .agent-deep-research-panel, .agent-chat-pending-input-callout,
+  .agent-chat-reply-target, .agent-chat-task-preview, .agent-chat-source-control-compose-tags) {
+  border-radius: var(--desktop-panel-radius);
+  border-color: var(--line);
+  box-shadow: none;
+}
+:root[data-electron-client][data-theme] .markdown-body :is(pre, blockquote) {
+  border-radius: var(--desktop-control-radius);
+  box-shadow: none;
+}
+:root[data-electron-client][data-theme] .markdown-body :not(pre) > code { border-radius: 5px; }
+:root[data-electron-client][data-theme] .markdown-body table {
+  max-width: 100%;
+  border: 1px solid var(--line);
+  border-radius: var(--desktop-control-radius);
+  border-collapse: separate;
+  border-spacing: 0;
+  overflow: auto;
+}
+:root[data-electron-client][data-theme] .markdown-body table :is(th, td) { border: 0; border-bottom: 1px solid var(--line); }
+:root[data-electron-client][data-theme] .markdown-body table tbody:last-child tr:last-child td { border-bottom: 0; }
+
+:root[data-electron-client][data-theme] .desktop-chat-activity-group {
+  padding: 0;
+  border: 0;
+  border-radius: var(--desktop-control-radius);
+  background: transparent;
+  box-shadow: none;
+}
+.desktop-chat-activity-group .agent-chat-tech-trigger-arrow { opacity: .8; transform: none; }
+.desktop-chat-activity-group .agent-chat-tech-trigger.expanded .agent-chat-tech-trigger-arrow { transform: rotate(90deg); }
+.desktop-chat-activity-group .agent-chat-tech-group-body {
+  max-height: 260px;
+  margin-left: 6px;
+  padding-left: 12px;
+  border-left: 1px solid var(--line);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+:root[data-electron-client][data-theme] .desktop-inspector-todos {
+  padding: 12px;
+  background: var(--bg);
+}
+.desktop-inspector-todos .agent-build-progress-head { margin: 0 0 8px; }
+.desktop-inspector-todos .agent-build-progress-head strong { font: 550 13px/1.35 var(--font-ui); color: var(--muted); }
+.desktop-inspector-todos .agent-build-progress-head .material-symbols-rounded { font-size: 15px; }
+.desktop-inspector-todos .agent-build-progress-list { gap: 7px; }
+.desktop-inspector-todos .agent-build-progress-item {
+  grid-template-columns: 15px minmax(0, 1fr);
+  gap: 6px;
+  padding-top: 7px;
+  border-top: 1px solid var(--line);
+}
+.desktop-inspector-todos .agent-build-progress-icon { font-size: 14px; }
+.desktop-inspector-todos .agent-build-progress-title-row { flex-wrap: wrap; gap: 2px 6px; }
+.desktop-inspector-todos .agent-build-progress-title-row strong { font: 550 12px/1.35 var(--font-ui); }
+.desktop-inspector-todos .agent-build-progress-copy :is(p, small) { color: var(--muted); font: 11px/1.4 var(--font-ui); }

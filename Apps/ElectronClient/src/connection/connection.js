@@ -10,7 +10,8 @@ const welcome = document.getElementById("welcome");
 const setup = document.getElementById("setup");
 const consoleSection = document.getElementById("console");
 const setupButton = document.getElementById("open-setup");
-const consolePane = createConsolePane(bridge);
+const query = new URLSearchParams(location.search);
+const consolePane = createConsolePane(bridge, query.get("instance"));
 const connection = await bridge.getServer();
 address.value = connection?.server || "";
 const backend = createBackendPane(bridge, (server) => {
@@ -59,7 +60,7 @@ document.addEventListener("keydown", (event) => {
     else show("welcome");
   }
 });
-const requested = new URLSearchParams(location.search).get("view");
+const requested = query.get("view");
 const initial = requested === "backend" && connection?.backend ? "backend"
   : ["setup", "console", "welcome"].includes(requested) ? requested : "welcome";
 show(initial, initial !== "welcome");

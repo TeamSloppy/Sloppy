@@ -1,4 +1,4 @@
-export function createConsolePane(connection) {
+export function createConsolePane(connection, requestedInstanceId) {
   const elements = Object.fromEntries([...document.querySelectorAll("[id^='console-']")]
     .map((element) => [element.id.slice("console-".length), element]));
   const controls = {
@@ -30,6 +30,23 @@ export function createConsolePane(connection) {
     elements.instances.replaceChildren(...(directory?.instances ?? []).map(renderInstance));
     for (const control of Object.values(controls)) control.disabled = busy;
     elements.status.textContent = state?.notice || (signIn ? "Waiting for approval…" : "");
+    if (active && !busy && requestedInstanceId && directory && !elements.detail.open) {
+      const instance = directory.instances.find((item) => item.id === requestedInstanceId && item.status === "active");
+      requestedInstanceId = null;
+      if (instance) chooseInstance(instance);
+    }
+  }
+
+  function chooseInstance(instance) {
+    selectedID = instance.id;
+    elements.name.textContent = instance.name;
+    elements.host.textContent = instance.host;
+    elements.pin.value = "";
+    elements["device-status"].textContent = "Checking access…";
+    elements.identity.hidden = true;
+    elements["verify-form"].hidden = true;
+    elements.detail.showModal();
+    void instanceAction("inspect");
   }
 
   function renderInstance(instance) {
@@ -54,17 +71,7 @@ export function createConsolePane(connection) {
       choose.textContent = "Connect";
       choose.disabled = busy;
       choose.setAttribute("aria-label", "Connect to " + instance.name);
-      choose.onclick = () => {
-        selectedID = instance.id;
-        elements.name.textContent = instance.name;
-        elements.host.textContent = instance.host;
-        elements.pin.value = "";
-        elements["device-status"].textContent = "Checking access…";
-        elements.identity.hidden = true;
-        elements["verify-form"].hidden = true;
-        elements.detail.showModal();
-        void instanceAction("inspect");
-      };
+      choose.onclick = () => chooseInstance(instance);
       row.append(choose);
     }
     return row;

@@ -39,6 +39,8 @@
     "react-markdown": "^10.1.0",
     "react-syntax-highlighter": "^16.1.1",
     "recharts": "^2.15.4",
+    "rehype-raw": "7.0.0",
+    "rehype-sanitize": "6.0.0",
     "remark-gfm": "^4.0.1",
     "vis-data": "^8.0.3",
     "vis-network": "^10.0.2"

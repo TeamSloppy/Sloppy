@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from "react";
 import { DesktopWorkIcon as Icon } from "../work/DesktopWorkChrome";
-import { resolveApiBase } from "../../shared/api/httpClient";
+import { DesktopConnectionStatus } from "./DesktopConnectionStatus";
+import { DesktopMachinePicker } from "./DesktopMachinePicker";
 import "./desktopSidebar.css";
 
 interface NavigationItem {
@@ -11,7 +12,7 @@ interface NavigationItem {
 const primary = ["attention", "sites", "pull-requests", "today", "scheduled", "workspaces", "artifacts"];
 const separate = ["config", "agents", "projects"];
 
-export function DesktopSidebar({ items, selected, compact, mobileOpen, onClose, onToggle, onSelect, chatHost, newChatHost, footer }: {
+export function DesktopSidebar({ items, selected, compact, mobileOpen, onClose, onToggle, onSelect, chatHost, newChatHost, onResize, footer }: {
   items: NavigationItem[];
   selected: string;
   compact: boolean;
@@ -21,9 +22,15 @@ export function DesktopSidebar({ items, selected, compact, mobileOpen, onClose, 
   onSelect: (id: string) => void;
   chatHost: React.Ref<HTMLDivElement>;
   newChatHost: React.Ref<HTMLDivElement>;
+  onResize: (width: number) => void;
   footer: React.ReactNode;
 }) {
   const sidebar = useRef<HTMLElement>(null);
+  const drag = useRef<{ x: number; width: number } | null>(null);
+
+  function resize(width: number) {
+    onResize(Math.round(Math.max(220, Math.min(800, window.innerWidth - 640, width))));
+  }
 
   useEffect(() => {
     const dismiss = (event: Event) => {
@@ -72,14 +79,8 @@ export function DesktopSidebar({ items, selected, compact, mobileOpen, onClose, 
       {!compact && <div ref={chatHost} className="desktop-chat-list-host" />}
     </nav>
     <footer className="desktop-sidebar-footer">
-      <details className="desktop-instance-switch">
-        <summary aria-label="Instances" title="Instances"><Icon name="layers" /></summary>
-        <div className="desktop-footer-menu">
-          <strong>{window.__SLOPPY_CONFIG__?.desktopInstance || new URL(resolveApiBase()).host}</strong>
-          <button type="button" onClick={() => window.sloppyDesktop?.openConsole()}>Sloppy Console</button>
-          <button type="button" onClick={() => window.sloppyDesktop?.chooseServer()}>Change server</button>
-        </div>
-      </details>
+      <DesktopMachinePicker sidebar />
+      <DesktopConnectionStatus />
       <button type="button" aria-label="Manage projects" title="Projects" onClick={() => go("projects")}><Icon name="folder_open" /></button>
       <details>
         <summary aria-label="More sections" title="More sections"><Icon name="more_horiz" /></summary>
@@ -97,5 +98,23 @@ export function DesktopSidebar({ items, selected, compact, mobileOpen, onClose, 
         <Icon name="settings" />
       </button>
     </footer>
+    {!compact && <div className="desktop-sidebar-resize" role="separator" aria-label="Resize sidebar"
+      aria-orientation="vertical" tabIndex={0}
+      onPointerDown={(event) => {
+        if (event.button !== 0 || !sidebar.current) return;
+        drag.current = { x: event.clientX, width: sidebar.current.getBoundingClientRect().width };
+        event.currentTarget.setPointerCapture(event.pointerId);
+      }}
+      onPointerMove={(event) => {
+        const start = drag.current;
+        if (start && event.currentTarget.hasPointerCapture(event.pointerId)) resize(start.width + event.clientX - start.x);
+      }}
+      onLostPointerCapture={() => { drag.current = null; }}
+      onKeyDown={(event) => {
+        if (!sidebar.current || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+        event.preventDefault();
+        const width = sidebar.current.getBoundingClientRect().width;
+        resize(event.key === "Home" ? 220 : event.key === "End" ? 800 : width + (event.key === "ArrowLeft" ? -16 : 16));
+      }} />}
   </aside>;
 }

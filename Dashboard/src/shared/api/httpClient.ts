@@ -1,4 +1,4 @@
-import { beginRequest, coalesceRead } from "./requestPerformance";
+import { beginRequest, coalesceRead, recordCorePayload } from "./requestPerformance";
 import { emitNotification } from "../../features/notifications/notificationBus";
 import {
   captureDashboardAuth,
@@ -43,6 +43,7 @@ export async function requestBlob(path: string, signal?: AbortSignal): Promise<B
       return null;
     }
     const blob = await response.blob();
+    recordCorePayload("received", blob);
     finish(response, "completed");
     return blob;
   } catch {
@@ -160,6 +161,11 @@ function isProtectedDashboardRequest(path: string) {
 
 async function parseJSONSafely<TData>(response: Response): Promise<TData | null> {
   try {
+    if (window.__SLOPPY_CONFIG__?.desktopConnectionManaged) {
+      const body = await response.text();
+      recordCorePayload("received", body);
+      return JSON.parse(body) as TData;
+    }
     return (await response.json()) as TData;
   } catch {
     return null;
@@ -246,6 +252,7 @@ export async function requestJson<TResponse, TBody = unknown>(
     requestInit.signal = controller.signal;
     let response: Response | null = null;
     try {
+      recordCorePayload("sent", requestInit.body);
       response = await fetch(requestURL, requestInit);
       markNetworkConnected();
       const data = await parseJSONSafely<TResponse>(response);

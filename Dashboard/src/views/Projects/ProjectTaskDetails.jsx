@@ -1,5 +1,6 @@
 import { TaskQueuePanel } from "./TaskQueuePanel";
 import { TaskStageAssignmentsEditor } from "./TaskStageAssignmentsEditor";
+import { TaskResponsibilitySummary } from "./TaskResponsibilitySummary";
 import React, { useState, useRef, useEffect, useCallback, useMemo, forwardRef } from "react";
 import { createPortal } from "react-dom";
 import ReactMarkdown from "react-markdown";
@@ -2014,6 +2015,7 @@ export function TaskDetailView({
                         value={editDraft.title}
                         onChange={(e) => updateEditDraft("title", e.target.value)}
                         placeholder="Task title"
+                        aria-label="Task title"
                     />
                     {desktop && <>
                         <div className="desktop-task-badges">
@@ -2031,6 +2033,11 @@ export function TaskDetailView({
                                 <dt>Created by</dt><dd>{createdByLabel}</dd>
                                 <dt>Updated</dt><dd>{formatRelativeTime(task.updatedAt)}</dd>
                             </dl> : <div id="td-task-properties-body">{renderPropertiesBody()}</div>}
+                            {isSideView && <details className="desktop-task-responsibilities">
+                                <summary>Stage responsibilities</summary>
+                                <TaskResponsibilitySummary task={task} actors={createModalActors} teams={createModalTeams}
+                                    agentDirectory={agentDirectory} expanded showHeading={false} />
+                            </details>}
                         </section>
                         <h2 className="desktop-task-description">Description</h2>
                     </>}

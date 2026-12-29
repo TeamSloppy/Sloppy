@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChatApprovalModePicker } from "../agents/components/ChatApprovalModePicker";
-import { resolveApiBase } from "../../shared/api/httpClient";
+import { DesktopMachinePicker } from "../desktop/DesktopMachinePicker";
 
 type Choice = { id: string; label: string; icon: string };
 
@@ -119,7 +119,7 @@ export function WorkComposerControls({
             {mode === item.id ? <span className="material-symbols-rounded work-menu-check" aria-hidden="true">check</span> : null}
           </button>)}
         </div>
-        {reasoningOptions.length ? <div className="work-composer-menu-group" role="group" aria-label="Reasoning effort">
+        {!window.sloppyDesktop && reasoningOptions.length ? <div className="work-composer-menu-group" role="group" aria-label="Reasoning effort">
           <span className="work-composer-menu-label">Reasoning</span>
           {reasoningOptions.map((item) => <button type="button" role="menuitemradio" key={item.id} aria-checked={reasoning === item.id} disabled={disabled} onClick={() => choose(() => onReasoningChange(item.id))}>{item.label}{reasoning === item.id ? " ✓" : ""}</button>)}
         </div> : null}
@@ -130,17 +130,11 @@ export function WorkComposerControls({
       </div> : null}
     </div>
     <div className="work-composer-meta">
-    {window.sloppyDesktop && <button type="button" className="desktop-composer-server"
-      title={window.__SLOPPY_CONFIG__?.desktopInstance || resolveApiBase()} aria-label="Change server"
-      onClick={window.__SLOPPY_CONFIG__?.desktopRelay ? window.sloppyDesktop.openConsole : window.sloppyDesktop.chooseServer}>
-      <span className="material-symbols-rounded" aria-hidden="true">computer</span>
-      <span>{window.__SLOPPY_CONFIG__?.desktopInstance || new URL(resolveApiBase()).hostname}</span>
-      <span className="material-symbols-rounded" aria-hidden="true">expand_more</span>
-    </button>}
+    {window.sloppyDesktop && <DesktopMachinePicker />}
     <ChatApprovalModePicker mode={approvalPolicy.mode} busy={approvalPolicy.busy} disabled={stopping}
       align={window.sloppyDesktop ? "start" : "end"}
       error={approvalPolicy.error} unavailable={!approvalPolicy.known} onSelect={(value) => void approvalPolicy.select(value)} onRetry={approvalPolicy.retry} />
-    <div className="work-composer-model">{modelPicker}<span className="material-symbols-rounded work-model-chevron" aria-hidden="true">expand_more</span></div>
+    <div className="work-composer-model">{modelPicker}{!window.sloppyDesktop && <span className="material-symbols-rounded work-model-chevron" aria-hidden="true">expand_more</span>}</div>
     {contextIndicator}
     </div>
     {busy && action !== "stop" ? <button type="button" className="work-composer-action recording"

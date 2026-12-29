@@ -4,6 +4,7 @@ declare global {
     desktopConnectionManaged?: boolean;
     desktopPlatform?: string;
     desktopInstance?: string;
+    desktopInstanceId?: string;
     desktopRelay?: boolean;
     accentColor?: string;
     theme?: "minimal" | "brutalist" | "modern";
@@ -17,6 +18,13 @@ declare global {
       chooseServer: () => void;
       openConsole: () => void;
       openBrowser: () => void;
+      workspaceBrowserAction: (id: string, action: "open" | "back" | "forward" | "reload" | "close", value?: string) => Promise<{ error?: string }>;
+      workspaceBrowserLayout: (id: string | null, bounds: { x: number; y: number; width: number; height: number } | null) => void;
+      onWorkspaceBrowserEvent: (callback: (event: {
+        id: string;
+      } & ({ type: "open"; url: string } | { type: "close" } | {
+        type: "state"; url: string; title: string; loading: boolean; back: boolean; forward: boolean; error: string;
+      })) => void) => () => void;
       onBrowserDraft: (callback: (text: string) => void) => () => void;
       openBackend: () => void;
       manageDevices: () => void;
@@ -29,6 +37,7 @@ declare global {
       directory: () => Promise<{ account: { name: string; email: string };
         devices: { id: string; name: string; status: string; online: boolean }[];
         instances: { id: string; name: string; host: string; space: string; status: string }[] } | null>;
+      selectInstance: (id: string) => void;
       devices: (platform: string, id?: string) => Promise<{
         devices?: { name: string; id: string; state: string; ready: boolean }[]; preview?: string; error?: string;
       }>;

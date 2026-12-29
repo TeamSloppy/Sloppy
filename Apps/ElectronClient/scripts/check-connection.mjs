@@ -61,8 +61,18 @@ async function shot(page, name) {
 async function setupConsole() {
   await desktop.evaluate(({ net, shell, safeStorage }) => {
     const real = net.fetch.bind(net);
+    const storedFixtures = new Map();
     safeStorage.isAsyncEncryptionAvailable = async () => true;
-    safeStorage.encryptStringAsync = async () => Buffer.from("protected fixture");
+    safeStorage.encryptStringAsync = async (value) => {
+      const key = `protected fixture ${storedFixtures.size}`;
+      storedFixtures.set(key, value);
+      return Buffer.from(key);
+    };
+    safeStorage.decryptStringAsync = async (buffer) => {
+      const result = storedFixtures.get(buffer.toString());
+      if (result === undefined) throw new Error("Unrecognized secure storage fixture.");
+      return { result, isTemporarilyUnavailable: false, shouldReEncrypt: false };
+    };
     const mock = globalThis.consoleTest = { opens: [], flows: 0, polls: 0, empty: false, approved: false };
     const instanceID = "09F1538E-516C-4F47-B0DA-60BDFEB6C572";
     const hostID = "71253C0A-5341-46C7-BC90-B4E98ECB6CD7";
@@ -205,7 +215,7 @@ async function checkBrowser(start) {
 async function checkConsole(start) {
   const connect = start.getByRole("button", { name: /Connect to Sloppy/ });
   await connect.click();
-  await start.getByRole("button", { name: /Back/ }).click();
+  await start.locator("#console-back").click();
   await connect.click();
   const signIn = start.getByRole("button", { name: "Sign in to Console" });
   await signIn.waitFor();
@@ -340,6 +350,18 @@ async function checkSelfHosted(start, browser) {
   console.log("123, 140 · Core and client releases, no matching build, check failure, view and dismiss passed");
   await page.keyboard.press("Escape");
   console.log("98 · Refreshed personal and shared instances, registered devices and Console controls");
+  if (process.platform !== "win32") {
+    await page.getByLabel("Instances", { exact: true }).click();
+    const selected = desktop.waitForEvent("window", { timeout: 6500 });
+    await page.getByRole("button", { name: /Personal Core/ }).click();
+    const connection = await selected;
+    const verification = connection.getByRole("dialog");
+    await verification.getByText("Personal Core", { exact: true }).waitFor();
+    await verification.getByLabel("Server fingerprint or connection link").waitFor();
+    await verification.getByRole("button", { name: "Cancel" }).click();
+    await connection.close();
+    console.log("Machine picker selected the intended instance and opened its verification flow");
+  }
   await page.getByLabel("Instances", { exact: true }).click();
   const reopened = desktop.waitForEvent("window", {timeout: 6500});
   await page.getByRole("button", { name: "Sloppy Console", exact: true }).click();
