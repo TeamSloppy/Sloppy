@@ -93,9 +93,8 @@ actor WorkflowExecutionJournal {
     }
 
     var persistence: WorkflowRunner.Persistence {
-        .init(saveRun: { try await self.save(run: $0) },
-              saveStep: { try await self.save(step: $0) },
-              saveAction: { try await self.save(action: $0) })
+        .init(checkpoint: { try await self.save(run: $0, waiting: $1) },
+              saveStep: { try await self.save(step: $0) })
     }
 
     func bindEnvironment(_ environment: WorkflowEnvironmentBinding) async throws {
@@ -140,7 +139,7 @@ actor WorkflowExecutionJournal {
 
     private func cancelParallelWaiter(_ id: UUID) { parallelInputWaiters.removeValue(forKey: id)?.resume() }
 
-    func persistParallelChange(step: WorkflowRunStep? = nil, action: WorkflowPendingAction? = nil) async throws {
+    func persistRunChange(step: WorkflowRunStep? = nil, action: WorkflowPendingAction? = nil) async throws {
         try commit()
         await store.saveWorkflowRun(state.run)
         if let step, let current = state.steps.first(where: { $0.id == step.id }) { await store.saveWorkflowRunStep(current) }
@@ -200,15 +199,24 @@ actor WorkflowExecutionJournal {
         try await flush()
     }
 
-    private func save(run: WorkflowRun) async throws {
+    private func save(run: WorkflowRun, waiting: WorkflowRunner.HumanWait?) async throws {
         var run = run
         run.environment = run.environment ?? state.run.environment
         state.run = run
-        try commit()
-        await store.saveWorkflowRun(run)
+        if let waiting {
+            record(step: waiting.step)
+            state.actions.append(waiting.action)
+        }
+        try await persistRunChange(step: waiting?.step, action: waiting?.action)
     }
 
     private func save(step: WorkflowRunStep) async throws {
+        record(step: step)
+        try commit()
+        await store.saveWorkflowRunStep(step)
+    }
+
+    private func record(step: WorkflowRunStep) {
         if let retry = state.retryStepId, step.id != retry, state.steps.first(where: { $0.id == retry })?.nodeId == step.nodeId { state.retryStepId = nil }
         if let index = state.steps.firstIndex(where: { $0.id == step.id }) { state.steps[index] = step }
         else { state.steps.append(step) }
@@ -217,15 +225,6 @@ actor WorkflowExecutionJournal {
             state.steps.removeAll { $0.id == step.id }
             state.steps.append(step)
         }
-        try commit()
-        await store.saveWorkflowRunStep(step)
-    }
-
-    private func save(action: WorkflowPendingAction) async throws {
-        if let index = state.actions.firstIndex(where: { $0.id == action.id }) { state.actions[index] = action }
-        else { state.actions.append(action) }
-        try commit()
-        await store.saveWorkflowPendingAction(action)
     }
 
     func suspend() throws {

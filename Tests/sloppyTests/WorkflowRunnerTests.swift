@@ -58,7 +58,14 @@ func workflowRunnerPausesForHumanApproval() async throws {
     #expect(run.status == .waitingForHuman)
     #expect(action.nodeId == "approval")
     #expect(action.prompt == "Approve?")
-    #expect(await recorder.actions.count == 1)
+    let waits = await recorder.humanWaits
+    let checkpoint = try #require(waits.first)
+    #expect(waits.count == 1)
+    #expect(checkpoint.action == action)
+    #expect(checkpoint.step.runId == run.id)
+    #expect(checkpoint.step.nodeId == action.nodeId)
+    #expect(checkpoint.step.status == .waiting)
+    #expect(await recorder.steps.filter { $0.nodeId == action.nodeId }.count == 1)
 }
 
 @Test
@@ -346,14 +353,13 @@ private func workflowDefinition(nodes: [WorkflowNode], edges: [WorkflowEdge]) ->
 private actor WorkflowRecorder {
     private(set) var runs: [WorkflowRun] = []
     private(set) var steps: [WorkflowRunStep] = []
-    private(set) var actions: [WorkflowPendingAction] = []
+    private(set) var humanWaits: [WorkflowRunner.HumanWait] = []
     private(set) var taskUpdates: [String] = []
 
     var persistence: WorkflowRunner.Persistence {
         WorkflowRunner.Persistence(
-            saveRun: { [weak self] run in await self?.save(run: run) },
-            saveStep: { [weak self] step in await self?.save(step: step) },
-            saveAction: { [weak self] action in await self?.save(action: action) }
+            checkpoint: { [weak self] run, waiting in await self?.save(run: run, waiting: waiting) },
+            saveStep: { [weak self] step in await self?.save(step: step) }
         )
     }
 
@@ -361,15 +367,16 @@ private actor WorkflowRecorder {
         taskUpdates.append("\(projectId):\(taskId):\(status)")
     }
 
-    private func save(run: WorkflowRun) {
+    private func save(run: WorkflowRun, waiting: WorkflowRunner.HumanWait?) {
+        #expect((run.status == .waitingForHuman) == (waiting != nil))
+        if let waiting {
+            humanWaits.append(waiting)
+            steps.append(waiting.step)
+        }
         runs.append(run)
     }
 
     private func save(step: WorkflowRunStep) {
         steps.append(step)
-    }
-
-    private func save(action: WorkflowPendingAction) {
-        actions.append(action)
     }
 }

@@ -12,6 +12,7 @@ Ready work and dependency changes wake the project dispatcher. The periodic swee
 4. A managed background command keeps its identity, bounded output and exit status across an abrupt Core restart. A new Core can wait for and stop that command. Never send a signal based solely on a saved PID. Explicit cleanup still terminates owned commands.
 5. An opted-in initiative advances toward its success criteria using structured decisions and evidence from completed tasks. Preserve initiative links, prevent duplicate steps and stop on missing input, exhausted budget or explicit pause. Only confirm completion with evidence.
 6. Compare the same deterministic workloads before and after the change. Track agent distribution, unnecessary model calls, premature claims, duplicate execution and recovery of work. Verify cold recovery with real storage and a real subprocess. Document the limits of these measurements.
+7. When a workflow asks for input, the first durable snapshot showing a human wait must include the waiting step and the unresolved action, including in child and parallel workflows. Reproduce by polling a child run until it first reports `waitingForHuman`, reading its action immediately and resolving it after a restart. Separate saves previously exposed a wait with no action.
 
 ## Using the feature
 

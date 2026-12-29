@@ -23,10 +23,18 @@ struct WorkflowRunner {
         var reportProgress: (@Sendable ([String: JSONValue]) async throws -> Void)? = nil
     }
 
+    struct HumanWait: Sendable {
+        let step: WorkflowRunStep
+        let action: WorkflowPendingAction
+    }
+
     struct Persistence: Sendable {
-        var saveRun: @Sendable (WorkflowRun) async throws -> Void
+        var checkpoint: @Sendable (WorkflowRun, HumanWait?) async throws -> Void
         var saveStep: @Sendable (WorkflowRunStep) async throws -> Void
-        var saveAction: @Sendable (WorkflowPendingAction) async throws -> Void
+
+        func saveRun(_ run: WorkflowRun, waiting: HumanWait? = nil) async throws {
+            try await checkpoint(run, waiting)
+        }
     }
 
     typealias ToolExecutor = @Sendable (WorkflowNode, Context, [String: JSONValue]) async -> ToolInvocationResult?
@@ -287,11 +295,10 @@ struct WorkflowRunner {
                     output: ["status": .string("waiting")],
                     startedAt: startedAt
                 )
-                try await persistence.saveStep(step)
                 run.status = .waitingForHuman
                 run.currentNodeIds = [node.id]
-                try await persistence.saveRun(run)
-                try await persistence.saveAction(action)
+                // A reader must be able to resolve the action as soon as it sees the wait.
+                try await persistence.saveRun(run, waiting: .init(step: step, action: action))
                 return .waitingForHuman(run, action)
 
             case .end:
