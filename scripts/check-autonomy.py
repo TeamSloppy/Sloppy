@@ -457,7 +457,7 @@ class PickupFixture(GoalFixture):
         return targets[0]
 
 
-def exercise_pickup(api, fixture, project, version):
+def exercise_pickup(api, fixture, project, version, pickup_window):
     def pickup(enabled):
         api("projects/probe", {"automaticTaskPickupEnabled": enabled, "autopilotSettings": {
             "enabled": True, "mode": "parallel", "defaultAgentId": "builder", "maxParallelTasks": 4,
@@ -493,14 +493,14 @@ def exercise_pickup(api, fixture, project, version):
 
     def observe(ids, started):
         statuses = board()
-        while time.monotonic() - started < 10 and any(statuses[task] == "ready" for task in ids):
+        while time.monotonic() - started < pickup_window and any(statuses[task] == "ready" for task in ids):
             time.sleep(0.1)
             statuses = board()
-        # Freeze the pickup result at ten seconds. Give those workers time to
+        # Freeze the pickup result at the cutoff. Give those workers time to
         # finish their tools under load, without crediting any later pickup.
         picked = {task for task in ids if statuses[task] != "ready"}
         pickup_elapsed = time.monotonic() - started
-        while time.monotonic() - started < 40 and not all(
+        while time.monotonic() - started < pickup_window + 30 and not all(
             statuses[task] == "done" and settled(task) for task in picked
         ):
             time.sleep(0.1)
@@ -558,15 +558,16 @@ def wait_for_history(project, earliest):
     return cutoff
 
 
-def check_rollout(baseline, executable, root, fixture):
+def check_rollout(baseline, executable, root, fixture, pickup_window):
+    print(f"Pickup window: {pickup_window}s per batch, completion deadline: {pickup_window + 30}s")
     project = root / "crash-test" / "projects" / "probe"
     started = datetime.now(timezone.utc).replace(microsecond=0)
     with running_core(baseline, root, fixture) as (api, _, _, _):
         create_project(api, fixture)
-        before = exercise_pickup(api, fixture, project, "Baseline")
+        before = exercise_pickup(api, fixture, project, "Baseline", pickup_window)
     rollout = wait_for_history(project, started)
     with running_core(executable, root, fixture) as (api, _, _, _):
-        after = exercise_pickup(api, fixture, project, "Candidate")
+        after = exercise_pickup(api, fixture, project, "Candidate", pickup_window)
     # Equal windows must include the first control even if the second run is faster.
     until = wait_for_history(project, rollout + (rollout - started))
     result = compare(project, rollout, until=until)
@@ -590,7 +591,14 @@ if __name__ == "__main__":
     modes.add_argument("--interrupt-worker", action="store_true", help="Stop after the second worker saved its result")
     modes.add_argument("--compare-with", type=Path, metavar="BASELINE",
                        help="Compare pickup and completion across two local Core binaries in one disposable workspace")
+    parser.add_argument("--pickup-window", type=int, metavar="SECONDS",
+                        help="Observe pickup with --compare-with (default 10 seconds, use 90 to include a maintenance sweep)")
     args = parser.parse_args()
+    if args.pickup_window is not None:
+        if not args.compare_with:
+            parser.error("--pickup-window requires --compare-with")
+        if args.pickup_window <= 0:
+            parser.error("--pickup-window must be positive")
     with tempfile.TemporaryDirectory(prefix="sloppy-recovery-") as directory:
         root = Path(directory).resolve()
         fixture = None
@@ -603,7 +611,7 @@ if __name__ == "__main__":
         try:
             executable = args.executable.resolve(strict=True)
             if args.compare_with:
-                check_rollout(args.compare_with.resolve(strict=True), executable, root, fixture)
+                check_rollout(args.compare_with.resolve(strict=True), executable, root, fixture, args.pickup_window or 10)
             else:
                 check(executable, root, fixture)
         except Exception:

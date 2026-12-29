@@ -143,8 +143,11 @@ The `--interrupt-worker` variant crashes Core after the worker saves a result an
 
 To compare two binaries, build the target branch in a second checkout and set `BASELINE` to the absolute path of its `sloppy` executable. Keep each executable beside its own SwiftPM resources. The comparison starts that binary first. It creates a control ticket with pickup enabled and waits for the terminal worker event to be recorded. It queues three tickets with pickup paused, then resumes pickup. It observes pickup for up to ten seconds and allows the workers already admitted up to forty seconds from resumption to finish. Both times are printed separately. It cancels outstanding Ready tickets after observation so they cannot leak into the candidate run. It upgrades the same disposable workspace and repeats the workload. It checks every exported file and verifies that the two equal windows in the report match the observed completions.
 
+The short check measures prompt dispatch. It cancels unclaimed tasks before the default maintenance sweep can run. For an end-to-end comparison, repeat with `--pickup-window 90` so both versions get a chance to pick up work during a sweep. Compare the time from resuming pickup to the last assignment and the last verified file, even when both versions finish every task. The option takes a positive number of seconds and applies equally to both versions. Workers have a further 30 seconds beyond the pickup window to finish.
+
 ```sh
 python3 -B scripts/check-autonomy.py "$(swift build --show-bin-path)/sloppy" --compare-with "$BASELINE"
+python3 -B scripts/check-autonomy.py "$(swift build --show-bin-path)/sloppy" --compare-with "$BASELINE" --pickup-window 90
 ```
 
 Run the crash and regression checks independently.
