@@ -6,8 +6,15 @@ import FoundationNetworking
 #endif
 
 /// Signal provider progress that is not visible as assistant text to the runtime.
-package enum ModelStreamActivity {
-    @TaskLocal package static var onProgress: (@Sendable () async -> Void)?
+package struct ModelStreamActivity: Sendable {
+    // Binding an async closure directly can crash in swift_task_localValuePush
+    // on optimized Linux builds. Use a named value for the stream's lifetime.
+    @TaskLocal package static var current: ModelStreamActivity?
+    package let onProgress: @Sendable () async -> Void
+
+    package init(onProgress: @escaping @Sendable () async -> Void) {
+        self.onProgress = onProgress
+    }
 }
 
 /// OpenAI OAuth model implementation.
@@ -342,7 +349,7 @@ private extension OpenAIOAuthModel {
         var request = URLRequest(url: responsesEndpoint)
         request.httpMethod = "POST"
         // Let the runtime's idle watchdog decide when an agent stream has stalled.
-        if ModelStreamActivity.onProgress != nil {
+        if ModelStreamActivity.current != nil {
             request.timeoutInterval = max(httpSession.configuration.timeoutIntervalForRequest, 150)
         }
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -444,9 +451,9 @@ private extension OpenAIOAuthModel {
                 }
             } else if let reasoning = parseSSEReasoningDelta(line) {
                 reasoningCapture?.append(reasoning)
-                await ModelStreamActivity.onProgress?()
+                await ModelStreamActivity.current?.onProgress()
             } else if functionCallAccumulator.consume(line: line) {
-                await ModelStreamActivity.onProgress?()
+                await ModelStreamActivity.current?.onProgress()
             } else if let completed = try parseSSEResponseCompleted(line) {
                 responseId = completed.responseId
                 usage = UsageInfo(

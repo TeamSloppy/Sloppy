@@ -15,12 +15,14 @@ private actor ProgressCount {
     @Test func reasoningAndToolDeltasKeepTheStreamActiveWithoutAssistantText() async throws {
         let progress = ProgressCount()
         let session = makeSession("progress")
-        try await ModelStreamActivity.$onProgress.withValue({ await progress.increment() }) {
+        let activity = ModelStreamActivity { await progress.increment() }
+        try await ModelStreamActivity.$current.withValue(activity) {
             for try await _ in session.streamResponse(to: "Run", generating: String.self) {
                 Issue.record("Internal progress leaked as assistant text")
             }
         }
         #expect(await progress.value == 2)
+        #expect(ModelStreamActivity.current == nil)
     }
 
     @Test(arguments: [true, false])
