@@ -326,26 +326,60 @@ final class ProcessPipeReader: @unchecked Sendable {
         else { try? handle.close() }
     }
 
+    #if os(Windows)
+    // On small Windows runners a readability callback per pipe can occupy
+    // the dispatch pool before the other streams get a chance to drain.
+    // Give each pipe one turn, even if its sibling is continuously writable.
+    static func pump(stdout: ProcessPipeReader, stderr: ProcessPipeReader) async {
+        var idleDelayMs = 1
+        while !Task.isCancelled {
+            let readOutput = stdout.poll()
+            let readError = stderr.poll()
+            if readOutput || readError {
+                idleDelayMs = 1
+                await Task.yield()
+            } else {
+                try? await Task.sleep(for: .milliseconds(idleDelayMs))
+                idleDelayMs = min(25, idleDelayMs * 2)
+            }
+        }
+    }
+
+    private func poll() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return !stopped && drainLocked()
+    }
+
+    @discardableResult
+    private func drainLocked() -> Bool {
+        let pipe = handle._handle
+        var available: DWORD = 0
+        guard PeekNamedPipe(pipe, nil, 0, nil, &available, nil), available > 0 else { return false }
+        // Read only the initial snapshot. A descendant can keep the pipe open
+        // and write more data while the foreground process is being stopped.
+        var bytes = [UInt8](repeating: 0, count: min(Int(available), 65_536))
+        while available > 0 {
+            var count: DWORD = 0
+            guard ReadFile(pipe, &bytes, min(available, DWORD(bytes.count)), &count, nil), count > 0 else { return false }
+            buffer.append(Data(bytes.prefix(Int(count))))
+            available -= count
+        }
+        return true
+    }
+    #else
     private func drainLocked() {
         var bytes = [UInt8](repeating: 0, count: 65_536)
         while true {
-            #if os(Windows)
-            let pipe = handle._handle
-            var available: DWORD = 0
-            guard PeekNamedPipe(pipe, nil, 0, nil, &available, nil), available > 0 else { return }
-            var count: DWORD = 0
-            guard ReadFile(pipe, &bytes, min(available, DWORD(bytes.count)), &count, nil), count > 0 else { return }
-            buffer.append(Data(bytes.prefix(Int(count))))
-            #else
             let count = bytes.withUnsafeMutableBytes { raw in
                 read(handle.fileDescriptor, raw.baseAddress, raw.count)
             }
             if count < 0 && errno == EINTR { continue }
             guard count > 0 else { return }
             buffer.append(Data(bytes.prefix(count)))
-            #endif
         }
     }
+    #endif
 }
 
 func runForegroundProcess(
@@ -377,8 +411,10 @@ func runForegroundProcess(
     let stdoutReader = ProcessPipeReader(handle: stdout.fileHandleForReading, buffer: stdoutBuffer)
     let stderrReader = ProcessPipeReader(handle: stderr.fileHandleForReading, buffer: stderrBuffer)
     defer {
+        #if !os(Windows)
         stdout.fileHandleForReading.readabilityHandler = nil
         stderr.fileHandleForReading.readabilityHandler = nil
+        #endif
         stdoutReader.stop()
         stderrReader.stop()
     }
@@ -397,23 +433,31 @@ func runForegroundProcess(
     }
     process.currentDirectoryURL = cwd
 
+    #if !os(Windows)
     stdout.fileHandleForReading.readabilityHandler = { _ in
         stdoutReader.drain()
     }
     stderr.fileHandleForReading.readabilityHandler = { _ in
         stderrReader.drain()
     }
+    #endif
 
     do { try process.run() }
     catch {
+        #if !os(Windows)
         stdout.fileHandleForReading.readabilityHandler = nil
         stderr.fileHandleForReading.readabilityHandler = nil
+        #endif
         _ = stdoutBuffer.finishCapture()
         _ = stderrBuffer.finishCapture()
         throw error
     }
     try? stdout.fileHandleForWriting.close()
     try? stderr.fileHandleForWriting.close()
+    #if os(Windows)
+    let outputTask = Task { await ProcessPipeReader.pump(stdout: stdoutReader, stderr: stderrReader) }
+    defer { outputTask.cancel() }
+    #endif
     if let standardInput {
         do {
             try stdin.fileHandleForWriting.write(contentsOf: standardInput)
@@ -430,8 +474,13 @@ func runForegroundProcess(
         await terminateProcess(process)
     }
 
+    #if os(Windows)
+    outputTask.cancel()
+    await outputTask.value
+    #else
     stdout.fileHandleForReading.readabilityHandler = nil
     stderr.fileHandleForReading.readabilityHandler = nil
+    #endif
 
     // Serialize with in-flight callbacks, then drain final bytes without waiting
     // for a descendant process that may still hold a pipe open.

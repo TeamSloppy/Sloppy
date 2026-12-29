@@ -91,11 +91,16 @@ jobs:
             throw "Windows runtime regression tests failed."
           }
           Get-Content windows-runtime-tests.log -Tail 120
-      - name: Check worktree quotas, review handoff and Core recovery
+      - name: Check worktree quotas, concurrent Git output and review handoff
+        timeout-minutes: 15
         shell: pwsh
         run: |
           swift test --skip-build --no-parallel --filter 'kanbanAutopilotReviewRetriesAndRepairsWithoutPublishing|kanbanAutopilotReviewEscalatesInsteadOfReplaying|kanbanReadyPilotHandsOffVerifiedChangesWithoutAutopilotOrCommit|worktreeStorage|gitWorktree|gitCLISourceControlProvider'
           if ($LASTEXITCODE -ne 0) { throw "Windows worktree and review tests failed." }
+      - name: Check Windows Core crash recovery
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
           $bin = swift build --show-bin-path
           if ($LASTEXITCODE -ne 0) { throw "Could not locate the Windows Core build." }
           python -B scripts/check-autonomy.py (Join-Path $bin 'sloppy.exe') --interrupt-worker
