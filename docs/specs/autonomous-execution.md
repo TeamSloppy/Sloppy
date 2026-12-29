@@ -49,13 +49,42 @@ Recovery covers a Core crash on the same host and workspace. It does not preserv
 
 ## Observed results
 
+### Windows review queue
+
+On Windows a task requiring a local review checkout stopped before the first worker ran. The quota check tried to run `/usr/bin/du` and failed with Cocoa error 3584. Reproduce with `kanbanAutopilotReviewRetriesAndRepairsWithoutPublishing` and `kanbanReadyPilotHandsOffVerifiedChangesWithoutAutopilotOrCommit`. Core must count nested and hidden files, avoid following links into other directories and keep enforcing the configured limit before and after creating a checkout.
+
+The Windows API test measured 16,384 bytes under a hidden directory. Adding links to an external directory and back to the worktree root left the total unchanged. Deleting the test file returned usage to zero. The cleanup test also checks that active, unmerged and dirty checkouts survive.
+
+When running the Git suite under load, the last review had been approved when the original eight-second test deadline elapsed. The two tests with multiple real Git operations now allow thirty seconds and exit as soon as the terminal state arrives. The tests still require the same attempts, review results and checkout contents.
+
 ### Transaction compatibility
 
 The Swift 6.2 Linux build rejected the SQLite handle passed to the transaction helper and captured by its closure. The connection must stay inside the store actor for the entire synchronous transaction. Both a failed compare-and-swap and a failed write must roll back without updating the fallback cache. Check the Swift 6.2 build as well as the project dispatch and goal recovery tests.
 
 ### Release build regression
 
-On Linux with Swift 6.3.2, the release binary reproducibly exited with SIGSEGV on the first real project worker in `scripts/check-autonomy.py`. LLDB stopped in `swift_task_localValuePush` in the nested turn bindings in `RuntimeSystem.postMessage`. The expected behavior is to reach the worker's first tool call with its own start hook, recovery flag and steering callback. Run the HTTP checks with a release binary as well as a debug one.
+On Linux with Swift 6.3.2, the release binary reproducibly exited with SIGSEGV on the first project worker in `scripts/check-autonomy.py`. LLDB stopped in `swift_task_localValuePush` in `RuntimeSystem.postMessage`, then in the progress binding in `respondInline`. A standalone optimized Swift program reproduced the crash when binding an optional asynchronous callback directly. Storing that callback in a named struct delivered the progress event and exited successfully.
+
+The response methods now pass an immutable turn context through each retry. The provider receives a scoped `ModelStreamActivity` value. The worker must reach its first tool call with its own start hook, recovery flag and steering callback. Run the HTTP checks with a release binary as well as a debug one.
+
+With Swift 6.3.2 the original `fb82b215` release also failed on the positive control. That crash is excluded from the pickup comparison. The corrected Linux release passed all four crash trials described below.
+
+### Pausing and resuming pickup
+
+Five paired runs used the Linux debug builds of `fb82b215` and `e498443f` (the merge of #84), Swift 6.3.2, local SQLite and a deterministic loopback model. Each pair used a fresh workspace, upgraded it between versions and compared equal time windows. Each run first completed one control task, then queued three tasks while pickup was paused. After enabling pickup the script allowed ten seconds for those three tasks. It checked the exported JSON against the input independently of the model and the task status.
+
+| Observed across five pairs | Before | After |
+| --- | ---: | ---: |
+| Control files verified | 5/5 | 5/5 |
+| Files verified after enabling pickup | 0/15 | 15/15 |
+| First worker within five seconds of Ready | 5/20 | 20/20 |
+| Ready to Done without a user status change | 5/20 | 20/20 |
+| Done without a user status change among started tasks | 5/5 | 20/20 |
+| Tasks with multiple workers | 0 | 0 |
+
+Including every Ready task exposed a **75 percentage point** completion difference. Looking only at work that found a worker gave 100% in both versions. This fixture measures queue pickup and correct file output under a fixed policy. Model quality, cost and the time a user saves on a live project require separate observations.
+
+The Linux CI check also compares the release executable with itself. This control caught a short observation window when the first build processed the entire batch in less than five seconds. The script now waits for five seconds of history after the last Ready transition in each window and checks that both runs counted all four tasks.
 
 ### Dispatcher comparison
 
@@ -111,7 +140,7 @@ Use a disposable checkout. The HTTP check starts a local test Core and a determi
 
 The `--interrupt-worker` variant crashes Core after the worker saves a result and before the worker confirms its finish. One command exits while Core is down. Its supervisor must record the exit before Core starts again. The test checks that recovery blocks the goal, links the exact task, and waits for manual confirmation. The report must count one human status change in this case and zero during the planning crash.
 
-To compare two binaries, build the target branch in a second checkout and set `BASELINE` to the absolute path of its `sloppy` executable. Keep each executable beside its own SwiftPM resources. The comparison starts that binary first. It creates a control ticket with pickup enabled and waits for the terminal worker event to be recorded. It queues three tickets with pickup paused, then resumes pickup and observes the batch for up to ten seconds. It cancels outstanding Ready tickets after observation so they cannot leak into the candidate run. It upgrades the same disposable workspace and repeats the workload. It checks every exported file and verifies that the two equal windows in the report match the observed completions.
+To compare two binaries, build the target branch in a second checkout and set `BASELINE` to the absolute path of its `sloppy` executable. Keep each executable beside its own SwiftPM resources. The comparison starts that binary first. It creates a control ticket with pickup enabled and waits for the terminal worker event to be recorded. It queues three tickets with pickup paused, then resumes pickup. It observes pickup for up to ten seconds and allows the workers already admitted up to forty seconds from resumption to finish. Both times are printed separately. It cancels outstanding Ready tickets after observation so they cannot leak into the candidate run. It upgrades the same disposable workspace and repeats the workload. It checks every exported file and verifies that the two equal windows in the report match the observed completions.
 
 ```sh
 python3 -B scripts/check-autonomy.py "$(swift build --show-bin-path)/sloppy" --compare-with "$BASELINE"
