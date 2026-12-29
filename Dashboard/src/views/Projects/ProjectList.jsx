@@ -125,6 +125,11 @@ export function ProjectList({
       <section className="project-board-list project-board-list--empty" data-tour-id="projects-overview">
         <article className="project-board-empty">
           <div className="project-board-empty-actions">
+            {!showArchived && archivedCount > 0 && (
+              <button type="button" className="project-archive-toggle-btn" onClick={onToggleArchived}>
+                {archivedCount} archived {archivedCount === 1 ? "project" : "projects"}
+              </button>
+            )}
             {showArchived ? (
               <>
                 <p className="project-new-action-subtitle">No archived projects.</p>

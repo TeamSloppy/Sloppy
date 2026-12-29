@@ -1,3 +1,4 @@
+import { createCoreSocket, type CoreSocket } from "../../shared/api/coreSocket";
 import { useEffect, useRef } from "react";
 import { buildWebSocketURL } from "../../shared/api/httpClient";
 
@@ -19,7 +20,7 @@ export function useKanbanSocket(projectId: string, onEvent: (event: KanbanEvent)
   useEffect(() => {
     if (!projectId) return;
 
-    let socket: WebSocket | null = null;
+    let socket: CoreSocket | null = null;
     let reconnectTimer: number | null = null;
     let disposed = false;
 
@@ -27,7 +28,7 @@ export function useKanbanSocket(projectId: string, onEvent: (event: KanbanEvent)
       if (disposed) return;
 
       const url = buildWebSocketURL(`/v1/projects/${projectId}/kanban/ws`);
-      socket = new WebSocket(url);
+      socket = createCoreSocket(url);
 
       socket.onmessage = (msg) => {
         if (!msg?.data) return;

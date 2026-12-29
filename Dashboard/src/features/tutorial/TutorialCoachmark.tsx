@@ -18,6 +18,14 @@ function findTargetBox(targetId?: string): TargetBox | null {
   if (!element) return null;
   const rect = element.getBoundingClientRect();
   if (rect.width <= 0 || rect.height <= 0) return null;
+  const viewport = element.closest(".desktop-page-content")?.getBoundingClientRect();
+  if (viewport) {
+    const top = Math.max(rect.top, viewport.top + 6);
+    const left = Math.max(rect.left, viewport.left + 6);
+    const width = Math.min(rect.right, viewport.right - 6) - left;
+    const height = Math.min(rect.bottom, viewport.bottom - 6) - top;
+    return width > 0 && height > 0 ? { top, left, width, height } : null;
+  }
   return {
     top: rect.top,
     left: rect.left,
@@ -39,6 +47,15 @@ export function TutorialCoachmark({ hasProjects }: TutorialCoachmarkProps) {
   const [targetBox, setTargetBox] = useState<TargetBox | null>(null);
 
   useEffect(() => {
+    if (!activeStep || !globalThis.window?.__SLOPPY_CONFIG__?.desktopConnectionManaged) return;
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented && !document.querySelector("dialog[open]")) skipTutorial();
+    };
+    window.addEventListener("keydown", escape);
+    return () => window.removeEventListener("keydown", escape);
+  }, [activeStep, skipTutorial]);
+
+  useEffect(() => {
     if (!activeStep?.targetId || !hasProjects) {
       setTargetBox(null);
       return;
@@ -46,12 +63,19 @@ export function TutorialCoachmark({ hasProjects }: TutorialCoachmarkProps) {
 
     let frame = 0;
     const update = () => setTargetBox(findTargetBox(activeStep.targetId));
+    const content = document.querySelector(".desktop-page-content");
+    const observer = content && new MutationObserver(() => {
+      window.cancelAnimationFrame(frame);
+      frame = window.requestAnimationFrame(update);
+    });
+    if (content) observer?.observe(content, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-tour-id"] });
     frame = window.requestAnimationFrame(update);
     window.addEventListener("resize", update);
     window.addEventListener("scroll", update, true);
 
     return () => {
       window.cancelAnimationFrame(frame);
+      observer?.disconnect();
       window.removeEventListener("resize", update);
       window.removeEventListener("scroll", update, true);
     };

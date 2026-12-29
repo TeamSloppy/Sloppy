@@ -34,6 +34,11 @@ async function loadClientConfig() {
 
 async function bootstrap() {
   await loadClientConfig();
+  if (window.__SLOPPY_CONFIG__?.desktopConnectionManaged) {
+    await import("./styles/electron-client.css");
+    document.documentElement.dataset.electronClient = "true";
+    document.documentElement.dataset.desktopPlatform = window.__SLOPPY_CONFIG__.desktopPlatform;
+  }
   initializeDashboardAppearance();
   void markMaterialSymbolsReady();
 

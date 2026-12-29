@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   fetchTaskDiff,
   approveProjectTask,
@@ -12,6 +12,8 @@ import { ReviewDiffPanel } from "./ReviewDiffPanel";
 import { ReviewChatPanel } from "./ReviewChatPanel";
 
 export function TaskReviewView({ project, task, onClose, onProjectRefresh }) {
+  const desktop = Boolean(globalThis.window?.__SLOPPY_CONFIG__?.desktopConnectionManaged);
+  const confirmation = useRef(null);
   const [diffData, setDiffData] = useState(null);
   const [comments, setComments] = useState([]);
   const [loadingDiff, setLoadingDiff] = useState(true);
@@ -70,7 +72,8 @@ export function TaskReviewView({ project, task, onClose, onProjectRefresh }) {
 
   async function handleApprove() {
     if (working) return;
-    if (!window.confirm("Approve this task? The worktree branch will be merged.")) return;
+    if (!taskId) return;
+    if (!desktop && !window.confirm("Approve this task? The worktree branch will be merged.")) return;
     setWorking(true);
     setStatusText("Approving...");
     const ok = await approveProjectTask(projectId, taskId);
@@ -143,7 +146,7 @@ export function TaskReviewView({ project, task, onClose, onProjectRefresh }) {
             type="button"
             className="task-review-action-btn danger"
             onClick={() => setShowRejectDialog(true)}
-            disabled={working}
+            disabled={working || !taskId}
             title="Reject task"
           >
             <span className="material-symbols-rounded" aria-hidden="true">close</span>
@@ -153,8 +156,8 @@ export function TaskReviewView({ project, task, onClose, onProjectRefresh }) {
           <button
             type="button"
             className="task-review-action-btn approve"
-            onClick={handleApprove}
-            disabled={working}
+            onClick={desktop ? () => confirmation.current?.showModal() : handleApprove}
+            disabled={working || !taskId || loadingDiff}
             title="Approve and merge"
           >
             <span className="material-symbols-rounded" aria-hidden="true">check</span>
@@ -183,12 +186,25 @@ export function TaskReviewView({ project, task, onClose, onProjectRefresh }) {
         </div>
 
         <ReviewChatPanel
+          key={taskId}
+          review={desktop ? { projectId, taskId } : null}
           agentId={agentId}
           taskTitle={task?.title || ""}
           diff={rawDiff}
         />
       </div>
 
+      {desktop && <dialog className="desktop-project-dialog" ref={confirmation} aria-label="Approve task">
+        <h2>Approve this task?</h2>
+        <p>Sloppy will merge the worktree branch for “{task?.title}”.</p>
+        <footer>
+          <button type="button" onClick={() => confirmation.current.close()}>Cancel</button>
+          <button type="button" className="project-primary" onClick={() => {
+            confirmation.current.close();
+            void handleApprove();
+          }}>Approve and merge</button>
+        </footer>
+      </dialog>}
       {showRejectDialog && (
         <div className="task-review-dialog-overlay" onClick={() => setShowRejectDialog(false)}>
           <div className="task-review-dialog" onClick={(e) => e.stopPropagation()}>

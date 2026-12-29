@@ -620,14 +620,14 @@ function normalizeChannels(board, channelSessions, agentSessions, agentId) {
     });
 }
 
-export function AgentCronTab({ agentId }) {
+export function AgentCronTab({ agentId, onCreateClose }: { agentId: string; onCreateClose?: () => void }) {
     const [tasks, setTasks] = useState([]);
     const [isLoading, setIsLoading] = useState(true);
     const [error, setError] = useState("");
     const [availableChannels, setAvailableChannels] = useState([]);
     const [isLoadingChannels, setIsLoadingChannels] = useState(true);
 
-    const [isModalOpen, setIsModalOpen] = useState(false);
+    const [isModalOpen, setIsModalOpen] = useState(Boolean(onCreateClose));
     const [editingId, setEditingId] = useState<string | null>(null);
     const [form, setForm] = useState(emptyForm());
     const [testingKey, setTestingKey] = useState("");
@@ -730,6 +730,7 @@ export function AgentCronTab({ agentId }) {
 
     function handleCloseModal() {
         setIsModalOpen(false);
+        onCreateClose?.();
         setEditingId(null);
         setTestStatus("");
     }
@@ -829,16 +830,15 @@ export function AgentCronTab({ agentId }) {
             const success = await createAgentCronTask(agentId, payload);
             if (success) {
                 handleCloseModal();
-                loadData();
+                if (!onCreateClose) loadData();
             } else {
                 alert("Failed to create cron job.");
             }
         }
     }
 
-    return (
-        <>
-            <CronFormModal
+    const editor = (
+        <CronFormModal
                 isOpen={isModalOpen}
                 editingId={editingId}
                 form={form}
@@ -850,8 +850,12 @@ export function AgentCronTab({ agentId }) {
                 onClose={handleCloseModal}
                 onTest={handleTestDraft}
                 onSubmit={handleSubmit}
-            />
-
+        />
+    );
+    if (onCreateClose) return editor;
+    return (
+        <>
+            {editor}
             <div className="agent-content-card entry-editor-card">
                 <div className="agent-content-header">
                     <h3>Automations</h3>

@@ -1185,12 +1185,12 @@ export function RuntimeOverviewView({ workers, events, onNavigateToProject, onNa
 
   return (
     <main className="overview-shell">
-      <Breadcrumbs
+      {globalThis.window?.__SLOPPY_CONFIG__?.desktopConnectionManaged ? <h1>Overview</h1> : <Breadcrumbs
         items={[
           { id: 'overview', label: 'Overview' },
         ]}
         style={{ marginBottom: '20px' }}
-      />
+      />}
 
       {isLoading ? (
         <LoadingSkeleton label="Loading runtime overview…" variant="page" rows={4} />

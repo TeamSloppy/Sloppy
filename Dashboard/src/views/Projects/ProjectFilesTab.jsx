@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
 import { oneDark } from "react-syntax-highlighter/dist/esm/styles/prism";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { fetchProjectFiles, fetchProjectFileContent } from "../../api";
 import { LoadingSkeleton } from "../../components/LoadingSkeleton";
 
@@ -186,6 +188,7 @@ function FileTreeNode({ projectId, name, type, path, depth, selectedPath, onSele
 }
 
 export function ProjectFilesTab({ project }) {
+  const [preview, setPreview] = useState(true);
   const [rootEntries, setRootEntries] = useState(null);
   const [rootLoading, setRootLoading] = useState(true);
   const [selectedPath, setSelectedPath] = useState(null);
@@ -254,6 +257,7 @@ export function ProjectFilesTab({ project }) {
   }, [project.id]);
 
   const language = useMemo(() => languageForPath(selectedPath), [selectedPath]);
+  const markdown = globalThis.window?.__SLOPPY_CONFIG__?.desktopConnectionManaged && language === "markdown" && fileContent && !fileError && !fileLoading;
 
   const showMobileFileOverlay = narrowLayout && Boolean(selectedPath);
 
@@ -267,14 +271,19 @@ export function ProjectFilesTab({ project }) {
       <div className="pft-viewer-head">
         <span className="material-symbols-rounded pft-viewer-path-icon">description</span>
         <span className="pft-viewer-path">{selectedPath}</span>
+        {markdown && <button className="desktop-file-mode" type="button" onClick={() => setPreview(!preview)}>
+          {preview ? "Source" : "Preview"}
+        </button>}
       </div>
       <div className="pft-viewer-body">
-        <FileSyntaxBlock
+        {markdown && preview ? <article className="artifact-document desktop-markdown">
+          <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={{ img: ({alt}) => <span>{alt}</span> }}>{fileContent.content}</ReactMarkdown>
+        </article> : <FileSyntaxBlock
           language={language}
           fileLoading={fileLoading}
           fileError={fileError}
           fileContent={fileContent}
-        />
+        />}
       </div>
     </>
   );

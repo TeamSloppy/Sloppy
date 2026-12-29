@@ -51,6 +51,33 @@ function FilterPicker({ label, value, options, onChange, multiple = false, place
   </div>;
 }
 
+export function DesktopKanbanFilters({ filters, tasks, actors, teams, onCreate, expanded, onToggle }) {
+  const { filter } = filters.state;
+  const fields = [["status", "All statuses"], ["priority", "All priorities"], ["assignee", "All assignees"]];
+  function choose(field, value) {
+    const id = "desktop-" + field;
+    const rules = filter.rules.filter((rule) => rule.id !== id);
+    if (value) rules.push({ id, field, operation: "is", values: [value] });
+    filters.setFilter({ ...filter, rules });
+  }
+  return <section className="desktop-kanban-filters" data-tour-id="desktop-task-filters" aria-label="Filter tasks">
+    <label className="desktop-task-search">
+      <span className="material-symbols-rounded" aria-hidden="true">search</span>
+      <input type="search" aria-label="Filter tasks" placeholder="Filter tasks" value={filter.query}
+        onChange={event => filters.setFilter({ ...filter, query: event.target.value })} />
+    </label>
+    {fields.map(([field, label]) => {
+      const rule = filter.rules.find(item => item.id === "desktop-" + field);
+      return <FilterPicker key={field} label={label} value={rule?.values[0] || ""}
+        options={[{ id: "", label }, ...filterValueOptions(field, tasks, actors, teams)]}
+        onChange={value => choose(field, value)} />;
+    })}
+    <button className="desktop-board-more" type="button" aria-expanded={expanded} aria-label="Board options"
+      title="Board options" onClick={onToggle}><span className="material-symbols-rounded" aria-hidden="true">more_horiz</span></button>
+    <button type="button" className="desktop-create-task" data-tour-id="desktop-create-task" onClick={onCreate}>＋ New Task</button>
+  </section>;
+}
+
 export function KanbanFilters({ filters, tasks, actors, teams, visibleCount }) {
   const { state, active, modified } = filters;
   const [editing, setEditing] = useState(null);

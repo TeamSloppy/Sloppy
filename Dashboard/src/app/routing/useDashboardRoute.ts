@@ -14,6 +14,7 @@ import {
 interface DashboardRouteController {
   setMemoryRoute: (tab: string, scopeType?: string, scopeId?: string | null) => void;
   route: DashboardRoute;
+  restoreRoute: (route: DashboardRoute) => void;
   setSection: (section: string) => void;
   setConfigSection: (sectionId: string | null) => void;
   setProjectRoute: (projectId: string | null, projectTab?: string | null, projectTaskReference?: string | null) => void;
@@ -97,7 +98,7 @@ export function useDashboardRoute(): DashboardRouteController {
       const normalizedProjectTab = normalizedProjectID
         ? normalizeProjectTab(String(projectTab || DEFAULT_PROJECT_TAB).toLowerCase())
         : null;
-      const normalizedTaskReference = normalizedProjectID && normalizedProjectTab === "tasks"
+      const normalizedTaskReference = normalizedProjectID && (normalizedProjectTab === "tasks" || normalizedProjectTab === "review")
         ? String(projectTaskReference || "").trim() || null
         : null;
 
@@ -202,6 +203,7 @@ export function useDashboardRoute(): DashboardRouteController {
   );
 
   return {
+    restoreRoute: setRoute,
     setMemoryRoute,
     route,
     setSection,

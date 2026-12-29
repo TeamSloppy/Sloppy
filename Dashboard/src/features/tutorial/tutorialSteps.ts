@@ -86,3 +86,51 @@ export const tutorialSteps: TutorialStep[] = [
     targetId: "actors-board-actions"
   }
 ];
+
+export const desktopTutorialSteps: TutorialStep[] = [
+  {
+    id: "welcome", title: "Work in a project",
+    body: "This tour follows a project from its first task to a workflow. You can leave at any time with Escape.",
+    route: { section: "projects" }
+  },
+  {
+    id: "projects", title: "Choose a project",
+    body: "Open a project here to find its files, chats, and tasks together. The folder button at the bottom of the sidebar brings you back.",
+    route: { section: "projects" }, targetId: "projects-overview"
+  },
+  {
+    id: "board", title: "Find a task",
+    body: "Use the filters to find tasks by status, priority, or assignee. Board options include archived tasks.",
+    route: { section: "projects", projectTab: "tasks" }, targetId: "desktop-task-filters"
+  },
+  {
+    id: "create", title: "Create a task",
+    body: "Choose New Task to describe the work and select an assignee. A new task starts in the backlog.",
+    route: { section: "projects", projectTab: "tasks" }, targetId: "desktop-create-task"
+  },
+  {
+    id: "move", title: "Follow progress",
+    body: "Open a card to read its comments and history. Drag it into a different column to change its status.",
+    route: { section: "projects", projectTab: "tasks" }, targetId: "desktop-board"
+  },
+  {
+    id: "workflows", title: "Define a workflow",
+    body: "Connect steps in the workflow editor. Open Activity to see previous runs and inspect individual steps.",
+    route: { section: "projects", projectTab: "workflows" }, targetId: "desktop-workflows"
+  },
+  {
+    id: "automation", title: "Schedule work",
+    body: "Automations run a saved workflow on a schedule or on demand. Check its run history here.",
+    route: { section: "projects", projectTab: "automation" }, targetId: "desktop-automation"
+  },
+  {
+    id: "project-settings", title: "Project settings",
+    body: "Choose which teams and channels belong to the project. Review task sync and automatic pickup before enabling them.",
+    route: { section: "projects", projectTab: "settings" }, targetId: "desktop-settings"
+  },
+  {
+    id: "actors", title: "Connect your team",
+    body: "The map shows people and agents. Open Delegation Tree to see who can pass work to whom.",
+    route: { section: "actors" }, targetId: "actors-board-actions"
+  }
+];

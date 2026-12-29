@@ -1,5 +1,60 @@
-import React from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { AggregatedModelPicker } from "./AggregatedModelPicker";
+import type { AggregatedModelOption } from "../../agents/utils/aggregateProviderModels";
+
+type Alias = { id: number; name: string; model: string };
+
+function DesktopAliases({ aliases, models, status, onChange }: {
+  aliases: Record<string, string>; models: AggregatedModelOption[]; status: string;
+  onChange: (aliases: Record<string, string>) => void;
+}) {
+  const nextId = useRef(0);
+  const entries = () => Object.entries({ fast: "", heavy: "", ...aliases })
+    .map(([name, model]) => ({ id: ++nextId.current, name, model }));
+  const [rows, setRows] = useState<Alias[]>(entries);
+  const saved = JSON.stringify(aliases);
+  const lastChange = useRef(saved);
+  useEffect(() => {
+    if (lastChange.current !== saved) {
+      setRows(entries());
+      lastChange.current = saved;
+    }
+  }, [saved]);
+  function update(items: Alias[]) {
+    setRows(items);
+    const duplicate = items.some((item, index) => item.name.trim() &&
+      items.some((other, n) => n !== index && other.name.trim() === item.name.trim()));
+    if (duplicate) return;
+    const values = Object.fromEntries(items.filter(item => item.name.trim() && item.model.trim())
+      .map(item => [item.name.trim(), item.model.trim()]));
+    lastChange.current = JSON.stringify(values);
+    if (lastChange.current !== saved) onChange(values);
+  }
+  function patch(row: Alias, change: Partial<Alias>) {
+    update(rows.map(item => item.id === row.id ? { ...item, ...change } : item));
+  }
+  return <section className="desktop-preferences desktop-aliases">
+    <p>Aliases for fast, heavy, and specialized models.</p>
+    <h3>Aliases</h3>
+    {status && <small role="status">{status}</small>}
+    {rows.map(row => {
+      const duplicate = row.name.trim() && rows.some(item => item.id !== row.id && item.name.trim() === row.name.trim());
+      return <div key={row.id} className="desktop-pref-block">
+        <label className="desktop-pref-row">Alias
+          <input value={row.name} placeholder="Alias name" aria-invalid={Boolean(duplicate)} onChange={event => patch(row, { name: event.target.value })} />
+        </label>
+        {duplicate && <p role="alert">Choose a unique alias.</p>}
+        <AggregatedModelPicker label="Model" aria-label="Model" value={row.model} aggregatedModels={models}
+          allowCustomId onChange={model => patch(row, { model })} />
+        <small>Choose a model or enter an ID and press Return. Leave empty to remove the alias.</small>
+        <div className="desktop-pref-actions">
+          <button type="button" onClick={() => update(rows.filter(item => item.id !== row.id))}>Remove</button>
+        </div>
+      </div>;
+    })}
+    <button type="button" onClick={() => update([...rows, { id: ++nextId.current, name: "", model: "" }])}>Add Alias</button>
+  </section>;
+}
 
 export function ModelRoutingEditor({
   draftConfig,
@@ -10,6 +65,10 @@ export function ModelRoutingEditor({
   const routing = draftConfig.modelRouting || {};
   const fast = routing.fast ?? "";
   const heavy = routing.heavy ?? "";
+  if (globalThis.window?.__SLOPPY_CONFIG__?.desktopConnectionManaged) {
+    return <DesktopAliases aliases={routing} models={modelRoutingCatalog} status={modelRoutingCatalogStatus}
+      onChange={aliases => mutateDraft(draft => { draft.modelRouting = aliases; })} />;
+  }
 
   return (
     <section className="entry-editor-card">

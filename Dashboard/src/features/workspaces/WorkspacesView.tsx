@@ -1,23 +1,32 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { CoreApi } from "../../shared/api/coreApi";
 import { WorkspaceCanvas } from "./WorkspaceCanvas";
+import { WorkPicker } from "../work/WorkPicker";
 import type { WorkspaceRecord, WorkspaceTemplate } from "./types";
 
 interface WorkspacesViewProps {
   coreApi: CoreApi;
   workspaceId: string | null;
   onWorkspaceRouteChange: (workspaceId: string | null) => void;
+  projects?: { id?: unknown; name?: unknown }[];
+  fixedProject?: { id: string; name: string };
 }
 
-export function WorkspacesView({ coreApi, workspaceId, onWorkspaceRouteChange }: WorkspacesViewProps) {
+export function WorkspacesView({ coreApi, workspaceId, onWorkspaceRouteChange, projects = [], fixedProject }: WorkspacesViewProps) {
   const isEmbeddedWorkspace = useMemo(
     () => new URLSearchParams(window.location.search).get("embed") === "workspace",
     []
   );
-  const projectId = useMemo(() => {
+  const [projectId, setProjectId] = useState(() => {
     const value = new URLSearchParams(window.location.search).get("projectId");
-    return value?.trim() || "";
-  }, []);
+    return fixedProject?.id || value?.trim() || "";
+  });
+  const desktop = Boolean(globalThis.window?.__SLOPPY_CONFIG__?.desktopConnectionManaged && !isEmbeddedWorkspace);
+  const [grid, setGrid] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [createError, setCreateError] = useState("");
+  const generation = useRef(0);
   const [workspaces, setWorkspaces] = useState<WorkspaceRecord[]>([]);
   const [templates, setTemplates] = useState<WorkspaceTemplate[]>([]);
   const [query, setQuery] = useState("");
@@ -29,29 +38,41 @@ export function WorkspacesView({ coreApi, workspaceId, onWorkspaceRouteChange }:
   const createDialogRef = useRef<HTMLElement | null>(null);
 
   const refresh = useCallback(async () => {
+    const revision = ++generation.current;
     setLoading(true);
-    const [workspaceItems, templateItems] = await Promise.all([
-      coreApi.fetchWorkspaces(projectId ? { projectId } : undefined),
-      coreApi.fetchWorkspaceTemplates()
-    ]);
-    setWorkspaces(workspaceItems as unknown as WorkspaceRecord[]);
-    setTemplates(templateItems as unknown as WorkspaceTemplate[]);
-    setLoading(false);
-  }, [coreApi, projectId]);
+    setError("");
+    try {
+      const [workspaceItems, templateItems] = await Promise.all([
+        coreApi.fetchWorkspaces((!desktop || fixedProject) && projectId ? { projectId } : undefined),
+        coreApi.fetchWorkspaceTemplates()
+      ]);
+      if (revision !== generation.current) return;
+      setWorkspaces(workspaceItems as unknown as WorkspaceRecord[]);
+      setTemplates(templateItems as unknown as WorkspaceTemplate[]);
+    } catch {
+      if (revision === generation.current) setError("Could not load canvases.");
+    } finally { if (revision === generation.current) setLoading(false); }
+  }, [coreApi, projectId, desktop, fixedProject?.id]);
 
   useEffect(() => {
     void refresh();
+    return () => { generation.current++; };
   }, [refresh]);
 
   useEffect(() => {
+    if (fixedProject) return;
     document.body.classList.add("workspace-native-route");
     return () => document.body.classList.remove("workspace-native-route");
-  }, []);
+  }, [fixedProject?.id]);
 
   const closeCreateDialog = useCallback(() => {
+    if (saving) return;
+    setCreateError("");
+    setTitle("");
+    setTemplateId("");
     setCreateOpen(false);
     window.requestAnimationFrame(() => createButtonRef.current?.focus());
-  }, []);
+  }, [saving]);
 
   const handleCreateDialogKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
     if (event.key === "Escape") {
@@ -78,18 +99,24 @@ export function WorkspacesView({ coreApi, workspaceId, onWorkspaceRouteChange }:
   const selectedWorkspace = workspaces.find((workspace) => workspace.id === workspaceId) || null;
   const filtered = useMemo(() => {
     const normalized = query.trim().toLowerCase();
-    if (!normalized) return workspaces;
-    return workspaces.filter((workspace) => `${workspace.title} ${workspace.description}`.toLowerCase().includes(normalized));
-  }, [query, workspaces]);
+    return workspaces.filter((workspace) =>
+      (!desktop || (workspace.projectId || "") === projectId) &&
+      (!normalized || `${workspace.title} ${workspace.description}`.toLowerCase().includes(normalized)));
+  }, [query, workspaces, projectId, desktop]);
 
   const createWorkspace = async () => {
+    if (saving) return;
+    setSaving(true);
+    setCreateError("");
     const normalizedTitle = title.trim() || "Untitled workspace";
     const created = await coreApi.createWorkspace({
       title: normalizedTitle,
       templateId: templateId || undefined,
       projectId: projectId || undefined
-    }) as unknown as WorkspaceRecord | null;
-    if (!created) return;
+    }).catch(() => null) as unknown as WorkspaceRecord | null;
+    setSaving(false);
+    if (!created?.id) { setCreateError("Could not create this canvas. Try again."); return; }
+    setQuery("");
     setWorkspaces((items) => [created, ...items]);
     setTitle("");
     setTemplateId("");
@@ -103,7 +130,7 @@ export function WorkspacesView({ coreApi, workspaceId, onWorkspaceRouteChange }:
         coreApi={coreApi}
         workspace={selectedWorkspace}
         templates={templates}
-        onBack={() => onWorkspaceRouteChange(null)}
+        onBack={() => { onWorkspaceRouteChange(null); void refresh(); }}
         showsBackButton={!isEmbeddedWorkspace}
       />
     );
@@ -115,7 +142,10 @@ export function WorkspacesView({ coreApi, workspaceId, onWorkspaceRouteChange }:
         <div className="workspaces-title-group">
           <span className="workspaces-app-icon material-symbols-rounded" aria-hidden="true">space_dashboard</span>
           <div>
-            <h1>{projectId ? "Project Workspaces" : "Workspaces"}</h1>
+            <h1>{fixedProject ? "Project Canvases" : desktop ? "Canvases" : projectId ? "Project Workspaces" : "Workspaces"}</h1>
+            {fixedProject && <span>Canvases in {fixedProject.name}</span>}
+            {desktop && !fixedProject && <WorkPicker label="Canvases in" value={projectId} onChange={(value) => { setProjectId(value); setQuery(""); }}
+              options={[{ id: "", label: "Personal" }, ...projects.map((item) => ({ id: String(item.id), label: String(item.name || item.id) }))]} />}
             <p>
               {projectId
                 ? "Canvases connected to this project"
@@ -130,7 +160,7 @@ export function WorkspacesView({ coreApi, workspaceId, onWorkspaceRouteChange }:
           onClick={() => setCreateOpen(true)}
           data-testid="workspace-create-button"
         >
-          <span className="material-symbols-rounded" aria-hidden="true">add</span> New Workspace
+          <span className="material-symbols-rounded" aria-hidden="true">add</span> {desktop ? "New Canvas" : "New Workspace"}
         </button>
       </header>
 
@@ -141,8 +171,8 @@ export function WorkspacesView({ coreApi, workspaceId, onWorkspaceRouteChange }:
           <input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search"
-            aria-label="Search workspaces"
+            placeholder={desktop ? "Search canvases" : "Search"}
+            aria-label={desktop ? "Search canvases" : "Search workspaces"}
           />
           {query && (
             <button type="button" onClick={() => setQuery("")} aria-label="Clear search">
@@ -150,23 +180,33 @@ export function WorkspacesView({ coreApi, workspaceId, onWorkspaceRouteChange }:
             </button>
           )}
         </label>
-        <span className="workspaces-count">{filtered.length} {filtered.length === 1 ? "workspace" : "workspaces"}</span>
+        {desktop ? <div className="desktop-canvas-controls" role="group" aria-label="Canvas layout">
+          <span>{filtered.length}</span>
+          <button type="button" aria-label="Refresh canvases" disabled={loading} onClick={() => void refresh()}>
+            <span className="material-symbols-rounded" aria-hidden="true">refresh</span>
+          </button>
+          <span>Canvas layout</span>
+          {[false, true].map((mode) => <button key={String(mode)} type="button" aria-label={mode ? "Grid" : "List"}
+            aria-pressed={grid === mode} onClick={() => setGrid(mode)}>
+            <span className="material-symbols-rounded" aria-hidden="true">{mode ? "grid_view" : "view_list"}</span>
+          </button>)}
+        </div> : <span className="workspaces-count">{filtered.length} {filtered.length === 1 ? "workspace" : "workspaces"}</span>}
       </section>
 
-      {loading ? (
+      {error ? <p role="alert">{error} <button type="button" onClick={() => void refresh()}>Retry</button></p> : loading ? (
         <div className="workspace-loading">Loading workspaces…</div>
       ) : filtered.length === 0 ? (
         <section className="workspaces-empty">
           <div className="workspaces-empty-visual">
-            <span className="material-symbols-rounded" aria-hidden="true">gesture</span>
+            <span className="material-symbols-rounded" aria-hidden="true">{desktop ? "grid_view" : "gesture"}</span>
             <i /><i /><i />
           </div>
-          <h2>No Workspaces</h2>
+          <h2>{desktop ? query ? "No matching canvases" : "No Canvases" : "No Workspaces"}</h2>
           <p>Create a blank canvas or start from a template. Your agents can build on it with you.</p>
-          <button className="workspace-primary-button" type="button" onClick={() => setCreateOpen(true)}>Create Workspace</button>
+          <button className="workspace-primary-button" type="button" onClick={() => setCreateOpen(true)}>{desktop ? "Create Canvas" : "Create Workspace"}</button>
         </section>
       ) : (
-        <section className="workspaces-grid" aria-label="Workspaces">
+        <section className={`workspaces-grid${grid ? " desktop-canvas-grid" : ""}`} aria-label="Workspaces">
           {filtered.map((workspace) => (
             <button
               className="workspace-card"
@@ -207,7 +247,7 @@ export function WorkspacesView({ coreApi, workspaceId, onWorkspaceRouteChange }:
               <div>
                 <span className="workspace-sheet-icon material-symbols-rounded" aria-hidden="true">dashboard_customize</span>
                 <div>
-                  <h2 id="create-workspace-title">New Workspace</h2>
+                  <h2 id="create-workspace-title">{desktop ? "New Canvas" : "New Workspace"}</h2>
                   <p>Choose a starting point for your canvas.</p>
                 </div>
               </div>
@@ -241,9 +281,12 @@ export function WorkspacesView({ coreApi, workspaceId, onWorkspaceRouteChange }:
                 </button>
               ))}
             </div>
+            {createError && <p role="alert">{createError}</p>}
             <footer>
               <button className="workspace-button" type="button" onClick={closeCreateDialog}>Cancel</button>
-              <button className="workspace-primary-button" type="button" onClick={() => void createWorkspace()}>Create Workspace</button>
+              <button className="workspace-primary-button" type="button" disabled={saving} onClick={() => void createWorkspace()}>
+                {saving ? "Creating…" : desktop ? "Create Canvas" : "Create Workspace"}
+              </button>
             </footer>
           </section>
         </div>

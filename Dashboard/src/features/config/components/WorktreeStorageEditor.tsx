@@ -15,6 +15,7 @@ export function WorktreeStorageEditor() {
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
   const [feedback, setFeedback] = useState("");
+  const desktop = Boolean(globalThis.window?.__SLOPPY_CONFIG__?.desktopConnectionManaged);
   const limitGB = Number(limit);
   const validLimit = Number.isInteger(limitGB) && limitGB >= 1 && limitGB <= 9_223_372_036;
 
@@ -61,16 +62,18 @@ export function WorktreeStorageEditor() {
   }
 
   return (
-    <section className="entry-editor-card" aria-label="Worktree storage" aria-busy={busy}>
+    <section className={desktop ? "desktop-preferences" : "entry-editor-card"} aria-label="Worktree storage" aria-busy={busy}>
+      {desktop && <><p>Disk usage, storage limit, and cleanup.</p><h3>Worktree storage</h3></>}
       {storage ? <>
-        <div className="entry-editor-head">
+        <div className={desktop ? "desktop-pref-row" : "entry-editor-head"}>
+          {desktop && <span>Disk usage</span>}
           <strong>{gigabytes.format(storage.usedBytes / 1_000_000_000)} GB of {storage.limitGB} GB used</strong>
         </div>
-        <form className="entry-form-grid worktree-storage-form" onSubmit={(event) => {
+        <form className={desktop ? "desktop-pref-block" : "entry-form-grid worktree-storage-form"} onSubmit={(event) => {
           event.preventDefault();
           if (!busy && validLimit && limitGB !== storage.limitGB) void save();
         }}>
-          <label>
+          <label className={desktop ? "desktop-pref-row" : undefined}>
             Storage limit (GB)
             <input type="number" min="1" max="9223372036" step="1" required value={limit}
               onChange={(event) => setLimit(event.target.value)} disabled={busy} />

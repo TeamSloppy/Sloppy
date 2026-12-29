@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { createCoreApi, migrationRequest } from "../../shared/api/coreApi";
 import type { MigrationCatalog, MigrationCategory, MigrationItem, MigrationJob, MigrationPreview, MigrationSelection, MigrationSource, MigrationSourceKind } from "./migrationTypes";
@@ -177,7 +177,35 @@ function MigrationDialog({ onClose }: { onClose: () => void }) {
   return createPortal(<dialog ref={dialogRef} className="migration-modal" aria-label="Data migration" onCancel={onClose}><div className="migration-dialog"><MigrationWizard onClose={onClose} /></div></dialog>, document.body);
 }
 
-export function MigrationLaunchNotice({ onboarding = false }: { onboarding?: boolean }) {
+function DesktopMigrationOffer({ sources, onImport, onDismiss }: {
+  sources: MigrationSource[];
+  onImport: () => void;
+  onDismiss: () => void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const dialog = ref.current;
+    dialog?.showModal();
+    return () => dialog?.close();
+  }, []);
+  const names = [...new Set(sources.map((source) => sourceNames[source.kind]))];
+  return <dialog ref={ref} className="desktop-migration-offer" aria-labelledby="migration-offer-title"
+    aria-describedby="migration-offer-description" onCancel={onDismiss}>
+    <h2 id="migration-offer-title">Bring your work to Sloppy</h2>
+    <p id="migration-offer-description">
+      Found {names.join(", ")}. Import skills, MCP, conversations and memory from this Core.
+    </p>
+    <footer>
+      <button type="button" onClick={onDismiss}>Later</button>
+      <button type="button" onClick={onImport}>Import data</button>
+    </footer>
+  </dialog>;
+}
+
+export function MigrationLaunchNotice({ onboarding = false, onOpenSettings }: {
+  onboarding?: boolean;
+  onOpenSettings?: () => void;
+}) {
   const [sources, setSources] = useState<MigrationSource[]>([]);
   const [open, setOpen] = useState(false);
   const [dismissed, setDismissed] = useState(false);
@@ -201,6 +229,10 @@ export function MigrationLaunchNotice({ onboarding = false }: { onboarding?: boo
     sources.forEach(source => seen.add(source.id)); localStorage.setItem(`migration.offeredSources:${resolveApiBase()}`, JSON.stringify([...seen]));
   }
   if ((!sources.length || dismissed) && !open) return null;
+  if (onOpenSettings) {
+    return <DesktopMigrationOffer sources={sources} onDismiss={() => setDismissed(true)}
+      onImport={() => { setDismissed(true); onOpenSettings(); }} />;
+  }
   return <>
     {!open && <aside className="migration-notice"><strong>Found {sources.map(source => source.kind).join(", ")} on Core.</strong><span>Bring skills, MCP, conversations and memory to Sloppy.</span><button type="button" onClick={() => { markOffered(); setOpen(true); }}>Import data</button><button type="button" onClick={() => { markOffered(); setDismissed(true); }}>{onboarding ? "Skip" : "Later"}</button></aside>}
     {open && <MigrationDialog onClose={() => { setOpen(false); setDismissed(true); }} />}

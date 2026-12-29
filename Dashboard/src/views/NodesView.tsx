@@ -258,7 +258,7 @@ function MeshModalFrame({
   );
 }
 
-export function NodesView({ coreApi }: { coreApi: CoreApi }) {
+export function NodesView({ coreApi, defaultNodeId = "" }: { coreApi: CoreApi; defaultNodeId?: string }) {
   const [nodes, setNodes] = useState<AnyRecord[]>([]);
   const [localNode, setLocalNode] = useState<AnyRecord | null>(null);
   const [projects, setProjects] = useState<AnyRecord[]>([]);
@@ -289,7 +289,7 @@ export function NodesView({ coreApi }: { coreApi: CoreApi }) {
   const [nodePublicKey, setNodePublicKey] = useState("");
   const [nodeRoles, setNodeRoles] = useState("worker");
   const [nodeCapabilities, setNodeCapabilities] = useState("run_agent,git");
-  const [selectedNodeId, setSelectedNodeId] = useState("");
+  const [selectedNodeId, setSelectedNodeId] = useState(defaultNodeId);
   const [isLoading, setIsLoading] = useState(true);
   const [busyAction, setBusyAction] = useState("");
   const [error, setError] = useState("");

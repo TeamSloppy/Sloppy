@@ -1,5 +1,5 @@
 import { resolveApiBase } from "../../shared/api/httpClient";
-import { KanbanFilters } from "../../features/kanban-filters/KanbanFilters";
+import { DesktopKanbanFilters, KanbanFilters } from "../../features/kanban-filters/KanbanFilters";
 import { useTaskFilters } from "../../features/kanban-filters/useTaskFilters";
 import { hasTaskFilter, taskFilterStorageKey, taskMatchesFilter } from "../../features/kanban-filters/taskFilters";
 import { TaskResponsibilitySummary } from "./TaskResponsibilitySummary";
@@ -31,6 +31,18 @@ import { TaskDetailView, TASK_SIDE_VIEW_STORAGE_KEY, clampTaskSideViewWidthPerce
 
 const BOARD_STATUSES = ["backlog", "ready", "in_progress", "needs_review", "waiting_input", "blocked", "done"]
     .map((id) => TASK_STATUSES.find((status) => status.id === id));
+const DESKTOP_COLUMNS = [
+    { id: "ready", title: "To Do", statuses: ["todo", "backlog", "ready"] },
+    { id: "in_progress", title: "In Progress", statuses: ["in_progress"] },
+    { id: "needs_review", title: "Needs Review", statuses: ["needs_review"] },
+    { id: "done", title: "Done", statuses: ["done"] },
+    { id: "blocked", title: "Other", statuses: null }
+];
+const DESKTOP_PRIMARY_STATUSES = new Set(DESKTOP_COLUMNS.flatMap((column) => column.statuses || []));
+
+function desktopColumnContains(column, task) {
+    return column.statuses ? column.statuses.includes(task.status) : !DESKTOP_PRIMARY_STATUSES.has(task.status);
+}
 
 function assigneeInitials(name) {
     const parts = String(name || "?")
@@ -304,6 +316,7 @@ export function ProjectTasksTab(props) {
 
 function ProjectTasksBoard({
     filterStorageKey,
+    desktop = false,
     project,
     onUpdateProject,
     onTeamsChange,
@@ -331,6 +344,7 @@ function ProjectTasksBoard({
     onOpenReview
 }) {
     const [compactCards, setCompactCards] = useState(true);
+    const [boardOptions, setBoardOptions] = useState(false);
     const [agentDirectory, setAgentDirectory] = useState({});
     const [showArchive, setShowArchive] = useState(false);
     const [archivedTasks, setArchivedTasks] = useState([]);
@@ -405,9 +419,17 @@ function ProjectTasksBoard({
         [archivedTasks, boardFilters.state.filter]
     );
     useEffect(() => { setContextMenu(null); }, [boardFilters.state.filter]);
+    const boardColumns = desktop ? DESKTOP_COLUMNS : BOARD_STATUSES;
+    const columns = useMemo(() => boardColumns.map((column) => ({
+        ...column,
+        tasks: sortProjectKanbanColumnTasks(filteredActiveTasks.filter((task) =>
+            desktop ? desktopColumnContains(column, task) : task.status === column.id))
+    })), [boardColumns, desktop, filteredActiveTasks]);
     const visibleTaskSelectionOrder = useMemo(
-        () => buildProjectTaskSelectionOrder(filteredActiveTasks, BOARD_STATUSES),
-        [filteredActiveTasks]
+        () => desktop
+            ? columns.flatMap((column) => column.tasks.map((task) => String(task.id || "").trim()).filter(Boolean))
+            : buildProjectTaskSelectionOrder(filteredActiveTasks, BOARD_STATUSES),
+        [columns, desktop, filteredActiveTasks]
     );
 
     const visibleTaskIdSet = useMemo(
@@ -634,6 +656,7 @@ function ProjectTasksBoard({
     if (selectedTask) {
         return (
             <TaskDetailView
+                desktop={desktop}
                 project={project}
                 task={selectedTask}
                 editDraft={editDraft}
@@ -687,6 +710,10 @@ function ProjectTasksBoard({
     return (
         <section className={`project-tab-layout project-tab-layout--tasks${sideTask ? " project-tab-layout--with-task-side-view" : ""}`}>
             <section className={`project-pane project-kanban-pane project-team-kanban${compactCards ? " project-team-kanban--compact" : ""}`}>
+                {desktop && <DesktopKanbanFilters filters={boardFilters} tasks={activeTasks} actors={createModalActors} teams={createModalTeams}
+                    expanded={boardOptions} onToggle={() => setBoardOptions(!boardOptions)}
+                    onCreate={() => openCreateTaskModal("backlog")} />}
+                {(!desktop || boardOptions) && <>
                 <TeamBoardPanel project={project} actors={createModalActors} teams={createModalTeams} onUpdateProject={onUpdateProject} onTeamsChange={onTeamsChange} bulkUpdateTasks={bulkUpdateTasks} />
                 <div className="project-kanban-head">
                     <div className="project-kanban-summary">
@@ -729,13 +756,14 @@ function ProjectTasksBoard({
                             <span className="material-symbols-rounded" aria-hidden="true">archive</span>
                             Archive
                         </button>
-                        <button type="button" className="project-primary hover-levitate" onClick={() => openCreateTaskModal("backlog")}>
+                        {!desktop && <button type="button" className="project-primary hover-levitate" onClick={() => openCreateTaskModal("backlog")}>
                             Create Task
-                        </button>
+                        </button>}
                     </div>
                 </div>
 
                 <KanbanFilters filters={boardFilters} tasks={activeTasks} actors={createModalActors} teams={createModalTeams} visibleCount={filteredActiveTasks.length} />
+                </>}
 
                 {selectionMode ? (
                     <div className="project-task-selection-bar">
@@ -802,9 +830,9 @@ function ProjectTasksBoard({
                     </section>
                 ) : null}
 
-                <div className="project-kanban-board">
-                    {BOARD_STATUSES.map((column) => {
-                        const tasks = sortProjectKanbanColumnTasks(filteredActiveTasks.filter((task) => task.status === column.id));
+                <div className="project-kanban-board" data-tour-id={desktop ? "desktop-board" : undefined}>
+                    {columns.map((column) => {
+                        const tasks = column.tasks;
                         const stageRole = column.id === "in_progress" ? "developer" : column.id === "needs_review" ? "reviewer" : null;
                         const roleOwners = stageRole ? createModalActors.filter((actor) => createModalTeams.some((team) => project.teams?.includes(team.id) && memberRoles(team, actor).includes(stageRole))) : [];
 
@@ -820,6 +848,11 @@ function ProjectTasksBoard({
                                     event.preventDefault();
                                     const taskId = event.dataTransfer.getData("text/project-task-id");
                                     if (taskId) {
+                                        if (desktop && tasks.some((task) => String(task.id) === taskId)) {
+                                            setDragOverColumnId(null);
+                                            setDragGhostTask(null);
+                                            return;
+                                        }
                                         moveTask(taskId, column.id).finally(() => {
                                             setDragOverColumnId(null);
                                             setDragGhostTask(null);
@@ -830,7 +863,7 @@ function ProjectTasksBoard({
                                 <header className={`project-kanban-column-head project-kanban-column-head--${column.id}`}>
                                     <span>{column.title}</span>
                                     <strong>{tasks.length}</strong>
-                                    {stageRole && <small className="project-column-owners">{roleOwners.length ? roleOwners.map((actor) => actor.displayName).join(" · ") : `No ${stageRole} assigned`}</small>}
+                                    {stageRole && (!desktop || roleOwners.length > 0) && <small className="project-column-owners">{roleOwners.length ? roleOwners.map((actor) => actor.displayName).join(" · ") : `No ${stageRole} assigned`}</small>}
                                 </header>
                                 <div
                                     className={`project-kanban-column-body${dragOverColumnId === column.id ? " project-kanban-column-body--dragover" : ""}`}

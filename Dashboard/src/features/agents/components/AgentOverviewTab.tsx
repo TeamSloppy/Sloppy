@@ -163,7 +163,7 @@ export function AgentOverviewTab({ agent, navigateToAgent }: any) {
                     <section className="dashboard-section">
                         <div className="dashboard-section-header">
                             <h3>Costs</h3>
-                            <button className="text-button" onClick={() => navigateToAgent(agent.id, 'memories')}>View sessions &rarr;</button>
+                            <button className="text-button" onClick={() => navigateToAgent(agent.id, 'chat')}>View sessions &rarr;</button>
                         </div>
                         <div className="costs-card">
                             <div className="cost-metric">

@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
+import { DesktopAgentProfile, DesktopAgentSections } from "../desktop/DesktopAgentProfile";
 import { LoadingSkeleton } from "../../components/LoadingSkeleton";
 import {
   createAgent as createAgentRequest,
@@ -158,10 +160,11 @@ function AgentCreateModal({
 
   return (
     <div className="agent-modal-overlay" onClick={onClose}>
-      <section className="agent-modal-card" onClick={(event) => event.stopPropagation()}>
+      <section className="agent-modal-card" role="dialog" aria-modal="true" aria-label="Create Agent" onClick={(event) => event.stopPropagation()}
+        onKeyDown={(event) => { if (event.key === "Escape" && !isGenerating) onClose(); }}>
         <div className="agent-modal-head">
           <h3>Create Agent</h3>
-          <button type="button" className="provider-close-button" onClick={onClose}>
+          <button type="button" className="provider-close-button" aria-label="Close" onClick={onClose}>
             ×
           </button>
         </div>
@@ -181,6 +184,7 @@ function AgentCreateModal({
 }
 
 function AgentsIndexSection({
+  searching = false,
   agents,
   isLoadingAgents,
   statusText,
@@ -193,7 +197,7 @@ function AgentsIndexSection({
         <div className="agents-empty-stage">
           <LoadingSkeleton label="Loading agents from Sloppy…" variant="cards" cards={6} />
         </div>
-      ) : agents.length === 0 ? (
+      ) : searching && !agents.length ? <p className="placeholder-text">No matching agents.</p> : agents.length === 0 ? (
         <section className="agents-empty-stage project-board-list--empty">
           <article className="project-board-empty">
             <div className="project-board-empty-actions">
@@ -240,10 +244,15 @@ export function AgentsView({
   routeAgentId = null,
   routeTab = "overview",
   routeAgentInitialChatSessionId = null,
+  desktopNavigationHost = null,
+  desktopContext = null,
+  onAgentListChanged = null,
   onRouteChange = null,
   onNavigateToChannelSession = null
 }) {
   const [agents, setAgents] = useState([]);
+  const [query, setQuery] = useState("");
+  const desktop = Boolean(globalThis.window?.__SLOPPY_CONFIG__?.desktopConnectionManaged);
   const [isLoadingAgents, setIsLoadingAgents] = useState(true);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [form, setForm] = useState(emptyAgentFormValues);
@@ -269,6 +278,10 @@ export function AgentsView({
     }
     return "overview";
   }, [activeAgent, routeTab]);
+
+  useEffect(() => {
+    if (desktop) document.querySelector(".desktop-page-content .agents-shell")?.scrollTo(0, 0);
+  }, [desktop, activeTab, routeAgentId]);
 
   useAgentChatBackground(routeAgentId ?? "", !!routeAgentId && activeTab !== "chat");
 
@@ -446,6 +459,7 @@ export function AgentsView({
     }
 
     setAgents((previous) => mergeAgent(previous, response));
+    onAgentListChanged?.();
     setForm(emptyAgentFormValues());
     setStatusText(`Agent ${response.id} created in Sloppy`);
     setIsCreateModalOpen(false);
@@ -500,6 +514,7 @@ export function AgentsView({
     }
 
     setAgents((previous) => mergeAgent(previous, response));
+    onAgentListChanged?.();
     setForm(emptyAgentFormValues());
     setStatusText(`Agent ${response.id} created in Sloppy`);
     setIsSubmittingAgent(false);
@@ -513,12 +528,18 @@ export function AgentsView({
       return <ProactivityInbox agentId={agent.id} onOpenSession={handleOpenWorkerSession} />;
     }
     if (tab === "overview") {
-      return <AgentOverviewTab agent={agent} navigateToAgent={navigateToAgent} />;
+      return <>
+        {desktop && <DesktopAgentProfile key={agent.id} agent={agent} onChat={() => navigateToAgent(agent.id, "chat")} />}
+        <AgentOverviewTab agent={agent} navigateToAgent={navigateToAgent} />
+      </>;
     }
 
     if (tab === "chat") {
       return (
-        <AgentChatTab agentId={agent.id} initialSessionId={routeAgentInitialChatSessionId} />
+        <AgentChatTab agentId={agent.id} initialSessionId={routeAgentInitialChatSessionId}
+          desktopAgentName={desktop ? agent.displayName : undefined}
+          desktopWorkspaceName={desktop ? "Personal" : undefined}
+          desktopContext={desktopContext} lockPageScroll={!desktop} layout={desktop ? "work" : "default"} />
       );
     }
 
@@ -565,6 +586,7 @@ export function AgentsView({
           agentDisplayName={agent.displayName || agent.id}
           onDeleteAgent={() => {
             setAgents((previous) => previous.filter((a) => a.id !== agent.id));
+            onAgentListChanged?.();
             navigateToAgentList();
           }}
         />
@@ -605,8 +627,11 @@ export function AgentsView({
           }
         />
 
+        {desktop && agents.length > 0 && <input className="desktop-agent-search" type="search" aria-label="Search agents"
+          placeholder="Search agents" value={query} onChange={(event) => setQuery(event.target.value)} />}
         <AgentsIndexSection
-          agents={agents}
+          agents={desktop ? agents.filter(item => [item.id, item.displayName, item.role].join(" ").toLowerCase().includes(query.trim().toLowerCase())) : agents}
+          searching={desktop && Boolean(query.trim())}
           isLoadingAgents={isLoadingAgents}
           statusText={statusText}
           onOpenCreateModal={openCreateModal}
@@ -642,7 +667,9 @@ export function AgentsView({
 
   return (
     <main className={`agents-shell ${isChatLayout ? "chat-layout" : ""}`}>
-      {isChatLayout ? (
+      {desktopNavigationHost ? createPortal(<DesktopAgentSections agent={activeAgent} tabs={AGENT_TABS}
+        current={activeTab} onSelect={(id) => navigateToAgent(activeAgent.id, id)} onBack={navigateToAgentList} />, desktopNavigationHost)
+        : isChatLayout ? (
         <button
           type="button"
           className="agent-chat-back-button"
@@ -667,7 +694,7 @@ export function AgentsView({
         />
       )}
 
-      {!isChatLayout ? <section className="agent-tabs" aria-label="Agent sections">
+      {!isChatLayout && !desktopNavigationHost ? <section className="agent-tabs" aria-label="Agent sections">
         {AGENT_TABS.map((tab) => (
           <button
             key={tab.id}
@@ -681,7 +708,7 @@ export function AgentsView({
         ))}
       </section> : null}
 
-      <section className="agent-content-shell">
+      <section className={`agent-content-shell${desktop && isChatLayout ? " work-shell desktop-agent-chat" : ""}`} data-agent-panel={activeTab}>
         {renderAgentTabContent(activeAgent, activeTab)}
       </section>
 

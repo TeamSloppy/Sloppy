@@ -16,6 +16,7 @@ type Props = {
   inputClassName?: string;
   menuClassName?: string;
   floating?: boolean;
+  allowCustomId?: boolean;
   includeEmptyOption?: boolean;
   emptyOptionTitle?: React.ReactNode;
   emptyOptionSubtitle?: React.ReactNode;
@@ -38,6 +39,7 @@ export function AggregatedModelPicker({
   inputClassName = "",
   menuClassName = "",
   floating = true,
+  allowCustomId = false,
   includeEmptyOption = true,
   emptyOptionTitle = "None",
   emptyOptionSubtitle = "Clear alias",
@@ -132,6 +134,14 @@ export function AggregatedModelPicker({
     [filteredModels, groupTitle, value]
   );
 
+  function chooseCustom() {
+    const model = query.trim();
+    if (!model) return;
+    onChange(model);
+    setQuery(model);
+    setMenuOpen(false);
+    setMenuRect(null);
+  }
   const picker = (
     <div ref={pickerRef} className={className}>
       <input
@@ -140,6 +150,18 @@ export function AggregatedModelPicker({
         onFocus={() => setMenuOpen(true)}
         onClick={() => setMenuOpen(true)}
         onChange={(event) => setQuery(event.target.value)}
+        onKeyDown={event => {
+          if (event.key === "Escape" && menuOpen) {
+            event.preventDefault();
+            event.stopPropagation();
+            setMenuOpen(false);
+            setMenuRect(null);
+          }
+          if (allowCustomId && menuOpen && event.key === "Enter" && !event.nativeEvent.isComposing) {
+            event.preventDefault();
+            chooseCustom();
+          }
+        }}
         placeholder={placeholder}
         disabled={disabled}
         autoComplete="off"
@@ -171,7 +193,7 @@ export function AggregatedModelPicker({
         </span>
       )}
       {floating && menuOpen && menuRect
-        ? createPortal(renderMenu(menuRect), document.body)
+        ? createPortal(renderMenu(menuRect), pickerRef.current?.closest("dialog[open]") || document.body)
         : null}
     </>
   );
@@ -190,6 +212,10 @@ export function AggregatedModelPicker({
           : undefined}
       >
         <div className="provider-model-options" style={rect ? { maxHeight: `${rect.maxHeight}px` } : undefined}>
+          {allowCustomId && query.trim() && query.trim() !== value && !aggregatedModels.some(model => model.id === query.trim()) &&
+            <button type="button" className="provider-model-option" onMouseDown={event => event.preventDefault()} onClick={chooseCustom}>
+              Use “{query.trim()}”
+            </button>}
           {includeEmptyOption ? (
             <button
               type="button"

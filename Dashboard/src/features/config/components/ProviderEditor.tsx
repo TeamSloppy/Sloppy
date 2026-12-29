@@ -91,7 +91,13 @@ export function ProviderEditor({
   modelConsoleStatus = "",
   onReloadConsoleInstances = null
 }) {
+  const desktop = Boolean(globalThis.window?.__SLOPPY_CONFIG__?.desktopConnectionManaged);
   const [addMenuOpen, setAddMenuOpen] = useState(false);
+  useEffect(() => {
+    if (desktop && !providerModalMeta && configuredProviderRows.length) {
+      onOpenProviderAtIndex(configuredProviderRows[0].index);
+    }
+  }, [desktop, providerModalMeta, configuredProviderRows, onOpenProviderAtIndex]);
   const [openCodeExpanded, setOpenCodeExpanded] = useState(false);
   const [relayPickerOpen, setRelayPickerOpen] = useState(false);
   const [relaySearch, setRelaySearch] = useState("");
@@ -152,9 +158,8 @@ export function ProviderEditor({
     onAppendProvider(providerId);
   }
 
-  return (
-    <div className="providers-shell">
-      <section className="entry-editor-card providers-intro-card">
+  const sources = <>
+      {!desktop && <section className="entry-editor-card providers-intro-card">
         <h3>LLM Providers</h3>
         <p className="placeholder-text">
           Configure credentials and endpoints for providers. At least one enabled provider is required for agents.
@@ -168,7 +173,7 @@ export function ProviderEditor({
             Config has {customModelsCount} custom model entries. They are preserved and available in raw mode.
           </p>
         ) : null}
-      </section>
+      </section>}
 
       <section className="providers-cli-auth-block">
         <div className="providers-cli-auth-head">
@@ -334,8 +339,13 @@ export function ProviderEditor({
         ) : null}
       </section>
 
+  </>;
+
+  return (
+    <div className="providers-shell">
+      {desktop ? <p className="placeholder-text">Model providers, API URLs, authentication, and defaults. Changes save automatically.</p> : sources}
       <div className="providers-section-toolbar">
-        <div className="providers-section-toolbar-spacer" />
+        {desktop ? <h4>Configured providers · {configuredProviderRows.length}</h4> : <div className="providers-section-toolbar-spacer" />}
         <div className="providers-toolbar-actions" ref={addMenuRef}>
           <button
             type="button"
@@ -371,7 +381,7 @@ export function ProviderEditor({
         </div>
       </div>
 
-      <details className="providers-presets-details">
+      {!desktop && <details className="providers-presets-details">
         <summary className="providers-presets-summary">
           <span className="material-symbols-rounded providers-presets-icon" aria-hidden>
             apps
@@ -404,17 +414,24 @@ export function ProviderEditor({
             </div>
           ))}
         </section>
-      </details>
+      </details>}
 
       <section className="providers-configured-block">
-        <h4 className="providers-configured-heading">Configured providers</h4>
+        {!desktop && <h4 className="providers-configured-heading">Configured providers</h4>}
         <div className="providers-list">
           {configuredProviderRows.length === 0 ? (
-            <p className="placeholder-text">No provider rows yet. Use Add provider or a preset.</p>
+            <p className="placeholder-text">Choose Add provider to set up a model.</p>
           ) : (
             configuredProviderRows.map((row) => {
               const { index, entry, catalogId, meta } = row;
               const label = meta?.title || catalogId || "Custom";
+              if (desktop) return <button type="button" className="desktop-provider-option" key={index}
+                aria-pressed={modalActiveEntry === entry} onClick={() => onOpenProviderAtIndex(index)}>
+                <ProviderBrandMark brandProviderKey={meta?.brandProviderKey} size={19} />
+                <span><strong>{entry.title || label}</strong><small>{entry.model || "Choose a model"}</small></span>
+                {entry.disabled ? <small>Off</small> : modalActiveEntry === entry &&
+                  <span className="material-symbols-rounded" aria-hidden="true">check_circle</span>}
+              </button>;
               const configuredViaEnvironment =
                 catalogId === "openai-api" &&
                 openAIProviderStatus.hasEnvironmentKey &&
@@ -523,8 +540,12 @@ export function ProviderEditor({
       </section>
 
       {providerModalMeta && providerForm ? (
-        <div className="provider-modal-overlay" onClick={onCloseProviderModal}>
+        <div className={desktop ? "desktop-provider-detail" : "provider-modal-overlay"} onClick={desktop ? undefined : onCloseProviderModal}>
           <section className="provider-modal-card" onClick={(event) => event.stopPropagation()}>
+            {desktop ? <>
+              <h4>Provider details</h4>
+              <div className="desktop-provider-connection"><span>Connection</span><strong>{providerModalMeta.title}</strong></div>
+            </> : <>
             <div className="provider-modal-head">
               <div className="provider-modal-title-row">
                 {providerModalMeta.brandProviderKey ? (
@@ -539,10 +560,11 @@ export function ProviderEditor({
               </button>
             </div>
             <p className="placeholder-text">{providerModalMeta.description}</p>
+            </>}
 
             <div className="provider-modal-form">
               <label>
-                Label
+                {desktop ? "Title" : "Label"}
                 <input
                   value={providerForm.title ?? ""}
                   onChange={(event) => onUpdateProviderForm("title", event.target.value)}
@@ -678,6 +700,8 @@ export function ProviderEditor({
 
               <AggregatedModelPicker
                 label="Model"
+                aria-label="Model"
+                allowCustomId={desktop}
                 value={String(providerForm.model || "")}
                 onChange={(id) => onUpdateProviderForm("model", id)}
                 aggregatedModels={activeProviderModels}
@@ -909,18 +933,21 @@ export function ProviderEditor({
               ) : (
                 <span />
               )}
-              <div className="provider-modal-footer-actions">
+              {!desktop && <div className="provider-modal-footer-actions">
                 <button type="button" onClick={onCloseProviderModal}>
                   Close
                 </button>
                 <button type="button" onClick={onSaveProvider}>
                   Done
                 </button>
-              </div>
+              </div>}
             </div>
           </section>
         </div>
       ) : null}
+      {desktop && <details className="desktop-provider-sources">
+        <summary>CLI sign-in and OpenCode catalog</summary>{sources}
+      </details>}
     </div>
   );
 }

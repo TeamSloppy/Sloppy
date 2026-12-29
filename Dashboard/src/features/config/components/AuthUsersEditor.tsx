@@ -305,7 +305,15 @@ export function AuthUsersEditor() {
         <p>Control who can sign in, what they can manage, and which apps can access this Sloppy instance.</p>
       </header>
 
-      <ConsoleAccountCard />
+      {globalThis.window?.__SLOPPY_CONFIG__?.desktopConnectionManaged ? <section className="auth-panel">
+        <div className="auth-section-heading">
+          <span className="auth-section-icon"><AuthIcon name="cloud" /></span>
+          <span className="auth-section-copy"><h4>Sloppy Console</h4>
+            <span>Sign in on this device to switch between personal and shared instances.</span></span>
+        </div>
+        <button type="button" className="auth-button" onClick={() => window.sloppyDesktop?.openConsole()}>Account and instances</button>
+        <details><summary>Core server binding</summary><ConsoleAccountCard /></details>
+      </section> : <ConsoleAccountCard />}
 
       <section className="auth-panel auth-mode-panel" aria-labelledby="auth-mode-title">
         <div className="auth-section-heading">

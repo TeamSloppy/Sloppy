@@ -293,7 +293,9 @@ function InstalledSkillCard({
 const PAGE_SIZE = 20;
 
 export function AgentSkillsTab({ agentId }: AgentSkillsTabProps) {
-  const [activeTab, setActiveTab] = useState<TabType>("registry");
+  const desktop = Boolean(globalThis.window?.__SLOPPY_CONFIG__?.desktopConnectionManaged);
+  const [activeTab, setActiveTab] = useState<TabType>(desktop ? "installed" : "registry");
+  const [installedQuery, setInstalledQuery] = useState("");
   // Input value (updates on every keystroke)
   const [searchInput, setSearchInput] = useState("");
   // Debounced value (used for API calls)
@@ -382,8 +384,8 @@ export function AgentSkillsTab({ agentId }: AgentSkillsTabProps) {
 
   // Reload registry when debounced query or sort changes
   useEffect(() => {
-    loadRegistrySkills(searchQuery, sortBy);
-  }, [searchQuery, sortBy, loadRegistrySkills]);
+    if (activeTab === "registry") loadRegistrySkills(searchQuery, sortBy);
+  }, [activeTab, searchQuery, sortBy, loadRegistrySkills]);
 
   // Initial installed load
   useEffect(() => {
@@ -482,6 +484,8 @@ export function AgentSkillsTab({ agentId }: AgentSkillsTabProps) {
   }, [installedSkills]);
 
   const filteredRegistrySkills = useMemo(() => registrySkills, [registrySkills]);
+  const visibleInstalled = installedSkills.filter(item =>
+    [item.name, item.owner, item.description].join(" ").toLowerCase().includes(installedQuery.toLowerCase().trim()));
 
   return (
     <section className="entry-editor-card agent-content-card agent-skills">
@@ -662,6 +666,9 @@ export function AgentSkillsTab({ agentId }: AgentSkillsTabProps) {
 
       {activeTab === "installed" && (
         <>
+          {desktop && installedSkills.length > 0 && <input className="desktop-agent-search" type="search" aria-label="Search installed skills"
+            placeholder="Search installed skills" value={installedQuery} onChange={event => setInstalledQuery(event.target.value)} />}
+          {!isLoadingInstalled && installedSkills.length > 0 && !visibleInstalled.length && <p className="placeholder-text">No matching skills.</p>}
           {isLoadingInstalled ? (
             <div className="skills-loading">
               <span className="material-symbols-rounded">hourglass_empty</span>
@@ -680,7 +687,7 @@ export function AgentSkillsTab({ agentId }: AgentSkillsTabProps) {
             </div>
           ) : (
             <div className="skills-grid">
-              {installedSkills.map((skill) => (
+              {visibleInstalled.map((skill) => (
                 <InstalledSkillCard
                   key={skill.id}
                   skill={skill}

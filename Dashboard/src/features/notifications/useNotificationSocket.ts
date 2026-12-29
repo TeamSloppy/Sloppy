@@ -1,3 +1,4 @@
+import { createCoreSocket, type CoreSocket } from "../../shared/api/coreSocket";
 import { useEffect, useRef } from "react";
 import { buildWebSocketURL } from "../../shared/api/httpClient";
 import { useNotifications } from "./NotificationContext";
@@ -39,7 +40,7 @@ export function useNotificationSocket() {
   pushRef.current = push;
 
   useEffect(() => {
-    let socket: WebSocket | null = null;
+    let socket: CoreSocket | null = null;
     let reconnectTimer: number | null = null;
     let disposed = false;
     let reconnectAttempts = 0;
@@ -49,7 +50,7 @@ export function useNotificationSocket() {
       if (disposed) return;
 
       const url = buildWebSocketURL("/v1/notifications/ws");
-      socket = new WebSocket(url);
+      socket = createCoreSocket(url);
 
       socket.onopen = () => {
         reconnectAttempts = 0;

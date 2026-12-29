@@ -198,6 +198,7 @@
 :root[data-theme] .work-shell .work-terminal .xterm-viewport { background: var(--surface) !important; }
 
 .work-composer-controls { display: flex; align-items: center; gap: 8px; min-width: 0; padding-top: 10px; }
+.work-composer-meta { display: contents; }
 .work-composer-options { position: relative; flex-shrink: 0; }
 :root[data-theme] .work-shell .work-composer-plus,
 :root[data-theme] .work-shell .work-composer-action { display: inline-flex; justify-content: center; align-items: center; flex-shrink: 0; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 9px; background: transparent; color: var(--text); }

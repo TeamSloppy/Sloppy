@@ -1,3 +1,7 @@
+import { DesktopRuntimeSettings, isRuntimeSection } from "../desktop/DesktopRuntimeSettings";
+import { DesktopUpdates } from "../desktop/DesktopUpdates";
+import { DesktopAgentPlugins } from "../desktop/DesktopAgentPlugins";
+import { DesktopPreferences, desktopSections, desktopTitles } from "../desktop/DesktopPreferences";
 import { ChatGPTPlanConnection } from "./components/ChatGPTPlanConnection";
 import { ChatApprovalDefaultsEditor } from "./components/ChatApprovalDefaultsEditor";
 import { MigrationWizard } from "../migrations/MigrationWizard";
@@ -99,18 +103,26 @@ import {
 
 export function ConfigView({
   embedded = false,
-  sectionId = "providers",
+  desktopPanel = null,
+  sectionId = desktopPanel ? "account" : "providers",
   onSectionChange = null,
   onRuntimeConfigUpdated = null
 }: {
   embedded?: boolean;
+  desktopPanel?: { id: "costs" | "nodes" | null; content?: React.ReactNode };
   sectionId?: string;
   onSectionChange?: ((nextSectionId: string) => void) | null;
   onRuntimeConfigUpdated?: ((nextConfig: Record<string, unknown>) => void) | null;
 }) {
-  const initialSectionId = isSettingsSection(sectionId) ? sectionId : "providers";
+  const desktop = desktopPanel !== null;
+  const allowedSection = (id: string) => isSettingsSection(id) || (desktop && desktopSections.some(item => item.id === id));
+  const initialSectionId = allowedSection(sectionId) ? sectionId : desktop ? "account" : "providers";
   const [query, setQuery] = useState("");
   const [selectedSettings, setSelectedSettings] = useState(initialSectionId);
+  const settingsPane = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (desktop && settingsPane.current) settingsPane.current.scrollTop = 0;
+  }, [desktop, desktopPanel?.id, selectedSettings]);
   const { status: updateStatus, isChecking: isUpdateChecking, forceCheck: forceUpdateCheck } = useUpdateCheck();
   const [draftConfig, setDraftConfig] = useState(clone(EMPTY_CONFIG));
   const [savedConfig, setSavedConfig] = useState(clone(EMPTY_CONFIG));
@@ -289,14 +301,14 @@ export function ConfigView({
   }, [draftConfig.mcp?.servers?.length, selectedMCPServerIndex]);
 
   useEffect(() => {
-    if (!isSettingsSection(sectionId)) {
+    if (!allowedSection(sectionId)) {
       return;
     }
     setSelectedSettings((current) => (current === sectionId ? current : sectionId));
   }, [sectionId]);
 
   function selectSettings(nextSectionId) {
-    if (!isSettingsSection(nextSectionId)) {
+    if (!allowedSection(nextSectionId)) {
       return;
     }
     setSelectedSettings(nextSectionId);
@@ -306,11 +318,15 @@ export function ConfigView({
   }
 
   const filteredSettings = useMemo(() => {
+    const items = desktop ? [...SETTINGS_ITEMS.map(item => ({ ...item, title: desktopTitles[item.id] || item.title })), ...desktopSections,
+      { id: "costs", title: "Usage", icon: "monitoring", searchTerms: ["costs", "tokens"] },
+      { id: "nodes", title: "Mesh", icon: "hub", searchTerms: ["node", "invite", "sharing"] }
+    ] : SETTINGS_ITEMS;
     const needle = query.trim().toLowerCase();
     if (!needle) {
-      return SETTINGS_ITEMS;
+      return items;
     }
-    return SETTINGS_ITEMS.filter((item) => {
+    return items.filter((item) => {
       const searchableText = [
         item.id,
         item.title,
@@ -320,7 +336,7 @@ export function ConfigView({
         .toLowerCase();
       return searchableText.includes(needle);
     });
-  }, [query]);
+  }, [desktop, query]);
 
   const isRawMode = selectedSettings === "config";
 
@@ -356,8 +372,11 @@ export function ConfigView({
     if (!providerModalId) {
       return null;
     }
+    if (desktop && providerModalId === "custom") {
+      return { id: "custom", title: "Custom", authMethod: "api_key", defaultEntry: {}, requiresApiKey: true, supportsModelCatalog: false };
+    }
     return getProviderDefinition(providerModalId);
-  }, [providerModalId]);
+  }, [providerModalId, desktop]);
 
   const customModelsCount = useMemo(
     () => draftConfig.models.filter((entry) => !inferCatalogIdForEntry(entry)).length,
@@ -1117,8 +1136,8 @@ export function ConfigView({
     if (!entry) {
       return;
     }
-    const catalogId = inferCatalogIdForEntry(entry) || "openai-api";
-    const provider = getProviderDefinition(catalogId);
+    const catalogId = inferCatalogIdForEntry(entry) || (desktop ? "custom" : "openai-api");
+    const provider = catalogId === "custom" ? { defaultEntry: entry } : getProviderDefinition(catalogId);
     setProviderModalIndex(index);
     setProviderModalId(catalogId);
     setProviderForm({
@@ -1196,7 +1215,9 @@ export function ConfigView({
 
   function configWithProviderForm(provider, form) {
     const nextConfig = clone(draftConfig);
-    const nextEntry = providerEntryFromForm(provider, form);
+    const nextEntry = desktop && provider.id === "custom"
+      ? { ...draftConfig.models[providerModalIndex], ...form }
+      : providerEntryFromForm(provider, form);
     const index =
       providerModalIndex != null ? providerModalIndex : findProviderModelIndex(nextConfig.models, provider.id);
     if (index >= 0) {
@@ -1468,7 +1489,8 @@ export function ConfigView({
   useEffect(() => {
     return () => {
       configDeviceCodePollingRef.current = false;
-      if (providerAutoSaveTimerRef.current) {
+      // Desktop provider fields are inline. Closing Settings must not drop a pending edit.
+      if (!desktop && providerAutoSaveTimerRef.current) {
         clearTimeout(providerAutoSaveTimerRef.current);
         providerAutoSaveTimerRef.current = null;
       }
@@ -1592,7 +1614,7 @@ export function ConfigView({
         <section className="entry-editor-card providers-intro-card">
           <h3>Sessions</h3>
           <p className="placeholder-text">
-            Keep session files bounded by automatically deleting old agent and channel sessions.
+            {desktop ? "Choose defaults for new conversations." : "Keep session files bounded by automatically deleting old agent and channel sessions."}
           </p>
         </section>
 
@@ -1657,12 +1679,12 @@ export function ConfigView({
         <section className="entry-editor-card providers-intro-card">
           <h3>TUI</h3>
           <p className="placeholder-text">
-            Configure terminal interface defaults.
+            {desktop ? "Your preferred editor for the terminal interface." : "Configure terminal interface defaults."}
           </p>
         </section>
 
         <section className="entry-editor-card">
-          <h3>Editor</h3>
+          <h3>{desktop ? "Terminal editor" : "Editor"}</h3>
           <div className="entry-form-grid">
             <label style={{ gridColumn: "1 / -1" }}>
               Default editor command
@@ -1691,6 +1713,19 @@ export function ConfigView({
   }
 
   function renderSettingsContent() {
+    if (desktop && isRuntimeSection(selectedSettings)) {
+      return <DesktopRuntimeSettings key={selectedSettings} section={selectedSettings}
+        config={draftConfig} mutate={mutateDraft}>
+        {selectedSettings !== "proxy" && renderEditor()}
+      </DesktopRuntimeSettings>;
+    }
+    return renderEditor();
+  }
+
+  function renderEditor() {
+    if (desktop && desktopSections.some(item => item.id === selectedSettings)) {
+      return <DesktopPreferences id={selectedSettings} navigate={selectSettings} />;
+    }
     if (selectedSettings === "migrations") return <MigrationWizard />;
     if (selectedSettings === "providers") {
       return (
@@ -1738,7 +1773,9 @@ export function ConfigView({
             deviceCode={configDeviceCode}
             deviceCodeCopied={configDeviceCodeCopied}
             isDeviceCodePolling={configDeviceCodePolling}
-            onRemoveProvider={removeProviderFromModal}
+            onRemoveProvider={() => {
+              if (!desktop || window.confirm("Remove this provider and disconnect its account?")) void removeProviderFromModal();
+            }}
             onSaveProvider={saveProviderFromModal}
             onTestProviderConnection={testProviderConnection}
             providerProbeTesting={providerProbeTesting}
@@ -1761,7 +1798,7 @@ export function ConfigView({
       );
     }
     if (selectedSettings === "plugins") {
-      return (
+      const legacy = (
         <PluginEditor
           draftConfig={draftConfig}
           selectedPluginIndex={selectedPluginIndex}
@@ -1772,6 +1809,7 @@ export function ConfigView({
           installPlugin={installPlugin}
         />
       );
+      return desktop ? <DesktopAgentPlugins>{legacy}</DesktopAgentPlugins> : legacy;
     }
     if (selectedSettings === "mcp") {
       return (
@@ -1925,13 +1963,16 @@ export function ConfigView({
     }
 
     if (selectedSettings === "updates") {
-      return (
+      const details = (
         <UpdatesView
           status={updateStatus}
           isChecking={isUpdateChecking}
           onForceCheck={forceUpdateCheck}
         />
       );
+      return desktop ? <DesktopUpdates backend={updateStatus} checking={isUpdateChecking} checkBackend={forceUpdateCheck}>
+        {details}
+      </DesktopUpdates> : details;
     }
 
     if (selectedSettings === "connect-client") {
@@ -1984,29 +2025,37 @@ export function ConfigView({
     ? "Memory"
     : selectedSettings === "memory-dreams"
       ? "Dreams"
-      : SETTINGS_ITEMS.find((item) => item.id === selectedSettings)?.title || "Configuration";
+      : (desktop && desktopTitles[selectedSettings]) || SETTINGS_ITEMS.find((item) => item.id === selectedSettings)?.title || "Configuration";
 
   return (
-    <main className={embedded ? "memory-settings-editor" : "settings-shell"}>
+    <main className={embedded ? "memory-settings-editor" : `settings-shell${desktop ? " desktop-settings-shell" : ""}`}>
       {!embedded && <SettingsSidebar
         rawValid={isRawMode ? rawValid : true}
         query={query}
         onQueryChange={setQuery}
         filteredSettings={filteredSettings}
-        selectedSettings={selectedSettings}
-        onSelectSettings={selectSettings}
+        selectedSettings={desktopPanel?.id || selectedSettings}
+        onSelectSettings={(id) => {
+          if (desktop && (id === "costs" || id === "nodes")) onSectionChange?.(id);
+          else if (desktopPanel?.id && allowedSection(id)) {
+            setSelectedSettings(id);
+            onSectionChange?.(id);
+          } else selectSettings(id);
+        }}
+        desktop={desktop}
       />}
 
-      <section className="settings-main">
-        <SettingsMainHeader
+      <section ref={settingsPane} className="settings-main" data-pane={desktop ? desktopPanel?.id || selectedSettings : undefined}>
+        {!desktopPanel?.id && !(desktop && desktopSections.some(item => item.id === selectedSettings)) && <SettingsMainHeader
           title={selectedSectionTitle}
           hasChanges={(!embedded || configLoaded) && hasManualChanges}
-          statusText={statusText}
+          statusText={desktop && ["Config loaded", "Changes cancelled"].includes(statusText) ? "" : statusText}
+          canApply={!isRawMode || rawValid}
           onReload={cancelChanges}
           onSave={saveConfig}
-        />
+        />}
 
-        {embedded && !configLoaded
+        {desktopPanel?.id ? desktopPanel.content : embedded && !configLoaded
           ? <button type="button" onClick={() => loadConfig().catch(() => setStatusText("Failed to load config"))}>Retry loading settings</button>
           : renderSettingsContent()}
       </section>

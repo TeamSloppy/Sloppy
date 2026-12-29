@@ -122,7 +122,7 @@ export function CompactorEditor({ draftConfig, mutateDraft }: CompactorEditorPro
     });
   }
 
-  return (
+  const advanced = (
     <div className="tg-settings-shell compactor-settings-shell">
       <section className="entry-editor-card providers-intro-card">
         <h3>Context Compactor</h3>
@@ -340,4 +340,35 @@ export function CompactorEditor({ draftConfig, mutateDraft }: CompactorEditorPro
       </section>
     </div>
   );
+  if (!globalThis.window?.__SLOPPY_CONFIG__?.desktopConnectionManaged) return advanced;
+
+  function numberRow(label: string, value: number, update: (next: number) => void, min = 0, max = 2147483647) {
+    return <label className="desktop-pref-row">{label}
+      <input type="number" disabled={!enabled} min={min} max={max} value={value}
+        onChange={event => {
+          const next = Number(event.target.value);
+          if (Number.isInteger(next)) update(clamp(next, min, max));
+        }} />
+    </label>;
+  }
+  return <section className="desktop-preferences desktop-compactor">
+    <p>Context limits, reduction thresholds, and retries.</p>
+    <div className="desktop-pref-block">
+      <h3>Context compaction</h3>
+      <label className="desktop-pref-row">Enabled<input type="checkbox" checked={enabled}
+        onChange={event => setCompactor("enabled", event.target.checked)} /></label>
+      {numberRow("Context Window Tokens", compactor.contextWindowTokens ?? 32000, value => setCompactor("contextWindowTokens", value), 1)}
+      {levels.map((level, index) => {
+        const label = String(level.level || "soft");
+        const name = label.slice(0, 1).toUpperCase() + label.slice(1);
+        return <React.Fragment key={index}>
+          {numberRow(name + " Trigger %", thresholdPercent(level), value => updateLevel(index, { utilizationThreshold: value / 100 }), 0, 100)}
+          {numberRow(name + " Reduction %", level.targetReductionPercent ?? 50, value => updateLevel(index, { targetReductionPercent: value }), 1, 100)}
+        </React.Fragment>;
+      })}
+      {numberRow("Retry Max Attempts", compactor.retry.maxAttempts, value => setRetry("maxAttempts", value), 1)}
+      {numberRow("Retry Initial Backoff (ms)", compactor.retry.initialBackoffMs, value => setRetry("initialBackoffMs", value))}
+    </div>
+    <details className="desktop-provider-sources"><summary>Advanced compaction settings</summary>{advanced}</details>
+  </section>;
 }

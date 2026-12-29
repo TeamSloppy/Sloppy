@@ -64,7 +64,7 @@ export function UsageBreakdownView({ coreApi, from, to, revision }: Props) {
   }
   const usage = data?.providerUsage;
   return <section className="usage-breakdown" aria-label="Tool and skill token usage">
-    <div className="usage-heading"><div><h2>Usage</h2><p>Tools, MCP servers and skill instructions in model context.</p></div>
+    <div className="usage-heading"><div><h2>{globalThis.window?.__SLOPPY_CONFIG__?.desktopConnectionManaged ? "Tools, MCP & skills" : "Usage"}</h2><p>Tools, MCP servers and skill instructions in model context.</p></div>
       <div className="usage-tabs" aria-label="Usage grouping">{(Object.keys(labels) as UsageGrouping[]).map((key) =>
         <button type="button" key={key} aria-pressed={groupBy === key} onClick={() => setGroupBy(key)}>{labels[key]}</button>)}</div>
     </div>

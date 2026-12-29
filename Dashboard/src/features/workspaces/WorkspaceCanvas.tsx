@@ -1,3 +1,4 @@
+import { createCoreSocket, type CoreSocket } from "../../shared/api/coreSocket";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Background,
@@ -11,6 +12,7 @@ import {
   type Connection,
   type Edge,
   type Node,
+  type NodeChange,
   type NodeProps,
   type OnSelectionChangeParams
 } from "@xyflow/react";
@@ -235,6 +237,7 @@ export function WorkspaceCanvas({ coreApi, workspace, templates, onBack, showsBa
   const [document, setDocument] = useState<WorkspaceDocument | null>(null);
   const [history, setHistory] = useState<WorkspaceTransaction[]>([]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [moving, setMoving] = useState<Record<string, { x: number; y: number }>>({});
   const [presence, setPresence] = useState<Record<string, string>>({});
   const [connectionState, setConnectionState] = useState<"connecting" | "live" | "offline">("connecting");
   const [activeInspector, setActiveInspector] = useState<"templates" | "layers">("layers");
@@ -246,7 +249,7 @@ export function WorkspaceCanvas({ coreApi, workspace, templates, onBack, showsBa
   const [agentBusy, setAgentBusy] = useState(false);
   const [showAgentPicker, setShowAgentPicker] = useState(false);
   const [widgetHtml, setWidgetHtml] = useState<Record<string, string>>({});
-  const socketRef = useRef<WebSocket | null>(null);
+  const socketRef = useRef<CoreSocket | null>(null);
   const documentRef = useRef<WorkspaceDocument | null>(null);
   const pendingRef = useRef<Record<string, unknown>[]>([]);
   const reconnectRef = useRef<number | null>(null);
@@ -321,7 +324,7 @@ export function WorkspaceCanvas({ coreApi, workspace, templates, onBack, showsBa
         return;
       }
       const revision = documentRef.current?.revision ?? 0;
-      const socket = new WebSocket(buildWebSocketURL(
+      const socket = createCoreSocket(buildWebSocketURL(
         `/v1/workspaces/${encodeURIComponent(workspace.id)}/ws?ticket=${encodeURIComponent(ticket)}&revision=${revision}`
       ));
       socketRef.current = socket;
@@ -412,7 +415,7 @@ export function WorkspaceCanvas({ coreApi, workspace, templates, onBack, showsBa
   const nodes = useMemo<CanvasNode[]>(() => (document?.elements || []).map((element) => ({
     id: element.id,
     type: "workspace",
-    position: { x: element.bounds.x, y: element.bounds.y },
+    position: moving[element.id] || { x: element.bounds.x, y: element.bounds.y },
     style: { width: element.bounds.width, height: element.bounds.height, zIndex: element.zIndex },
     parentId: element.parentId || undefined,
     extent: element.parentId ? "parent" : undefined,
@@ -424,7 +427,34 @@ export function WorkspaceCanvas({ coreApi, workspace, templates, onBack, showsBa
         : undefined
     },
     selected: selectedIds.includes(element.id)
-  })), [document?.elements, patchElement, selectedIds, widgetHtml]);
+  })), [document?.elements, moving, patchElement, selectedIds, widgetHtml]);
+
+  // React Flow only reports changes for controlled nodes. Keep temporary drag
+  // coordinates local and persist the final bounds through the normal transaction.
+  const onNodesChange = useCallback((changes: NodeChange<CanvasNode>[]) => {
+    if (changes.some(change => change.type === "select")) {
+      setSelectedIds(previous => {
+        const selected = new Set(previous);
+        for (const change of changes) {
+          if (change.type !== "select") continue;
+          if (change.selected) selected.add(change.id);
+          else selected.delete(change.id);
+        }
+        return [...selected];
+      });
+    }
+    if (changes.some(change => change.type === "position")) {
+      setMoving(previous => {
+        const next = { ...previous };
+        for (const change of changes) {
+          if (change.type !== "position") continue;
+          if (change.dragging && change.position) next[change.id] = change.position;
+          else delete next[change.id];
+        }
+        return next;
+      });
+    }
+  }, []);
 
   const edges = useMemo<Edge[]>(() => (document?.connections || []).map((connection) => ({
     id: connection.id,
@@ -619,11 +649,17 @@ export function WorkspaceCanvas({ coreApi, workspace, templates, onBack, showsBa
           nodes={nodes}
           edges={edges}
           nodeTypes={workspaceNodeTypes}
+          onNodesChange={onNodesChange}
           onConnect={onConnect}
           onSelectionChange={onSelectionChange}
-          onNodeDragStop={(_, node) => {
-            const element = documentRef.current?.elements.find((item) => item.id === node.id);
-            if (element) patchElement({ ...element, bounds: { ...element.bounds, x: node.position.x, y: node.position.y } });
+          onNodeDragStop={(_, node, moved) => {
+            const operations: WorkspaceOperation[] = [];
+            for (const item of moved.length ? moved : [node]) {
+              const element = documentRef.current?.elements.find((entry) => entry.id === item.id);
+              if (!element || (element.bounds.x === item.position.x && element.bounds.y === item.position.y)) continue;
+              operations.push({ kind: "element.update", element: { ...element, bounds: { ...element.bounds, ...item.position } } });
+            }
+            if (operations.length > 0) void commit(operations, "Moved selection");
           }}
           fitView
           fitViewOptions={{ maxZoom: 1.25, padding: 0.16 }}
@@ -662,7 +698,7 @@ export function WorkspaceCanvas({ coreApi, workspace, templates, onBack, showsBa
         )}
         <div className="workspace-title-block">
           <strong>{workspace.title}</strong>
-          <span>{document.elements.length} elements · Revision {document.revision}</span>
+          <span>{document.elements.length} {document.elements.length === 1 ? "element" : "elements"} · Revision {document.revision}</span>
         </div>
         <div className="workspace-presence">
           {Object.entries(presence).slice(0, 4).map(([id, name]) => (

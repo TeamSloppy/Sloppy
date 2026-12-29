@@ -33,6 +33,10 @@ export type DashboardThemeId = (typeof DASHBOARD_THEMES)[number]["id"];
 export type DashboardTheme = (typeof DASHBOARD_THEMES)[number];
 
 export const DEFAULT_DASHBOARD_THEME: DashboardThemeId = "minimal";
+export const DESKTOP_ACCENTS = [
+  ["Graphite", "#e8e6e3"], ["Blue", "#69a9ff"], ["Indigo", "#a9a7ff"],
+  ["Orange", "#ffae6a"], ["Red", "#ff8176"], ["White", "#ffffff"]
+] as const;
 
 export function isDashboardThemeId(value: unknown): value is DashboardThemeId {
   return DASHBOARD_THEMES.some((theme) => theme.id === value);
@@ -47,6 +51,9 @@ export function getDashboardTheme(themeId: DashboardThemeId): DashboardTheme {
 }
 
 export function loadDashboardTheme(): DashboardThemeId {
+  if (typeof window !== "undefined" && window.__SLOPPY_CONFIG__?.desktopConnectionManaged) {
+    return DEFAULT_DASHBOARD_THEME;
+  }
   try {
     const storedTheme = window.localStorage.getItem(DASHBOARD_THEME_STORAGE_KEY);
     if (isDashboardThemeId(storedTheme)) {
@@ -86,6 +93,9 @@ export function isValidAccentColor(value: unknown): value is string {
 export function resolveDashboardAccent(themeId: DashboardThemeId): string {
   try {
     const storedAccent = window.localStorage.getItem(DASHBOARD_ACCENT_STORAGE_KEY);
+    if (window.__SLOPPY_CONFIG__?.desktopConnectionManaged && !DESKTOP_ACCENTS.some(([, color]) => color === storedAccent)) {
+      return DESKTOP_ACCENTS[0][1];
+    }
     if (isValidAccentColor(storedAccent)) {
       return storedAccent.trim();
     }

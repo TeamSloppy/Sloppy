@@ -1,0 +1,406 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sloppy · Сториборд Electron</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--text:#e8e6e3;--dim:#aaa9a6;--line:#343434;--link:#9bc5ff;--hover:#292929}
+body{margin:0;display:grid;grid-template-columns:clamp(268px,22vw,334px) minmax(0,1fr);height:100dvh;background:#191919;color:var(--text);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+button,input,a{font:inherit;color:inherit;border:1px solid var(--line);border-radius:8px;padding:6px 12px;cursor:pointer;background:transparent;text-decoration:none}
+button:is(:hover,[aria-pressed=true]),a:hover{background:var(--hover);color:white}
+button:disabled{opacity:.38;cursor:default}
+:focus-visible{outline:2px solid var(--link);outline-offset:2px}
+[hidden]{display:none!important}
+nav{display:flex;flex-direction:column;background:#141414;min-height:0;border-right:1px solid var(--line)}
+nav header{padding:21px 18px 12px;border-bottom:1px solid var(--line)}
+.brand,.bar,.choices,.caption,.flow,.modes{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.brand{justify-content:space-between;margin-bottom:8px}
+.brand b{font:750 29px/1.22 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;letter-spacing:-1.2px}
+.brand span,.caption,#group,#note,small,.count,.modes button{font-size:13px;color:var(--dim)}
+.brand span{padding:2px 6px}
+progress{display:block;width:100%;height:6px;margin:12px 0 17px;accent-color:var(--link)}
+#query{cursor:text;width:100%;background:#202020;padding:7px 10px;margin-bottom:10px}
+nav button,.choices button{padding:5px 10px;font-size:13px}
+#list{overflow:auto;scrollbar-width:thin;padding:0 10px 24px;min-height:0}
+#list button{display:flex;text-align:left;width:100%;align-items:baseline;gap:8px;border:0;color:#c5c3c0}
+#list .num{font-variant-numeric:tabular-nums;font-size:12px;min-width:24px;color:var(--dim)}
+#list .mark{font-size:12px;color:var(--link);margin-left:auto}
+#list [aria-current=true]{background:#303030;color:#fff}
+h3{font-size:12px;margin:18px 10px 6px;color:var(--dim);font-weight:550}
+main{padding:23px clamp(18px,2.4vw,36px);overflow:auto;scrollbar-width:thin}
+#group{flex:1}
+.bar button{font-size:17px;padding:3px 12px}
+h1{font-size:clamp(23px,2.25vw,36px);letter-spacing:-.03em;line-height:1.16;font-weight:625;margin:18px 0 9px}
+p{color:#c3c1bf;max-width:85ch;overflow-wrap:anywhere;margin:7px 0 16px}
+#switches{margin-right:auto;flex-wrap:wrap}
+#switches button[aria-pressed=true],#compare button[aria-pressed=true]{color:#eee;border-color:#626262}
+.modes{margin:14px 0}
+#pics{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
+#pics.pair{grid-template-columns:repeat(2,minmax(0,1fr))}
+figure{margin:0;min-width:0}
+.caption{margin:0 0 8px;gap:10px}
+.caption a{margin-left:auto;padding:0;border:0;font-size:12px;color:var(--link)}
+.caption a:hover{text-decoration:underline;background:none}
+figure button{display:block;width:100%;border:0;border-radius:12px;padding:0;overflow:hidden;background:#151515;cursor:zoom-in}
+figure img{display:block;width:100%;height:auto;max-height:64vh;object-fit:contain;object-position:center top}
+#pics.pair img{max-height:unset}
+figure button:hover{outline:1px solid #525252}
+#blend{width:min(100%,1080px);margin:0 auto}
+#preview{position:relative;overflow:hidden;border-radius:12px;--amount:50%;background:#111}
+#preview img{display:block;width:100%;aspect-ratio:1360/880;object-fit:contain}
+#preview #after{position:absolute;inset:0;clip-path:inset(0 calc(100% - var(--amount)) 0 0)}
+#preview::after{content:"";position:absolute;inset:0 auto 0 var(--amount);width:2px;background:#a4caff}
+#handle{width:100%;margin:12px 0 0;accent-color:var(--link);padding:0}
+.flow{border-top:1px solid var(--line);margin-top:20px;padding:15px 0}
+.flow h2{flex-basis:100%;margin:0 0 3px;font-size:14px;font-weight:560}
+.flow a{font-size:13px;overflow-wrap:anywhere}
+.flow span{color:var(--link);font-size:12px;margin-right:7px}
+#note{margin:2px 0 12px;max-width:98ch}
+footer{padding:15px 0;color:#999;font-size:12px}
+dialog{background:transparent;border:0;padding:0;max-width:98vw;max-height:98vh;cursor:zoom-out;overflow:auto}
+dialog::backdrop{background:#070707f5}
+dialog img{max-width:96vw;max-height:95vh;display:block;margin:auto}
+dialog img.raw{max-width:none;max-height:none}
+#empty{font-size:18px;margin:20vh 0;text-align:center}
+@media(max-width:1110px){#pics.pair{grid-template-columns:1fr}}
+@media(max-width:760px){
+  body{display:block;height:auto}
+  nav{height:36dvh;min-height:235px;border-bottom:1px solid var(--line)}
+  header,main,nav header{padding:10px 14px}
+  .brand{margin:0}progress{display:none}.brand b{font-size:24px}
+  .brand b{letter-spacing:-1px}#query{margin:8px 0}main{overflow:visible}
+  h1{margin-top:10px}#group{font-size:12px}main .bar{flex-wrap:nowrap}
+}
+.view-tabs{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:12px}
+.view-tabs button{font-size:13px;border:0;padding:7px 12px;color:var(--dim)}
+.view-tabs [aria-pressed=true]{color:var(--text);background:#333}
+#journeys,#catalog{padding-bottom:30px}
+#journey-switches{margin:20px 0}
+.thumbnails{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(240px,100%),1fr));gap:22px 16px}
+.thumbnails button{background:transparent;text-align:left;border:none;padding:0;min-width:0;display:block}
+.thumbnails img{width:100%;aspect-ratio:1360/880;object-fit:contain;display:block;border:1px solid #393939;background:#131313;border-radius:10px;margin-bottom:10px}
+.thumbnails button:hover img{border-color:var(--link)}
+.thumbnails b,.thumbnails span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.thumbnails b{font-weight:550;font-size:15px}
+.thumbnails span{color:var(--dim);font-size:13px;margin-top:3px}
+.thumbnails .action{color:var(--link);margin:0 0 7px;font-size:12px}
+#journey-frames{grid-template-columns:repeat(auto-fill,minmax(min(315px,100%),1fr));align-items:start}
+#catalog h2{color:#d8d6d3;font-size:16px;margin:26px 0 13px;font-weight:550}
+#catalog h2:first-child{margin-top:0}
+</style>
+</head>
+<body>
+<nav aria-label="Список экранов">
+  <header>
+    <div class="brand"><b>sloppy.</b><span>Electron</span></div>
+    <div class="count" id="progress"></div><progress id="done" aria-label="Проверено"></progress>
+    <input id="query" type="search" placeholder="Экран или номер" aria-label="Поиск экрана">
+    <div class="choices"><button id="all" aria-pressed="true">Все</button><button id="checked">С ClientNative</button><button id="todo">Открытые</button></div>
+  </header>
+  <div id="list"></div>
+</nav>
+<main>
+<div class="view-tabs" role="group" aria-label="Режим просмотра">
+  <button id="screens" aria-pressed="true">Экран</button>
+  <button id="flows" aria-pressed="false">Сценарии</button>
+  <button id="grid" aria-pressed="false">Все миниатюры</button>
+</div>
+<div id="journeys" hidden>
+  <h1 id="journey-title"></h1>
+  <p>Откройте любой шаг для сравнения. Кнопка «Сценарии» вернёт к этой последовательности.</p>
+  <div id="journey-switches" class="choices"></div>
+  <div id="journey-frames" class="thumbnails"></div>
+  <p id="journey-note"></p>
+</div>
+<div id="catalog" hidden></div>
+<div id="empty" hidden><p>Нет подходящих пунктов.</p><button id="reset">Показать все</button></div>
+<article id="detail">
+  <div class="bar"><span id="group"></span><button aria-label="Предыдущий" title="Предыдущий пункт" id="prev">←</button><button aria-label="Следующий" title="Следующий пункт" id="next">→</button></div>
+  <h1 id="title"></h1>
+  <p id="subtitle"></p>
+  <div class="modes">
+    <div class="choices" id="switches" role="group" aria-label="Состояния экрана"></div>
+    <div id="compare" class="choices" role="group" aria-label="Вид сравнения">
+      <button id="pair">Рядом</button><button id="slide">Наложение</button>
+    </div>
+  </div>
+  <div id="pics"></div>
+  <div id="blend" hidden>
+    <div class="caption"><span>Electron</span><span style="margin-left:auto">ClientNative</span></div>
+    <div id="preview"><img id="before" alt="ClientNative"><img id="after" alt="Electron"></div>
+    <input id="handle" type="range" min="0" max="100" value="50" aria-label="Доля кадра Electron">
+  </div>
+  <div id="links" class="flow"></div>
+  <p id="note"></p>
+  <footer>Локальные тестовые данные · ← → для перехода по списку · Нажмите на кадр для увеличения · Esc для выхода</footer>
+</article>
+<dialog id="zoom" aria-label="Кадр целиком"><img id="large" alt=""></dialog>
+</main>
+<script>
+const {data,stats}=/* INVENTORY */;
+const $=id=>document.getElementById(id);
+const byId=new Map(data.map(item=>[item.id,item]));
+const filters=["all","checked","todo"];
+const labels={
+  "new-chat":"Новый чат",minimum:"Минимальная ширина",narrow:"Узкое окно",projects:"Проекты",
+  "long-history":"Длинный список",changes:"Изменения проекта",
+  approval:"Подтверждение",stop:"Остановка",agent:"Агент",conversation:"Переписка",question:"Вопрос",result:"Результат",
+  search:"Поиск",notifications:"Уведомления","chat-actions":"Действия",tabs:"Вкладки",code:"Код",expired:"Срок истёк",
+  instances:"Список","no-instances":"Пустой список",switch:"Смена инстанса",device:"Регистрация",pending:"Ожидание",
+  approved:"Доступ выдан",mismatch:"Отпечаток не совпадает",personal:"Личный",shared:"Общий",address:"Адрес",error:"Ошибка",
+  loading:"Загрузка",retry:"Повтор",install:"Установка",progress:"Ход установки",failure:"Ошибка",ready:"Готово",login:"Вход",rejected:"Отказ",
+  qr:"QR",invite:"Приглашение",member:"Участник",providers:"Провайдеры",test:"Проверка",attention:"Лента",finding:"Событие",sites:"Сайты",
+  edit:"Редактирование","pull-requests":"Список",reviewing:"На ревью",today:"Сегодня",scheduled:"Расписание",editor:"Редактор",
+  detail:"Детали",create:"Создание",grid:"Список",project:"Проект",empty:"Нет данных",template:"Шаблон",canvas:"Канвас",
+  selection:"Выделение",library:"Библиотека",document:"Документ",widget:"Виджет",favorite:"Избранное",archive:"Архив",
+  filter:"Фильтр",kanban:"Доска",moved:"После переноса",task:"Задача",comments:"Комментарии",history:"История",diff:"Изменения",
+  discussion:"Обсуждение",confirm:"Подтверждение",reject:"Отклонение",workflows:"Сценарии",menu:"Меню",steps:"Шаги",
+  "workflow-settings":"Параметры",activity:"Активность",launch:"Запуск",canvases:"Канвасы",list:"Список",trigger:"Условие",
+  draft:"Черновик",chat:"Чат",files:"Файлы",source:"Исходный код",initiatives:"Инициативы",new:"Создание",actors:"Участники",
+  settings:"Настройки",profile:"Профиль",file:"Файл",session:"Сессия",skills:"Навыки",presets:"Наборы",tools:"Инструменты",
+  channels:"Каналы",automations:"Автоматизации",config:"Настройки",channel:"Канал",models:"Модели",saved:"Сохранено",expanded:"Развёрнуто",
+  devices:"Устройства",preview:"Просмотр",disabled:"Выключено",terminal:"Терминал",browser:"Браузер",home:"Главная",page:"Страница",
+  split:"Две страницы",annotate:"Аннотация",assistant:"Ассистент",downloads:"Загрузки",favorites:"Закладки",notes:"Заметки",note:"Заметка",
+  extensions:"Расширения",site:"Сайт",account:"Аккаунт",usage:"Расход","by-chat":"По чатам",migration:"Источники",folder:"Папка",
+  select:"Выбор данных",destinations:"Назначение",transfer:"Перенос",completed:"Готово",remote:"Без входа",directory:"Инстансы",
+  mesh:"Нет узлов",connected:"Подключено",add:"Добавление",model:"Модель",ollama:"Ollama",proactivity:"Расписание",proactive:"Проверки",
+  "agent-plugins":"Пакеты",installed:"Установлено",registries:"Реестры",review:"Просмотр",store:"Магазин",acp:"Отключено",
+  targets:"Цели",proxy:"Отключено",enabled:"Включено",worktrees:"Лимит",cleanup:"Очистка",invalid:"Ошибка JSON","model-routing":"Список",
+  alias:"Новый псевдоним",sessions:"Сессии",modes:"Разрешения",approvals:"Список",mcp:"Пустой список","voice-mode":"Выключено",
+  options:"Параметры","connect-client":"Вручную",updates:"Версии",versions:"Проверка",users:"Пользователи",admin:"Администратор",
+  overview:"Обзор",active:"Активный канал",delegation:"Делегирование",team:"Команда",visor:"Чат",response:"Ответ",memories:"Все записи",
+  record:"Запись",plugins:"Список",health:"Состояние",panel:"Панель",logs:"Журнал",blank:"Чистая форма"
+};
+const notes={
+  1:"Сценарий первого входа. На тесте проверены контраст обеих кнопок, Escape, Later, повторный запуск и переход к выбору данных.",
+  2:"Ориентир — окно ClientNative. У клиентов разные настройки подтверждения действий. Вариант с длинным списком находится в пункте 03.",
+  13:"По решению владельца цвет фона в Electron заменён на графитовый. На исходном кадре ClientNative остался прежний цвет.",
+  15:"Одноразовый код и подтверждение браузером воспроизводятся на ответах тестовой Console.",
+  16:"В каталоге использованы фиктивные личные и общие инстансы со статусами привязки.",
+  17:"Два тестовых хоста и клиент обмениваются пакетами через Swift-мост с TLS и подписанными разрешениями. Транспорт работает локально в памяти. Внешняя Console и промышленный Relay в тесте не участвовали.",
+  20:"Шаги установки и ошибка воспроизведены на тестовых событиях. Реальный backend здесь не устанавливался.",
+  80:"Запуск и вкладки проверены с тестовым терминалом.",
+  82:"Предпросмотр использует тестовое устройство. Физические устройства не снимались.",
+  89:"Проверены параметры и список расширений. Установка расширений не выполнялась.",
+  94:"Проверена обработка лимита из 1000 записей и устранение повторов на границе временных интервалов.",
+  98:"Список устройств и доступные инстансы отображаются по ответу Console. Управление доступом открывается в браузере.",
+  105:"Установка проверена на тестовом плане. Пакеты и команды не исполнялись.",
+  111:"Очистка проверена на тестовом ответе сервера. Рабочие деревья не удалялись.",
+  118:"Electron поддерживает настройки голосового режима в этом окне. На исходном кадре ClientNative показана справка.",
+  122:"QR принадлежал одноразовому тестовому серверу. Сервер остановлен, код больше не действует.",
+  134:"Использована панель Server Status из примеров проекта с тестовыми данными Core.",
+  139:"Черновик остаётся в приложении до открытия формы. В тесте переход перехвачен, публикации не было.",
+  140:"Сценарий проверен с вымышленным релизом для этой платформы. Установка и публикация не выполнялись."
+};
+const journeys={
+  work:["Первый вход и новый чат",[
+    ["01-import","Открыть Work"],["02-new-chat","Нажать Later"],["06-draft","Выбрать подсказку и проект"],
+    ["07-approval","Проверить режим доступа"],["08-conversation","Отправить сообщение или открыть чат"],
+    ["10-result","Найти сообщение"],["12-chat-actions","Открыть меню чата"]
+  ]],
+  console:["Вход в Console и выбор инстанса",[
+    ["13-welcome","Запустить Sloppy"],["14-console","Connect to Sloppy"],["15-code","Sign in to Console"],
+    ["16-instances","Подтвердить код в браузере"],["17-device","Выбрать инстанс"],["17-pending","Запросить доступ"],
+    ["17-approved","Получить одобрение и обновить список"],["17-personal","Подтвердить отпечаток и подключиться"],
+    ["16-switch","Открыть меню инстансов"],["17-switch","Выбрать общий инстанс"],["17-shared","Подтвердить второй сервер"]
+  ]],
+  server:["Подключение к своему серверу",[
+    ["13-welcome","Запустить Sloppy"],["14-console","Открыть подключение"],["18-address","Выбрать Self Hosted"],
+    ["18-error","Проверить неверный адрес"],["19-loading","Исправить адрес и повторить"],["21-login","Ввести учётные данные"],
+    ["22-qr","Выбрать вход по ссылке"],["23-token","Или использовать токен"],["02-new-chat","Перейти в Work"]
+  ]],
+  setup:["Первичная настройка Core",[
+    ["20-install","Установить локальный Core"],["20-progress","Начать загрузку"],["20-ready","Подключиться"],
+    ["27-auth","Выбрать способ входа"],["28-providers","Выбрать провайдера"],["28-test","Проверить подключение"],
+    ["29-agent","Создать первого агента"],["30-launch","Завершить настройку"]
+  ]],
+  migration:["Перенос данных",[
+    ["01-import","Обнаружить источники"],["95-migration","Нажать Import data"],["95-folder","Добавить каталог"],
+    ["96-select","Выбрать категории"],["96-destinations","Назначить агента и проект"],["96-preview","Проверить состав"],
+    ["97-transfer","Запустить перенос"],["97-retry","Проверить ошибку"],["97-completed","Повторить и открыть результат"]
+  ]],
+  projects:["Проекты и задачи",[
+    ["42-projects","Открыть папку проектов"],["43-create","Создать проект"],["44-overview","Перейти к обзору"],
+    ["45-kanban","Открыть Kanban"],["46-new","Добавить задачу"],["45-filter","Отфильтровать карточки"],
+    ["45-moved","Перенести карточку"],["47-task","Открыть задачу"],["48-diff","Посмотреть изменения"],
+    ["48-discussion","Задать вопрос"],["48-confirm","Проверить подтверждение"]
+  ]],
+  automation:["Workflows и автоматизация",[
+    ["49-workflows","Открыть сценарий"],["50-library","Добавить шаг"],["50-steps","Проверить свойства"],
+    ["51-launch","Запустить вручную"],["51-activity","Посмотреть ход выполнения"],["53-list","Перейти в Automation"],
+    ["54-create","Создать автоматизацию"],["54-trigger","Выбрать расписание"],["53-history","Посмотреть историю"]
+  ]],
+  agent:["Агенты",[
+    ["63-agents","Открыть каталог"],["64-create","Добавить агента"],["65-profile","Открыть профиль"],
+    ["65-file","Посмотреть инструкции"],["67-chat","Перейти к чатам"],["71-skills","Проверить навыки"],
+    ["72-tools","Открыть политики"],["75-config","Изменить конфигурацию"],["75-saved","Применить изменения"]
+  ]],
+  canvas:["Канвас и материалы",[
+    ["37-grid","Открыть Workspace"],["38-create","Создать канвас"],["38-template","Выбрать шаблон"],
+    ["39-canvas","Открыть редактор"],["39-selection","Разместить элемент"],["52-canvases","Найти канвас в проекте"],
+    ["05-context","Прикрепить к чату"]
+  ]],
+  browser:["Браузер и работа со страницей",[
+    ["83-browser","Открыть Browse"],["84-page","Перейти по адресу"],["84-split","Разделить окно"],
+    ["84-annotate","Выделить фрагмент"],["86-note","Сохранить заметку"],["85-favorites","Проверить закладки"],
+    ["84-assistant","Задать вопрос о странице"],["06-draft","Продолжить в Work"]
+  ]],
+  settings:["Профиль и настройки",[
+    ["90-settings","Открыть Settings"],["91-profile","Посмотреть профиль"],["92-general","Настроить приложение"],
+    ["94-by-chat","Проверить расход по чатам"],["98-directory","Посмотреть устройства"],["122-qr","Подключить клиент"],
+    ["124-admin","Проверить роли"],["123-versions","Проверить версии"],["140-available","Посмотреть доступный релиз"]
+  ]],
+  help:["Справка и обратная связь",[
+    ["126-menu","Открыть меню «…»"],["138-1-tutorial","Начать обучение"],["138-4-tutorial","Найти создание задачи"],
+    ["138-9-tutorial","Завершить обучение"],["139-blank","Открыть отчёт о проблеме"],["139-review","Проверить черновик"]
+  ]]
+};
+let filter="all",index=0,frame=0,rows=[],overlay=false,view="screens",lastFlow="work";
+function mode(next){
+  view=next;
+  for(const id of ["screens","flows","grid"])$(id).setAttribute("aria-pressed",next===id);
+  $("journeys").hidden=next!=="flows";$("catalog").hidden=next!=="grid";
+  $("empty").hidden=next==="flows"||!!rows.length;
+  $("detail").hidden=next!=="screens"||!rows.length;
+}
+function thumb(parent,row,variant,description,action){
+  const b=button(parent,"",()=>select(row.id,variant));
+  if(action){
+    const a=document.createElement("span");a.className="action";a.textContent=action;b.append(a);
+  }
+  const picture=document.createElement("img");
+  picture.alt=row.title;picture.loading="lazy";picture.src=row.pics[variant];b.append(picture);
+  const title=document.createElement("b");title.textContent=row.key+". "+row.title;b.append(title);
+  const extra=document.createElement("span");extra.textContent=description;b.append(extra);
+}
+function showFlow(key,write=true){
+  lastFlow=key;mode("flows");
+  if(write)location.hash="flow/"+key;
+  const [title,items]=journeys[key];$("journey-title").textContent=title;
+  $("journey-frames").replaceChildren();$("journey-switches").replaceChildren();
+  for(const [id,[label]] of Object.entries(journeys)){
+    button($("journey-switches"),label,()=>showFlow(id)).setAttribute("aria-pressed",id===key);
+  }
+  items.forEach(([file,action],i)=>{
+    const row=byId.get(Number(file.split("-")[0]));
+    const variant=row?.pics.indexOf(file+".png");
+    if(row&&variant>=0)thumb($("journey-frames"),row,variant,action,(i?"→ ":"")+"Шаг "+(i+1));
+  });
+  $("journey-note").textContent=key==="console"?notes[17]:key==="settings"?notes[140]:
+    "Шаги показаны на примерах. Для разных состояний использованы отдельные тестовые профили.";
+  document.querySelector("main").scrollTop=0;
+}
+function catalog(write=true){
+  mode("grid");if(write)location.hash="catalog";
+  $("catalog").replaceChildren();
+  for(const group of stats.groups){
+    const matching=rows.filter(row=>row.group===group&&row.pics.length);
+    if(!matching.length)continue;
+    const heading=document.createElement("h2");heading.textContent=group;
+    const gallery=document.createElement("div");gallery.className="thumbnails";
+    $("catalog").append(heading,gallery);
+    for(const row of matching)thumb(gallery,row,0,"Кадров · "+row.pics.length+(row.native?"   /   ClientNative":""));
+  }
+}
+$("screens").onclick=()=>select(data[index].id,frame);
+$("flows").onclick=()=>showFlow(lastFlow);
+$("grid").onclick=()=>catalog();
+$("done").value=stats.checked;$("done").max=stats.count;
+$("progress").textContent=stats.checked+" из "+stats.count+" проверок · "+stats.pictures+" кадров";
+$("checked").textContent="С ClientNative · "+stats.comparisons;
+$("todo").hidden=stats.checked===stats.count;
+function button(parent,label,click){
+  const b=document.createElement("button");b.textContent=label;b.onclick=click;parent.append(b);return b;
+}
+function select(id,variant=0,write=true){
+  const i=data.findIndex(row=>row.id===id);if(i<0)return;
+  mode("screens");
+  index=i;frame=variant>=0&&variant<data[i].pics.length?variant:0;
+  if(write)location.hash=String(id)+(frame?"."+frame:"");
+  if(!rows.includes(data[i])){filter="all";$("query").value="";rebuild(false)}else update();
+  document.querySelector("#list [aria-current=true]")?.scrollIntoView({block:"nearest"});
+  document.querySelector("main").scrollTop=0;
+}
+function picture(title,src){
+  const fig=document.createElement("figure"),caption=document.createElement("figcaption"),direct=document.createElement("a");
+  direct.href=src;direct.textContent="Открыть PNG ↗";direct.target="_blank";direct.rel="noopener";
+  caption.className="caption";caption.textContent=title;caption.append(direct);fig.append(caption);
+  const a=button(fig,"",()=>{$("large").src=src;$("large").alt=title;$("zoom").showModal()});
+  a.setAttribute("aria-label","Увеличить · "+title);
+  const image=document.createElement("img");image.src=src;image.alt=title;a.append(image);$("pics").append(fig);
+}
+function update(){
+  const row=data[index],display=rows.indexOf(row),file=row.pics[frame];
+  $("empty").hidden=!!rows.length;$("detail").hidden=!rows.length;
+  if(!rows.length)return;
+  $("group").textContent=row.group+"   /   "+(row.done?"Проверено локально":"Открыто");
+  $("title").textContent=row.key+". "+row.title;
+  $("subtitle").textContent=row.subtitle;
+  $("switches").replaceChildren();$("pics").replaceChildren();$("links").replaceChildren();
+  if(row.pics.length>1)row.pics.forEach((s,i)=>{
+    const part=s.slice(row.key.length+1,-4);
+    const label=part.endsWith("-narrow")?"Узкое окно":row.id===138?"Шаг "+(i+1):labels[part]||part.replaceAll("-"," ");
+    button($("switches"),label,()=>select(row.id,i)).setAttribute("aria-pressed",i===frame);
+  });
+  const compatible=Boolean(row.native&&file&&!file.includes("minimum")&&!file.includes("narrow")&&!file.includes("switch"));
+  $("compare").hidden=!compatible;$("pair").setAttribute("aria-pressed",!overlay);$("slide").setAttribute("aria-pressed",overlay);
+  $("pics").hidden=compatible&&overlay;$("blend").hidden=!(compatible&&overlay);
+  $("pics").className=row.native?"pair":"";
+  if(file)picture("Electron · "+row.key,file);
+  if(row.native)picture("ClientNative · ориентир",row.native);
+  if(compatible&&overlay){$("before").src=row.native;$("after").src=file}
+  const heading=document.createElement("h2");heading.textContent="Переходы и связанные экраны";$("links").append(heading);
+  for(const id of row.links){
+    const target=byId.get(id),a=document.createElement("a"),n=document.createElement("span");
+    n.textContent="→ "+target.key;a.append(n,document.createTextNode(target.title));a.href="#"+id;
+    a.onclick=e=>{if(!e.metaKey&&!e.ctrlKey&&!e.shiftKey){e.preventDefault();select(id)}};$("links").append(a);
+  }
+  $("note").textContent=notes[row.id]||(row.id>=95&&row.id<=97?"Тестовые источники и операции. Личные данные не переносились.":row.native?
+    "В двух клиентах могут отличаться данные, заголовок окна и системные кнопки macOS.":
+    "Отдельного снимка этого состояния в исходном сториборде ClientNative нет.");
+  $("prev").disabled=display<=0;$("next").disabled=display<0||display>=rows.length-1;
+  document.querySelectorAll("#list button").forEach((b,i)=>b.setAttribute("aria-current",String(display===i)));
+}
+function rebuild(reset=true){
+  const query=$("query").value.toLowerCase().trim();
+  rows=data.filter(row=>(filter==="all"||(filter==="checked"?!!row.native:!row.done))&&
+    (row.key+" "+row.title+" "+row.subtitle).toLowerCase().includes(query));
+  $("list").replaceChildren();let g;
+  for(const row of rows){
+    if(row.group!==g){g=row.group;const h=document.createElement("h3");h.textContent=g;$("list").append(h)}
+    const b=button($("list"),row.title,()=>select(row.id)),num=document.createElement("span"),mark=document.createElement("span");
+    num.className="num";num.textContent=row.key;mark.className="mark";mark.textContent=row.done?"✓":"·";b.prepend(num);b.append(mark);
+  }
+  for(const key of filters)$(key).setAttribute("aria-pressed",filter===key);
+  if(view==="grid"){catalog(false);return}
+  if(view==="flows"&&reset)mode("screens");
+  if(reset&&rows.length&&!rows.includes(data[index]))select(rows[0].id);else update();
+}
+for(const key of filters)$(key).onclick=()=>{filter=key;rebuild()};
+$("reset").onclick=()=>{filter="all";$("query").value="";rebuild()};
+$("query").oninput=()=>rebuild();
+function step(n){const next=rows[rows.indexOf(data[index])+n];if(next)select(next.id)}
+$("prev").onclick=()=>step(-1);$("next").onclick=()=>step(1);
+$("pair").onclick=()=>{overlay=false;update()};$("slide").onclick=()=>{overlay=true;update()};
+$("handle").oninput=()=>{$("preview").style.setProperty("--amount",$("handle").value+"%")};
+$("zoom").onclick=()=>$("zoom").close();
+window.onkeydown=e=>{
+  if($("zoom").open||e.target.tagName==="INPUT"||view!=="screens")return;
+  if(e.key==="ArrowLeft")step(-1);
+  if(e.key==="ArrowRight")step(1);
+};
+function fromHash(){
+  const path=location.hash.slice(1);
+  if(path==="catalog"){if(view!=="grid")catalog(false);return}
+  const flow=path.startsWith("flow/")&&path.split("/")[1];
+  if(flow&&Object.hasOwn(journeys,flow)){if(view!=="flows"||lastFlow!==flow)showFlow(flow,false);return}
+  const [id,variant]=location.hash.slice(1).split(".").map(Number);
+  if(!path)select(1,0,false);
+  else if(byId.has(id)&&(view!=="screens"||data[index].id!==id||frame!==(variant||0)))select(id,variant||0,false);
+}
+window.onhashchange=fromHash;rebuild();fromHash();
+</script>
+</body>
+</html>

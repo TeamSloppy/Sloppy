@@ -33,10 +33,13 @@ export function BrowserEditor({ draftConfig, mutateDraft, parseLines }) {
 
   return (
     <section className="entry-editor-card">
+      {globalThis.window?.__SLOPPY_CONFIG__?.desktopConnectionManaged ? <><p className="placeholder-text">Browser connections, profiles, and automation.</p>
+      <h3>Browser automation</h3></> : <>
       <h3>Browser Control</h3>
       <p className="placeholder-text">
         Configure a Chromium-compatible browser for agent <code>browser.*</code> tools. Sloppy can launch a managed browser or connect to an existing CDP endpoint.
       </p>
+      </>}
       <div className="entry-form-grid">
         <label className="entry-toggle-row" style={{ gridColumn: "1 / -1" }}>
           <input
