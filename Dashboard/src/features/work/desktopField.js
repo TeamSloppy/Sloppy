@@ -1,6 +1,6 @@
 // Same character spacing, quiet region and wave as ClientNative's ChatASCIIBackground.
 // The browser's isolated toolbar also uses this module without the React bundle.
-export function attachDesktopField(canvas, protectedWidth) {
+export function attachDesktopField(canvas, protectedWidth, duration = Infinity) {
   const ctx = canvas?.getContext("2d");
   if (!ctx) return;
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
@@ -47,7 +47,7 @@ export function attachDesktopField(canvas, protectedWidth) {
         const wave = Math.sin(u * .62 + shift) + Math.cos(v * .58 - u * .25 + time * .12) * .7;
         const contour = (.5 + .5 * Math.cos(wave * 4.2)) ** 2;
         const distance = Math.hypot((x - width / 2) / quietWidth, (y - height * .43) / quietHeight);
-        const quiet = Math.min(1, Math.max(0, (distance - .65) / .8));
+        const quiet = protectedWidth === 0 ? 1 : Math.min(1, Math.max(0, (distance - .65) / .8));
         text += chars[Math.min(chars.length - 1, Math.floor(contour * quiet ** 2 * chars.length))];
       }
       ctx.globalAlpha = .42 * Math.min(1, y / (height * .1), (height - y) / (height * .15));
@@ -60,7 +60,7 @@ export function attachDesktopField(canvas, protectedWidth) {
       last = now;
       draw((now - started) / 1000);
     }
-    frame = requestAnimationFrame(tick);
+    if (now - started < duration) frame = requestAnimationFrame(tick);
   }
   function refresh() {
     cancelAnimationFrame(frame);

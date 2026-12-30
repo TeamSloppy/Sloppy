@@ -11,19 +11,19 @@
   <main>
     <div class="wordmark" aria-label="Sloppy">sloppy<span>.</span></div>
     <section id="welcome" aria-labelledby="welcome-title" hidden>
-      <h1 id="welcome-title">Hello, welcome in.</h1>
-      <p>A place to explore the web.<br>A little help when you need it.</p>
+      <h1 id="welcome-title">Open your workspace</h1>
       <div class="welcome-choices">
-        <h2>Make yourself at home</h2>
         <button id="open-setup" type="button">
           <span class="symbol" aria-hidden="true">hub</span>
-          <span>Connect to Sloppy<small>Bring your agents and workspace along.</small></span>
-          <span class="symbol" aria-hidden="true">north_east</span>
+          <span>Connect to Sloppy<small>Choose an instance in Sloppy Console</small></span>
+        </button>
+        <button id="open-server" type="button">
+          <span class="symbol" aria-hidden="true">dns</span>
+          <span>Connect directly<small>Enter a local or remote Core address</small></span>
         </button>
         <button id="open-browser" type="button">
           <span class="symbol" aria-hidden="true">language</span>
-          <span>Use as a browser<small>Start exploring. Connect an instance later.</small></span>
-          <span class="symbol" aria-hidden="true">north_east</span>
+          <span>Use as a browser</span>
         </button>
       </div>
     </section>
@@ -116,5 +116,6 @@
       <p class="hint">Installed privately for this app in Application Support</p>
     </section>
   </main>
+  <canvas id="welcome-field" aria-hidden="true" width="640" height="800"></canvas>
 </body>
 </html>

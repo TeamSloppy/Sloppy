@@ -2535,6 +2535,21 @@ function DeepResearchProcessPanel({ process }) {
   );
 }
 
+function StreamActivity({ stage }) {
+  if (!window.sloppyDesktop) {
+    return <>
+      <span className="agent-chat-stream-dot" />
+      <span className="agent-chat-stream-dot" />
+      <span className="agent-chat-stream-dot" />
+    </>;
+  }
+  const labels = { thinking: "Thinking…", searching: "Searching…", responding: "Responding…" };
+  return <span className="desktop-stream-activity" role="status">
+    <span className="desktop-stream-matrix" aria-hidden="true" />
+    {labels[stage] || "Working…"}
+  </span>;
+}
+
 function AgentChatEvents({
   quietEmpty = false,
   showWorkerCards = true,
@@ -2696,7 +2711,8 @@ function AgentChatEvents({
     );
   }
 
-  const isEmptyTranscript = displayGroups.length === 0 && !isSending;
+  const activeStage = isActiveRunStage(latestRunStatus?.stage);
+  const isEmptyTranscript = displayGroups.length === 0 && !isSending && !(desktop && activeStage);
   let previousMessageTime = 0;
 
   return (
@@ -2860,9 +2876,7 @@ function AgentChatEvents({
                   ) : null}
                   {isWaitingForStream ? (
                     <div className="agent-chat-stream-indicator">
-                      <span className="agent-chat-stream-dot" />
-                      <span className="agent-chat-stream-dot" />
-                      <span className="agent-chat-stream-dot" />
+                      <StreamActivity stage={latestRunStatus?.stage} />
                     </div>
                   ) : null}
                   {thinkingSegments.map((segment) => {
@@ -3016,11 +3030,9 @@ function AgentChatEvents({
               </React.Fragment>
             );
           })}
-          {(isSending || isActiveRunStage(latestRunStatus?.stage)) && !hasWaitingStreamIndicator ? (
+          {(isSending || activeStage) && !hasWaitingStreamIndicator ? (
             <div className="agent-chat-stream-indicator" aria-label="Agent is processing">
-              <span className="agent-chat-stream-dot" />
-              <span className="agent-chat-stream-dot" />
-              <span className="agent-chat-stream-dot" />
+              <StreamActivity stage={latestRunStatus?.stage} />
               {formatRunStatusTokenUsage(latestRunStatus) ? (
                 <span className="agent-chat-stream-usage">{formatRunStatusTokenUsage(latestRunStatus)}</span>
               ) : null}

@@ -345,6 +345,23 @@ function ProjectTasksBoard({
 }) {
     const [compactCards, setCompactCards] = useState(true);
     const [boardOptions, setBoardOptions] = useState(false);
+    const layoutKey = filterStorageKey + ":desktop-layout";
+    const [listView, setListView] = useState(() => {
+        try {
+            return desktop && localStorage.getItem(layoutKey) === "list";
+        } catch {
+            return false;
+        }
+    });
+    const [collapsed, setCollapsed] = useState({});
+    function changeLayout(list) {
+        setListView(list);
+        try {
+            localStorage.setItem(layoutKey, list ? "list" : "board");
+        } catch {
+            // The layout remains available for this session when storage is disabled.
+        }
+    }
     const [agentDirectory, setAgentDirectory] = useState({});
     const [showArchive, setShowArchive] = useState(false);
     const [archivedTasks, setArchivedTasks] = useState([]);
@@ -430,16 +447,17 @@ function ProjectTasksBoard({
         tasks: sortProjectKanbanColumnTasks(filteredActiveTasks.filter((task) =>
             desktop ? desktopColumnContains(column, task) : task.status === column.id))
     })), [boardColumns, desktop, filteredActiveTasks]);
+    const expandedColumns = useMemo(() => columns.filter(column => !collapsed[column.id]), [columns, collapsed]);
     const visibleTaskSelectionOrder = useMemo(
         () => desktop
-            ? columns.flatMap((column) => column.tasks.map((task) => String(task.id || "").trim()).filter(Boolean))
+            ? expandedColumns.flatMap((column) => column.tasks.map((task) => String(task.id || "").trim()).filter(Boolean))
             : buildProjectTaskSelectionOrder(filteredActiveTasks, BOARD_STATUSES),
-        [columns, desktop, filteredActiveTasks]
+        [expandedColumns, desktop, filteredActiveTasks]
     );
 
     const visibleTaskIdSet = useMemo(
-        () => new Set(filteredActiveTasks.map((task) => String(task.id || "").trim()).filter(Boolean)),
-        [filteredActiveTasks]
+        () => new Set(desktop ? visibleTaskSelectionOrder : filteredActiveTasks.map((task) => String(task.id || "").trim()).filter(Boolean)),
+        [desktop, visibleTaskSelectionOrder, filteredActiveTasks]
     );
     const selectedTaskIdList = useMemo(
         () => Array.from(selectedTaskIds).filter((id) => visibleTaskIdSet.has(id)),
@@ -746,6 +764,7 @@ function ProjectTasksBoard({
         <section className={`project-tab-layout project-tab-layout--tasks${desktop ? " desktop-kanban-layout" : ""}${sideTask ? " project-tab-layout--with-task-side-view" : ""}`}>
             <section className={`project-pane project-kanban-pane project-team-kanban${compactCards ? " project-team-kanban--compact" : ""}`}>
                 {desktop && <DesktopKanbanFilters filters={boardFilters} tasks={activeTasks} actors={createModalActors} teams={createModalTeams}
+                    listView={listView} onLayoutChange={changeLayout}
                     expanded={boardOptions} onToggle={() => setBoardOptions(!boardOptions)}
                     onCreate={() => openCreateTaskModal("backlog")} />}
                 {(!desktop || boardOptions) && <>
@@ -865,9 +884,11 @@ function ProjectTasksBoard({
                     </section>
                 ) : null}
 
-                <div className="project-kanban-board" data-tour-id={desktop ? "desktop-board" : undefined}>
+                <div className="project-kanban-board" data-layout={desktop ? (listView ? "list" : "board") : undefined}
+                    data-tour-id={desktop ? "desktop-board" : undefined}>
                     {columns.map((column) => {
                         const tasks = column.tasks;
+                        const folded = Boolean(collapsed[column.id]);
                         const stageRole = column.id === "in_progress" ? "developer" : column.id === "needs_review" ? "reviewer" : null;
                         const roleOwners = stageRole ? createModalActors.filter((actor) => createModalTeams.some((team) => project.teams?.includes(team.id) && memberRoles(team, actor).includes(stageRole))) : [];
 
@@ -875,6 +896,7 @@ function ProjectTasksBoard({
                             <section
                                 key={column.id}
                                 className="project-kanban-column"
+                                data-collapsed={desktop ? folded : undefined}
                                 onDragOver={(event) => {
                                     event.preventDefault();
                                     if (dragGhostTask) setDragOverColumnId(column.id);
@@ -896,12 +918,23 @@ function ProjectTasksBoard({
                                 }}
                             >
                                 <header className={`project-kanban-column-head project-kanban-column-head--${column.id}`}>
-                                    <span className="project-kanban-column-name">{desktop && <span className="desktop-kanban-status-dot" aria-hidden="true" />}{column.title}</span>
-                                    <strong className="project-kanban-column-count">{tasks.length}</strong>
-                                    {stageRole && (!desktop || roleOwners.length > 0) && <small className="project-column-owners">{roleOwners.length ? roleOwners.map((actor) => actor.displayName).join(" · ") : `No ${stageRole} assigned`}</small>}
+                                    {desktop ? (
+                                        <button type="button" className="desktop-column-toggle" aria-expanded={!folded}
+                                            onClick={() => setCollapsed(previous => ({ ...previous, [column.id]: !folded }))}>
+                                            <span className="desktop-kanban-status-dot" aria-hidden="true" />
+                                            <span className="project-kanban-column-name">{column.title}</span>
+                                            <span className="project-kanban-column-count">{tasks.length}</span>
+                                            <span className="material-symbols-rounded" aria-hidden="true">{folded ? "chevron_right" : "expand_more"}</span>
+                                        </button>
+                                    ) : <>
+                                        <span className="project-kanban-column-name">{column.title}</span>
+                                        <strong className="project-kanban-column-count">{tasks.length}</strong>
+                                    </>}
+                                    {!folded && stageRole && (!desktop || roleOwners.length > 0) && <small className="project-column-owners">{roleOwners.length ? roleOwners.map((actor) => actor.displayName).join(" · ") : `No ${stageRole} assigned`}</small>}
                                 </header>
                                 <div
                                     className={`project-kanban-column-body${dragOverColumnId === column.id ? " project-kanban-column-body--dragover" : ""}`}
+                                    hidden={folded}
                                 >
                                     {dragOverColumnId === column.id && dragGhostTask ? (
                                         <article className="project-kanban-task project-kanban-task--ghost" aria-hidden="true">

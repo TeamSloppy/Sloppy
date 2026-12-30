@@ -23,6 +23,28 @@
   --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
 }
 
+.desktop-stream-activity {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font: 14px/1.5 var(--font-ui);
+}
+.desktop-stream-matrix {
+  width: 15px;
+  height: 15px;
+  background: linear-gradient(120deg, var(--muted), var(--desktop-success, var(--text)), var(--muted));
+  background-size: 200% 100%;
+  mask: radial-gradient(circle, black 1.4px, transparent 1.7px) 0 0 / 5px 5px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .desktop-stream-matrix { animation: desktop-thinking 1.1s ease-in-out 4 alternate; }
+  @keyframes desktop-thinking {
+    from { background-position: 0% 50%; opacity: .6; }
+    to { background-position: 100% 50%; opacity: 1; }
+  }
+}
+
 .desktop-wordmark {
   font: 750 29px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
   letter-spacing: -1.2px;

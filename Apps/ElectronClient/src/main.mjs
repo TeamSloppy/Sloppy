@@ -340,11 +340,11 @@ async function start() {
       return respondViaRelay(managed, request, url);
     }
     if (request.method !== "GET") return new Response(null, { status: 405 });
-    if (["browser", connectionHost].includes(url.host) && url.pathname === "/fonts/material-symbols-rounded.woff2") {
+    if (["browser", connectionHost].includes(url.host) &&
+        ["/fonts/material-symbols-rounded.woff2", "/desktopField.js"].includes(url.pathname)) {
       return serveAsset(dashboardRoot, url.pathname);
     }
     if (url.host === "browser") {
-      if (url.pathname === "/desktopField.js") return serveAsset(dashboardRoot, url.pathname);
       if (!["/", "/browser.css", "/browser.js", "/organizer.js"].includes(url.pathname)) return new Response(null, { status: 404 });
       return serveAsset(browserRoot, url.pathname, {
         headers: { "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" }

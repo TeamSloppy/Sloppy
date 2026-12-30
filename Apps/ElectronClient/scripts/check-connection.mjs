@@ -129,7 +129,24 @@ async function setupConsole() {
 }
 
 async function checkBrowser(start) {
-  await start.getByRole("heading", { name: "Hello, welcome in." }).waitFor();
+  await start.getByRole("heading", { name: "Open your workspace" }).waitFor();
+  const direct = start.getByRole("button", { name: /Connect directly/ });
+  const win = await desktop.browserWindow(start);
+  await start.emulateMedia({ reducedMotion: "reduce" });
+  await win.evaluate(window => window.setContentSize(375, 640));
+  await start.waitForFunction(() => window.innerWidth < 400);
+  assert.equal(await start.locator("#welcome-field").isVisible(), false);
+  assert(await start.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await shot(start, "welcome-narrow");
+  await direct.click();
+  await start.getByLabel("Server address").waitFor();
+  await start.getByRole("button", { name: /Back/ }).click();
+  await direct.click();
+  await start.keyboard.press("Escape");
+  assert(await direct.evaluate(button => document.activeElement === button));
+  await win.evaluate(window => window.setSize(1360, 880));
+  await start.emulateMedia({ reducedMotion: "no-preference" });
+  await start.locator("#welcome-field").waitFor();
   assert.equal(await start.evaluate(() => getComputedStyle(document.documentElement).backgroundColor), "rgb(25, 25, 25)");
   await shot(start, "13-welcome");
   const ready = desktop.waitForEvent("window");
