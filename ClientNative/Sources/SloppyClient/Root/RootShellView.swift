@@ -41,6 +41,15 @@ struct RootShellView: View {
             } else {
                 RootShellContent(viewModel: viewModel)
             }
+            #elseif os(iOS)
+            if viewModel.launchPreferences.mode == .local {
+                LocalWorkspaceScreen(
+                    onConnect: { viewModel.completeWelcome(mode: .instance) },
+                    onBrowse: viewModel.useAsBrowser
+                )
+            } else {
+                RootShellContent(viewModel: viewModel)
+            }
             #else
             RootShellContent(viewModel: viewModel)
             #endif
@@ -317,7 +326,8 @@ private struct RootShellContent: View {
             if viewModel.connectionSetupRequested {
             ConnectionSetupView(settings: viewModel.settings, onConnected: viewModel.connect,
                 onScannedCode: viewModel.handleDeepLink, onCloudConnected: viewModel.startCloudConnected,
-                autoConnectCloud: viewModel.autoConnectCloud, onBrowse: viewModel.useAsBrowser)
+                autoConnectCloud: viewModel.autoConnectCloud, onBrowse: viewModel.useAsBrowser,
+                onUseLocal: { viewModel.completeWelcome(mode: .local) })
             } else {
                 AgentConnectionStatusView(root: viewModel, onConfigure: viewModel.showConnectionSetup)
             }
@@ -345,6 +355,7 @@ private struct RootShellContent: View {
                 viewModel.dismissSettings()
                 viewModel.changeServer()
             },
+            onUseLocal: { viewModel.completeWelcome(mode: .local) },
             onLogout: {
                 viewModel.dismissSettings()
                 viewModel.logout()

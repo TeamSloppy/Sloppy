@@ -151,6 +151,12 @@ final class WorkspaceBrowserToolRuntime: NSObject {
     }
 
     func open(url: String) async throws -> WorkspaceBrowserReadResult {
+        try await loadPage(url: url)
+        return try await read()
+    }
+
+    /// Local agents inspect the loaded document in their own isolated WKContentWorld.
+    func loadPage(url: String) async throws {
         beginOperation(mayEdit: false)
         defer { endOperation() }
         let resolvedURL = try Self.resolveURL(url)
@@ -161,7 +167,6 @@ final class WorkspaceBrowserToolRuntime: NSObject {
             throw WorkspaceBrowserRuntimeError.unavailable
         }
         try await waitForNavigation()
-        return try await read()
     }
 
     static func resolveURL(_ address: String) throws -> URL {
@@ -387,7 +392,7 @@ final class WorkspaceBrowserToolRuntime: NSObject {
         try await waitForNavigation()
     }
 
-    private func waitForNavigation() async throws {
+    func waitForNavigation() async throws {
         let deadline = ContinuousClock.now + .seconds(20)
         while navigationPending || webView.isLoading {
             try Task.checkCancellation()

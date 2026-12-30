@@ -5,7 +5,7 @@ import Testing
 @Suite("First launch preferences")
 @MainActor
 struct ClientLaunchPreferencesTests {
-    @Test(arguments: [ClientLaunchMode.browser, .instance])
+    @Test(arguments: [ClientLaunchMode.browser, .instance, .local])
     func welcomeIsCompletedOnlyAfterChoosingAndPersistsAcrossLaunches(mode: ClientLaunchMode) throws {
         let name = "ClientWelcome.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: name))

@@ -4,6 +4,27 @@ Native macOS/iOS client for Sloppy. Built on AdaEngine + AdaUI.
 
 Current status: internal-first Apple client workspace with connection setup, local server discovery, deep-link connection, chat, websocket-backed notifications, and settings/config editing foundations.
 
+## On-device chat on iPhone and iPad
+
+Choose **On this device** on first launch, or **Settings → General → Use Sloppy on this device**
+from an existing connection. Open **New chat → Connect ChatGPT → Continue with ChatGPT**.
+The model runs at OpenAI and requires an eligible account, plan permission and an internet connection.
+The Sloppy runtime, chat history and drafts stay on the device. It sends the current message,
+required conversation context, profile and recalled memory to the chosen model.
+
+Use **Memory → Add memory** or hold a message and choose **Remember**. **Sloppy sync**
+copies selected agents into an encrypted personal library. Keep the recovery code in a password
+manager. On a second device, sign in to the same Sloppy account, enter that code, and connect
+ChatGPT separately. Each device has its own conversations. **Switch to device library**
+returns to the original unsynced agents. Edits there do not update their synced copies.
+
+To bring over existing Core data, choose **Settings → Copy from Sloppy Core** with a previously
+configured server and review each document or permanent note before copying it. This is a one-time
+read. Long documents become multiple notes. Repeating an import from the same endpoint on the
+same installation skips previously imported records, including ones you subsequently forgot.
+
+See the [mobile design and verification notes](docs/local-sloppy-mobile.md).
+
 ## Build
 
 ```bash

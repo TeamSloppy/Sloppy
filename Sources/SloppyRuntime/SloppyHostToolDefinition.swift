@@ -17,7 +17,8 @@ public struct SloppyHostToolDefinition: Sendable {
         schema = try JSONDecoder().decode(GenerationSchema.self, from: JSONSerialization.data(withJSONObject: normalized))
     }
 
-    var modelTool: any Tool { HostModelTool(name: name, description: description, parameters: schema) }
+    /// An embedded host supplies the invocation handler when it calls RuntimeSystem.postMessage.
+    public var modelTool: any Tool { HostModelTool(name: name, description: description, parameters: schema) }
 }
 
 private struct HostModelTool: Tool {

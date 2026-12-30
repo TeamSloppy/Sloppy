@@ -41,6 +41,11 @@ struct WelcomeScreen: View {
                         Text("Make yourself at home")
                             .font(.headline)
                             .padding(.bottom, 18)
+                        #if os(iOS)
+                        choice("On this device", subtitle: "Chat with your own agent using your ChatGPT plan.",
+                               icon: "sparkles", mode: .local)
+                        Rectangle().fill(paper.opacity(0.2)).frame(height: 1)
+                        #endif
                         choice("Connect to Sloppy", subtitle: "Bring your agents and workspace along.",
                                icon: "point.3.connected.trianglepath.dotted", mode: .instance)
                         Rectangle().fill(paper.opacity(0.2)).frame(height: 1)

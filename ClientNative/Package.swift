@@ -12,6 +12,7 @@ let package = Package(
         .executable(name: "SloppyClient", targets: ["SloppyClient"]),
         .executable(name: "SloppyDesktopCompanion", targets: ["SloppyDesktopCompanion"]),
         .library(name: "SloppyClientCore", targets: ["SloppyClientCore"]),
+        .library(name: "SloppyLocalAgent", targets: ["SloppyLocalAgent"]),
         .library(name: "SloppyClientUI", targets: ["SloppyClientUI"]),
         .library(name: "SloppyFeatureOverview", targets: ["SloppyFeatureOverview"]),
         .library(name: "SloppyFeatureProjects", targets: ["SloppyFeatureProjects"]),
@@ -24,6 +25,8 @@ let package = Package(
     dependencies: [
         .package(path: "../Packages/SloppyA2UI"),
         .package(path: "../Packages/SloppyMigration"),
+        .package(path: "../Packages/SloppyRuntime"),
+        .package(url: "https://github.com/apple/swift-crypto.git", from: "4.0.0"),
         .package(path: "../Packages/SloppyMessageContent"),
         .package(path: "../Packages/SloppyRemoteProtocol"),
         .package(path: "../Packages/SloppyConsoleProtocol"),
@@ -35,6 +38,27 @@ let package = Package(
         .package(url: "https://github.com/migueldeicaza/SwiftTerm", from: "1.0.0"),
     ],
     targets: [
+        .target(
+            name: "SloppyLocalAgent",
+            dependencies: [
+                "CSQLite3",
+                .product(name: "SloppyRuntime", package: "SloppyRuntime"),
+                .product(name: "AgentRuntime", package: "SloppyRuntime"),
+                .product(name: "PluginSDK", package: "SloppyRuntime"),
+                .product(name: "Protocols", package: "SloppyRuntime"),
+                .product(name: "SloppyConsoleProtocol", package: "SloppyConsoleProtocol"),
+                .product(name: "Crypto", package: "swift-crypto"),
+                .product(name: "CryptoExtras", package: "swift-crypto"),
+                .product(name: "NIOCore", package: "swift-nio"),
+                .product(name: "NIOHTTP1", package: "swift-nio"),
+                .product(name: "NIOPosix", package: "swift-nio")
+            ],
+            resources: [.copy("Resources/Skills"), .copy("Resources/LocalBrowser.js")]
+        ),
+        .testTarget(
+            name: "SloppyLocalAgentTests",
+            dependencies: ["SloppyLocalAgent", .product(name: "CryptoExtras", package: "swift-crypto")]
+        ),
         .target(
             name: "SloppyClientCore",
             dependencies: [
@@ -127,6 +151,7 @@ let package = Package(
         .executableTarget(
             name: "SloppyClient",
             dependencies: [
+                .target(name: "SloppyLocalAgent", condition: .when(platforms: [.iOS])),
                 "SloppyClientCore",
                 .product(name: "SloppyRemoteProtocol", package: "SloppyRemoteProtocol"),
                 "SloppyClientUI",

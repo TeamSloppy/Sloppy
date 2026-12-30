@@ -110,7 +110,7 @@ final class RootShellViewModel {
 
     func handleDeepLink(_ url: URL) {
         if let webURL = BrowserSearchEngine.websiteURL(url) {
-            if !launchPreferences.hasCompletedWelcome {
+            if !launchPreferences.hasCompletedWelcome || launchPreferences.mode == .local {
                 launchPreferences.completeWelcome(mode: .browser)
             }
             presentedSettings = nil
@@ -175,7 +175,7 @@ final class RootShellViewModel {
     }
 
     private func prepareForInstanceLink() {
-        if !launchPreferences.hasCompletedWelcome {
+        if !launchPreferences.hasCompletedWelcome || launchPreferences.mode == .local {
             launchPreferences.completeWelcome(mode: .instance)
         }
         showsStandaloneBrowser = false
@@ -386,7 +386,16 @@ final class RootShellViewModel {
 
     func completeWelcome(mode: ClientLaunchMode) {
         launchPreferences.completeWelcome(mode: mode)
-        if mode == .browser {
+        if mode == .local {
+            mobileConnectionRevision = UUID()
+            stopConnectedServices()
+            presentedSettings = nil
+            presentedProactivity = nil
+            showsCloudConnectionSetup = false
+            showsStandaloneBrowser = false
+            connectionSetupRequested = false
+            appState = .connectionSetup
+        } else if mode == .browser {
             useAsBrowser()
         } else {
             showConnectionSetup()
@@ -492,7 +501,7 @@ final class RootShellViewModel {
             named: AuthSessionNotifications.authenticationRequired
         )
         for await notification in notifications {
-            guard !Task.isCancelled,
+            guard launchPreferences.mode != .local, !Task.isCancelled,
                   let rawURL = notification.rawValue.userInfo?[AuthSessionNotifications.baseURLUserInfoKey] as? String,
                   let baseURL = URL(string: rawURL) else {
                 continue
@@ -834,7 +843,7 @@ final class RootShellViewModel {
 #if os(iOS)
     /// The view's task owns this loop; backgrounding cancels it, foregrounding retries.
     func restoreMobileConnectionInBackground() async {
-        guard launchPreferences.hasCompletedWelcome else { return }
+        guard launchPreferences.hasCompletedWelcome, launchPreferences.mode != .local else { return }
         if mobileConnectionRecovery.consumeForegroundRecovery(), case .chat = appState {
             let startedAt = Date()
             logger.info("app.connection.foreground-recovery-started")

@@ -269,6 +269,8 @@ targets:
       - sloppy.icon
     dependencies:
       - package: SloppyClient
+        product: SloppyLocalAgent
+      - package: SloppyClient
         product: SloppyClientCore
       - package: SloppyClient
         product: SloppyClientUI
@@ -314,6 +316,10 @@ targets:
               - http
               - https
         NSLocalNetworkUsageDescription: Sloppy discovers Sloppy Core on your Wi-Fi and connects over the local network.
+        NSCalendarsFullAccessUsageDescription: Sloppy can share events in the period you approve with your agent.
+        NSCalendarsWriteOnlyAccessUsageDescription: Sloppy adds calendar events you review and approve.
+        NSRemindersFullAccessUsageDescription: Sloppy can read or create reminders when you approve the agent’s request.
+        NSContactsUsageDescription: Sloppy looks up a contact you request and lets you review the result before sharing it with your agent.
         NSCameraUsageDescription: Sloppy scans connection QR codes and lets websites use the camera when you allow access.
         NSLocationWhenInUseUsageDescription: Sloppy lets websites access your location when you allow access.
         NSMicrophoneUsageDescription: Sloppy records voice input and lets websites use the microphone when you allow access.
@@ -344,6 +350,8 @@ targets:
       - Assets.xcassets
       - sloppy.icon
     dependencies:
+      - package: SloppyClient
+        product: SloppyLocalAgent
       - package: SloppyClient
         product: SloppyClientCore
       - package: SloppyClient
@@ -393,6 +401,10 @@ targets:
               - http
               - https
         NSLocalNetworkUsageDescription: Sloppy discovers Sloppy Core on your Wi-Fi and connects over the local network.
+        NSCalendarsFullAccessUsageDescription: Sloppy can share events in the period you approve with your agent.
+        NSCalendarsWriteOnlyAccessUsageDescription: Sloppy adds calendar events you review and approve.
+        NSRemindersFullAccessUsageDescription: Sloppy can read or create reminders when you approve the agent’s request.
+        NSContactsUsageDescription: Sloppy looks up a contact you request and lets you review the result before sharing it with your agent.
         NSCameraUsageDescription: Sloppy scans connection QR codes and lets websites use the camera when you allow access.
         NSLocationWhenInUseUsageDescription: Sloppy lets websites access your location when you allow access.
         NSMicrophoneUsageDescription: Sloppy records voice input and lets websites use the microphone when you allow access.

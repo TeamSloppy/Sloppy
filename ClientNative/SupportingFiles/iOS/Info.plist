@@ -47,14 +47,22 @@
 		<key>NSAllowsArbitraryLoads</key>
 		<true/>
 	</dict>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Sloppy can share events in the period you approve with your agent.</string>
+	<key>NSCalendarsWriteOnlyAccessUsageDescription</key>
+	<string>Sloppy adds calendar events you review and approve.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Sloppy scans connection QR codes and lets websites use the camera when you allow access.</string>
+	<key>NSContactsUsageDescription</key>
+	<string>Sloppy looks up a contact you request and lets you review the result before sharing it with your agent.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Sloppy discovers Sloppy Core on your Wi-Fi and connects over the local network.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Sloppy lets websites access your location when you allow access.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Sloppy records voice input and lets websites use the microphone when you allow access.</string>
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>Sloppy can read or create reminders when you approve the agent’s request.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Sloppy uses Speech Recognition to transcribe voice input when local fallback is needed.</string>
 	<key>NSSupportsLiveActivities</key>

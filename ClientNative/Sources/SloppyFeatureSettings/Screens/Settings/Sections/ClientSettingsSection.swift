@@ -6,6 +6,7 @@ import SloppyClientUI
 struct ClientSettingsSection: View {
     let settings: ClientSettings
     let onChangeServer: @MainActor () -> Void
+    var onUseLocal: (@MainActor () -> Void)?
 
     @Environment(\.theme) private var theme
 #if os(macOS)
@@ -36,6 +37,14 @@ struct ClientSettingsSection: View {
                     }
                 }
                 .padding(16)
+                #if os(iOS)
+                if let onUseLocal {
+                    Button("Use Sloppy on this device", systemImage: "sparkles", action: onUseLocal)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 16)
+                        .accessibilityIdentifier("settings-use-local")
+                }
+                #endif
             }
 
             #if os(macOS) || os(iOS)
