@@ -4,6 +4,7 @@ import Observation
 public enum ClientLaunchMode: String, Sendable {
     case instance
     case browser
+    case local
 }
 
 /// Kept separately from server credentials so browsing never requires an instance.

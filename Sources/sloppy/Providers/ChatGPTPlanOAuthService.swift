@@ -6,7 +6,21 @@ import Crypto
 import NIOCore
 import Protocols
 
+private final class ChatGPTPlanNoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
+    }
+}
+
 actor ChatGPTPlanOAuthService {
+    struct SecureStorage: Sendable {
+        var read: @Sendable (_ name: String) throws -> Data?
+        var write: @Sendable (_ name: String, _ data: Data) throws -> Void
+    }
+
     typealias Transport = @Sendable (URLRequest) async throws -> (Data, URLResponse)
 
     static let providerID = "openai-chatgpt"
@@ -87,6 +101,7 @@ actor ChatGPTPlanOAuthService {
     }
 
     nonisolated let directory: URL
+    private let secureStorage: SecureStorage?
     private let transport: Transport
     private var attempt: Attempt?
     private var timeout: Task<Void, Never>?
@@ -96,15 +111,16 @@ actor ChatGPTPlanOAuthService {
     private var disconnecting = false
     private var credentialVersion = UUID()
 
-    init(workspaceRootURL: URL, transport: Transport? = nil) {
+    init(workspaceRootURL: URL, secureStorage: SecureStorage? = nil, transport: Transport? = nil) {
         directory = Self.directory(workspaceRootURL)
+        self.secureStorage = secureStorage
         if let transport {
             self.transport = transport
         } else {
             let configuration = URLSessionConfiguration.ephemeral
             configuration.timeoutIntervalForRequest = 30
             configuration.timeoutIntervalForResource = 60
-            let session = URLSession(configuration: configuration, delegate: ClaudeCodeNoRedirectDelegate(), delegateQueue: nil)
+            let session = URLSession(configuration: configuration, delegate: ChatGPTPlanNoRedirect(), delegateQueue: nil)
             self.transport = { try await session.data(for: $0) }
         }
     }
@@ -118,8 +134,14 @@ actor ChatGPTPlanOAuthService {
     }
 
     nonisolated func currentAccessToken() -> String? {
-        guard let stored = Self.credentials(in: directory), stored.scopes.contains(Self.planScope) else { return nil }
+        guard let stored = storedCredentials(), stored.scopes.contains(Self.planScope) else { return nil }
         return stored.accessToken
+    }
+
+    private nonisolated func storedCredentials() -> Credentials? {
+        guard let secureStorage else { return Self.credentials(in: directory) }
+        guard let data = try? secureStorage.read("credentials.json") else { return nil }
+        return try? JSONDecoder().decode(Credentials.self, from: data)
     }
 
     private nonisolated static func credentials(in directory: URL) -> Credentials? {
@@ -129,7 +151,7 @@ actor ChatGPTPlanOAuthService {
     }
 
     func status() -> Status {
-        let credentials = Self.credentials(in: directory)
+        let credentials = storedCredentials()
         let phase: Status.Phase
         if attempt != nil {
             phase = .waiting
@@ -145,7 +167,7 @@ actor ChatGPTPlanOAuthService {
     func start(newAccount: Bool = false, onConnected: @escaping @Sendable () async -> Void) async throws -> Login {
         guard attempt == nil, !disconnecting else { throw Failure.inProgress }
         let hostID = try loadOrCreateHostID()
-        let current = newAccount ? nil : Self.credentials(in: directory)
+        let current = newAccount ? nil : storedCredentials()
         let id = UUID()
         let state = Self.randomValue()
         let verifier = Self.randomValue()
@@ -244,14 +266,18 @@ actor ChatGPTPlanOAuthService {
         }
     }
 
-    func ensureValidToken() async throws {
+    func cancelLogin(id: UUID) {
+        finish(id: id, error: Failure.cancelled)
+    }
+
+    func ensureValidToken(forceRefresh: Bool = false) async throws {
         guard !disconnecting else { throw Failure.disconnected }
         if let refresh { return try await refresh.value }
-        guard let stored = Self.credentials(in: directory), stored.accessToken != nil,
+        guard let stored = storedCredentials(), stored.accessToken != nil,
               stored.scopes.contains(Self.planScope) else { throw Failure.disconnected }
-        if stored.expiresAt.timeIntervalSinceNow > 60 { return }
+        if !forceRefresh, stored.expiresAt.timeIntervalSinceNow > 60 { return }
         guard let refreshToken = stored.refreshToken else {
-            if stored.expiresAt > Date() { return }
+            if !forceRefresh, stored.expiresAt > Date() { return }
             throw Failure.disconnected
         }
 
@@ -280,7 +306,7 @@ actor ChatGPTPlanOAuthService {
         if let id = attempt?.id { finish(id: id, error: nil) }
         // A refresh already in flight may have rotated the credential being revoked.
         if let refresh { try? await refresh.value }
-        guard var stored = Self.credentials(in: directory) else { return }
+        guard var stored = storedCredentials() else { return }
 
         lastError = nil
         if let token = stored.refreshToken {
@@ -375,7 +401,13 @@ actor ChatGPTPlanOAuthService {
 
     private func loadOrCreateHostID() throws -> String {
         let file = directory.appendingPathComponent("host-id")
-        if let value = try? String(contentsOf: file, encoding: .utf8), value.hasPrefix("urn:uuid:"),
+        let data: Data?
+        if let secureStorage {
+            data = try secureStorage.read(file.lastPathComponent)
+        } else {
+            data = try? Data(contentsOf: file)
+        }
+        if let data, let value = String(data: data, encoding: .utf8), value.hasPrefix("urn:uuid:"),
            UUID(uuidString: String(value.dropFirst("urn:uuid:".count))) != nil { return value }
         let value = "urn:uuid:" + UUID().uuidString.lowercased()
         try write(Data(value.utf8), to: file)
@@ -387,6 +419,7 @@ actor ChatGPTPlanOAuthService {
     }
 
     private func write(_ data: Data, to file: URL) throws {
+        if let secureStorage { return try secureStorage.write(file.lastPathComponent, data) }
         let manager = FileManager.default
         try manager.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         try manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)

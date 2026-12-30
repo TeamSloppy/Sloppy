@@ -3,6 +3,19 @@ import AuthenticationServices
 import SwiftUI
 import SloppyClientCore
 
+/// Personal sign-in does not require the user to select or register an instance.
+@MainActor
+public enum ConsoleAccountSignIn {
+    public static func authenticate() async throws {
+        let verifier = ConsoleAccountClient.randomToken()
+        let state = ConsoleAccountClient.randomToken()
+        let url = await ConsoleAccountClient.shared.loginURL(verifier: verifier, state: state)
+        let presentation = ConsoleLoginPresentation()
+        let callback = try await presentation.authenticate(url)
+        try await ConsoleAccountClient.shared.exchange(callback: callback, verifier: verifier, state: state)
+    }
+}
+
 @MainActor
 protocol ConsoleAuthenticationSession: AnyObject {
     var presentationContextProvider: (any ASWebAuthenticationPresentationContextProviding)? { get set }

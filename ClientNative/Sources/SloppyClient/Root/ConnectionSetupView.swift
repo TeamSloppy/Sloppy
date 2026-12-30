@@ -11,6 +11,7 @@ struct ConnectionSetupView: View {
     let onCloudConnected: (URL) -> Void
     var autoConnectCloud = true
     var onBrowse: (() -> Void)?
+    var onUseLocal: (() -> Void)?
 
     @State private var isSelfHosted = false
 
@@ -35,7 +36,13 @@ struct ConnectionSetupView: View {
                     isSelfHosted = true
                 })
             }
-            #if !os(iOS)
+            #if os(iOS)
+            if let onUseLocal {
+                Button("Use Sloppy on this device", systemImage: "sparkles", action: onUseLocal)
+                    .padding()
+                    .accessibilityIdentifier("connection-use-local")
+            }
+            #else
             if let onBrowse {
                 Button("Use as a browser", action: onBrowse)
                     .appSecondaryButton()

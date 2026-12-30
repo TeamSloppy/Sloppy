@@ -15,7 +15,7 @@ let package = Package(
         .package(path: "../SloppyComputerControl"),
         .package(path: "../SloppyMessageContent"),
         .package(path: "../SwiftTiktoken"),
-        .package(url: "https://github.com/apple/swift-log.git", from: "1.6.0"),
+        .package(url: "https://github.com/apple/swift-log.git", from: "1.13.2"),
         .package(url: "https://github.com/apple/swift-metrics.git", from: "2.4.1"),
         .package(path: "../../Vendor/AnyLanguageModel"),
     ],

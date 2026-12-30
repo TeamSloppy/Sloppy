@@ -226,6 +226,7 @@ public struct SettingsScreen: View {
     private let initialSection: SettingsScreenSection
     private let onDismiss: (() -> Void)?
     private let onChangeServer: (@MainActor () -> Void)?
+    private let onUseLocal: (@MainActor () -> Void)?
     private let onLogout: (@MainActor () -> Void)?
     private let onOpenUsageSession: (@MainActor (ChatSessionSummary) -> Void)?
 
@@ -240,6 +241,7 @@ public struct SettingsScreen: View {
         initialDestination: ClientSettingsDestination = .general,
         onDismiss: (() -> Void)? = nil,
         onChangeServer: (@MainActor () -> Void)? = nil,
+        onUseLocal: (@MainActor () -> Void)? = nil,
         onLogout: (@MainActor () -> Void)? = nil,
         onOpenUsageSession: (@MainActor (ChatSessionSummary) -> Void)? = nil,
         apiClient: SloppyAPIClient? = nil
@@ -247,6 +249,7 @@ public struct SettingsScreen: View {
         self.settings = settings ?? ClientSettings()
         self.onDismiss = onDismiss
         self.onChangeServer = onChangeServer
+        self.onUseLocal = onUseLocal
         self.onLogout = onLogout
         self.onOpenUsageSession = onOpenUsageSession
         self.api = apiClient ?? SloppyAPIClient(endpoint: self.settings.activeInstanceEndpoint)
@@ -477,7 +480,8 @@ public struct SettingsScreen: View {
         case .client:
             ClientSettingsSection(
                 settings: settings,
-                onChangeServer: onChangeServer ?? {}
+                onChangeServer: onChangeServer ?? {},
+                onUseLocal: onUseLocal
             )
         case .migrations:
             #if os(macOS)

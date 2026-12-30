@@ -33,6 +33,12 @@ struct AgentConnectionStatusView: View {
             Button(root.hasConfiguredInstance ? "Connection settings" : "Connect to Sloppy", action: onConfigure)
                 .appSecondaryButton()
                 .accessibilityIdentifier("assistant-connection-setup")
+            #if os(iOS)
+            Button("Use Sloppy on this device", systemImage: "sparkles") {
+                root.completeWelcome(mode: .local)
+            }
+            .accessibilityIdentifier("assistant-use-local")
+            #endif
         }
         .multilineTextAlignment(.center)
         .padding(28)

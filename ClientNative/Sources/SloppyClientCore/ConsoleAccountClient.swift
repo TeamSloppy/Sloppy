@@ -30,6 +30,10 @@ public enum ConsoleAccountError: LocalizedError, Sendable, Equatable {
     }
 }
 
+public enum ConsoleMemoryAccessError: Error, Sendable {
+    case changed, limited
+}
+
 public actor ConsoleAccountClient {
     public static let shared = ConsoleAccountClient()
     public static let consoleURL = URL(string: "https://console.sloppy.team")!
@@ -43,7 +47,13 @@ public actor ConsoleAccountClient {
         public var proposals: [AccessProposal]
         public var entitlement: ConsoleEntitlement
     }
-    private struct StoredSession: Codable { var accessToken: String; var refreshToken: String?; var expiresAt: Date? }
+    private struct StoredSession: Codable {
+        var accessToken: String
+        var refreshToken: String?
+        var expiresAt: Date?
+        var memoryOwner: UUID?
+    }
+    public private(set) var memoryOwner: UUID?
     private struct Tokens: Decodable, Sendable { var accessToken: String; var refreshToken: String? }
     private var token: String?
     private var refreshToken: String?
@@ -83,6 +93,7 @@ public actor ConsoleAccountClient {
         deviceCredential = { try ConsoleDeviceCredential.createIfNeeded() }
         deviceName = Self.currentDeviceName
         let stored = Self.loadSession(); token = stored?.accessToken; refreshToken = stored?.refreshToken; tokenExpiresAt = stored?.expiresAt ?? .distantPast
+        memoryOwner = stored?.memoryOwner
     }
     init(token: String, deviceName: String, credential: ConsoleDeviceCredential, transport: @escaping Transport) {
         self.token = token
@@ -92,6 +103,27 @@ public actor ConsoleAccountClient {
         tokenExpiresAt = .distantFuture
     }
     public func isSignedIn() -> Bool { token != nil }
+
+    /// Cache only the explicitly selected personal library in the same device-only
+    /// Keychain item as its Console session. A new login cannot inherit this choice.
+    public func selectMemoryOwner(_ id: UUID?) async throws {
+        if let id {
+            let current = try await snapshot()
+            guard current.account.id == id else { throw ConsoleAccountError.accessDenied }
+        }
+        guard let token else { throw ConsoleAccountError.signInRequired }
+        try Self.saveSession(.init(accessToken: token, refreshToken: refreshToken, expiresAt: tokenExpiresAt, memoryOwner: id))
+        memoryOwner = id
+    }
+
+    public func syncMemory(_ request: ConsoleMemoryRequest, vaultSignature: Data?) async throws -> ConsoleMemoryPage {
+        let credential = try deviceCredential()
+        let signed = try SignedMemoryRequest(
+            request: request, vaultSignature: vaultSignature,
+            deviceID: credential.deviceID, privateKey: credential.privateKey
+        )
+        return try await self.request("v1/memory/sync", method: "POST", body: ConsoleWire.encode(signed))
+    }
 
     func authenticateRelayDevice(_ credential: ConsoleDeviceCredential) async throws -> ManagedDeviceSession {
         struct Challenge: Decodable { var id: UUID; var nonce: Data }
@@ -118,6 +150,7 @@ public actor ConsoleAccountClient {
               let code = params.first(where: { $0.name == "code" })?.value else { throw ConsoleTrustError.invalidSignature }
         struct Exchange: Encodable { var code: String; var verifier: String }
         let tokens: Tokens = try await request("v1/auth/native/exchange", method: "POST", body: ConsoleWire.encode(Exchange(code: code, verifier: verifier)), authenticated: false)
+        memoryOwner = nil
         token = tokens.accessToken; refreshToken = tokens.refreshToken; tokenExpiresAt = Date().addingTimeInterval(3600)
         try Self.saveSession(StoredSession(accessToken: tokens.accessToken, refreshToken: tokens.refreshToken, expiresAt: tokenExpiresAt))
         _ = try await snapshot()
@@ -181,6 +214,7 @@ public actor ConsoleAccountClient {
     }
     public func signOut() async throws {
         _ = try? await rawRequest("v1/auth/logout", method: "POST")
+        memoryOwner = nil
         token = nil; refreshToken = nil; try Self.saveSession(nil)
         await ConsoleRemoteClientRegistry.shared.disconnectAll()
     }
@@ -240,6 +274,13 @@ public actor ConsoleAccountClient {
                 (data, http) = try await nativeHTTP.send(request)
             }
             logger.info("console.request.response", metadata: ["path": .string(path), "status": .stringConvertible(http.statusCode)])
+            if path == "v1/memory/sync" {
+                switch http.statusCode {
+                case 409: throw ConsoleMemoryAccessError.changed
+                case 429: throw ConsoleMemoryAccessError.limited
+                default: break
+                }
+            }
             guard (200..<300).contains(http.statusCode) else { throw ConsoleAccountError.response(status: http.statusCode, data: data) }
             return data
         } catch {
@@ -269,7 +310,7 @@ public actor ConsoleAccountClient {
         }
         do {
             let tokens = try await task.value; token = tokens.accessToken; self.refreshToken = tokens.refreshToken; tokenExpiresAt = Date().addingTimeInterval(3600)
-            try Self.saveSession(StoredSession(accessToken: tokens.accessToken, refreshToken: tokens.refreshToken, expiresAt: tokenExpiresAt)); refreshTask = nil
+            try Self.saveSession(StoredSession(accessToken: tokens.accessToken, refreshToken: tokens.refreshToken, expiresAt: tokenExpiresAt, memoryOwner: memoryOwner)); refreshTask = nil
         } catch { refreshTask = nil; throw error }
     }
 
