@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { DesktopEmpty, DesktopSection } from "./DesktopSection";
+import { DesktopEmpty, DesktopFilter, DesktopSection } from "./DesktopSection";
+import { DesktopWorkIcon } from "../work/DesktopWorkChrome";
 import { desktopRequest, useDesktopData } from "./desktopData";
 import { WorkPicker } from "../work/WorkPicker";
 
@@ -25,12 +26,48 @@ const scopes = [
   { id: "project_managed", label: "Project managed" }
 ];
 
-function AutomationEditor({ base, item, workflows, onClose, saved }: {
-  base: string; item?: Automation; workflows: Workflow[]; onClose: () => void; saved: () => void;
+type Starter = { name: string; icon: string; detail: string; trigger: Automation["trigger"] };
+const starters: Starter[] = [
+  { name: "Weekday mornings", icon: "calendar_today", detail: "Monday to Friday at 09:00",
+    trigger: { type: "cron", config: { schedule: "0 9 * * 1-5" } } },
+  { name: "Weekly check", icon: "date_range", detail: "Every Monday at 09:00",
+    trigger: { type: "cron", config: { schedule: "0 9 * * 1" } } },
+  { name: "Pull request updates", icon: "merge", detail: "When a PR opens or receives new commits",
+    trigger: { type: "github_pull_request", config: { actions: ["opened", "synchronize"] } } },
+  { name: "Changes requested", icon: "rate_review", detail: "When a reviewer requests changes",
+    trigger: { type: "github_pull_request_review", config: { reviewStates: ["changes_requested"] } } },
+  { name: "External event", icon: "webhook", detail: "When a webhook arrives",
+    trigger: { type: "webhook", config: {} } }
+];
+
+function AutomationStarters({ choose }: { choose: (starter: Starter) => void }) {
+  const [category, setCategory] = useState("All");
+  const categories = ["All", "Schedule", "GitHub", "Webhook"];
+  const visible = starters.filter(({ trigger }) => category === "All" ||
+    (category === "Schedule" && trigger.type === "cron") ||
+    (category === "GitHub" && trigger.type.startsWith("github_")) ||
+    (category === "Webhook" && trigger.type === "webhook"));
+  return <section className="automation-starters" aria-label="Trigger templates">
+    <h2>When should a workflow run?</h2>
+    <p>Pick a trigger, then choose the workflow and repository.</p>
+    <DesktopFilter label="Trigger category" options={categories} value={category} onChange={setCategory} />
+    <div className="automation-starter-list">
+      {visible.map(starter => <button key={starter.name} type="button" onClick={() => choose(starter)}>
+        <DesktopWorkIcon name={starter.icon} />
+        <span><strong>{starter.name}</strong><small>{starter.detail}</small></span>
+        <DesktopWorkIcon name="add" />
+      </button>)}
+    </div>
+  </section>;
+}
+
+function AutomationEditor({ base, item, starter, workflows, onClose, saved }: {
+  base: string; item?: Automation; starter?: Starter; workflows: Workflow[]; onClose: () => void; saved: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [workflow, setWorkflow] = useState(item?.workflowId || workflows[0]?.id || "");
-  const [trigger, setTrigger] = useState(item?.trigger.type || "manual");
+  const initialTrigger = item?.trigger ?? starter?.trigger;
+  const [trigger, setTrigger] = useState(initialTrigger?.type || "manual");
   const [mode, setMode] = useState(item?.taskMode || "none");
   const [scope, setScope] = useState(item?.permissionsScope || "private");
   const [busy, setBusy] = useState(false);
@@ -72,15 +109,15 @@ function AutomationEditor({ base, item, workflows, onClose, saved }: {
     onCancel={(event) => { event.preventDefault(); if (!busy) onClose(); }}>
     <form onSubmit={submit}>
       <h2 id="automation-title">{item ? "Edit Automation" : "New Automation"}</h2>
-      <label>Name<input name="name" required defaultValue={item?.name} autoFocus placeholder="Review release notes" /></label>
+      <label>Name<input name="name" required defaultValue={item?.name ?? starter?.name} autoFocus placeholder="Review release notes" /></label>
       <label>Description<input name="description" defaultValue={item?.description} placeholder="Optional" /></label>
       <WorkPicker label="Workflow" value={workflow} options={workflows.map(entry => ({ id: entry.id, label: entry.name }))} onChange={setWorkflow} />
       <label>Repository<input name="repository" required defaultValue={item?.repositoryFullName} placeholder="owner/repository" /></label>
       <WorkPicker label="Trigger" value={trigger} options={triggers} onChange={setTrigger} />
-      {trigger === "cron" && <label>Cron schedule<input name="schedule" required defaultValue={item?.trigger.config.schedule} placeholder="0 9 * * 1-5" /></label>}
+      {trigger === "cron" && <label>Cron schedule<input name="schedule" required defaultValue={initialTrigger?.config.schedule} placeholder="0 9 * * 1-5" /></label>}
       {trigger === "webhook" && <label>Secret ID<input name="secret" required defaultValue={item?.trigger.config.secretId} /></label>}
-      {trigger === "github_pull_request" && <label>Actions<input name="actions" defaultValue={item?.trigger.config.actions?.join(", ")} placeholder="opened, synchronize" /></label>}
-      {trigger === "github_pull_request_review" && <label>Review states<input name="states" defaultValue={item?.trigger.config.reviewStates?.join(", ")} placeholder="approved, changes_requested" /></label>}
+      {trigger === "github_pull_request" && <label>Actions<input name="actions" defaultValue={initialTrigger?.config.actions?.join(", ")} placeholder="opened, synchronize" /></label>}
+      {trigger === "github_pull_request_review" && <label>Review states<input name="states" defaultValue={initialTrigger?.config.reviewStates?.join(", ")} placeholder="approved, changes_requested" /></label>}
       {trigger.startsWith("github_") && <label>Branch patterns<input name="branches" defaultValue={item?.trigger.config.branchPatterns?.join(", ")} placeholder="main, release/*" /></label>}
       <WorkPicker label="Task" value={mode} options={taskModes} onChange={setMode} />
       <WorkPicker label="Access" value={scope} options={scopes} onChange={setScope} />
@@ -109,11 +146,11 @@ export function DesktopAutomations({ project, openWorkflows }: { project: Projec
     };
   }, [base, project.id]);
   const { data, busy, error, refresh } = useDesktopData(load, 15000);
-  const [edit, setEdit] = useState<Automation | "new" | null>(null);
+  const [edit, setEdit] = useState<{ item?: Automation; starter?: Starter } | null>(null);
   const [running, setRunning] = useState(false);
   const [message, setMessage] = useState("");
   const create = <button type="button" className="desktop-primary" disabled={!data || busy}
-    onClick={() => data?.workflows.length ? setEdit("new") : openWorkflows()}>
+    onClick={() => data?.workflows.length ? setEdit({}) : openWorkflows()}>
     {data && !data.workflows.length ? "Open Workflows" : "＋ New Automation"}
   </button>;
 
@@ -130,16 +167,14 @@ export function DesktopAutomations({ project, openWorkflows }: { project: Projec
     finally { setRunning(false); }
   }
 
-  return <DesktopSection title="Automations" subtitle={(data?.items.length ?? 0) + " in " + project.name}
+  return <DesktopSection title="Automations" subtitle={project.name}
     actions={create} busy={busy} error={error} refresh={refresh}>
     {message && <p role="status">{message}</p>}
     {busy && !data && <p role="status">Loading automations…</p>}
-    {data && !data.items.length && <div className="desktop-automations-empty">
-      <DesktopEmpty icon="settings_suggest" title="No automations yet">
-        {data.workflows.length ? "Create the first automation for " + project.name + "." : "Create a workflow before adding an automation."}
-      </DesktopEmpty>
-      {create}
-    </div>}
+    {data && !data.items.length && !data.workflows.length &&
+      <DesktopEmpty icon="account_tree" title="Create a workflow first">
+        A workflow defines the steps that an automation runs.
+      </DesktopEmpty>}
     {data?.items.map(item => {
       const entries = data.runs.filter(run => run.automationId === item.id);
       return <article className="desktop-section-item" key={item.id}>
@@ -147,7 +182,7 @@ export function DesktopAutomations({ project, openWorkflows }: { project: Projec
         <p>{item.repositoryFullName} · {triggers.find(choice => choice.id === item.trigger.type)?.label} · {item.enabled ? "Enabled" : "Disabled"}</p>
         {item.description && <p>{item.description}</p>}
         <div className="desktop-section-actions">
-          <button type="button" onClick={() => setEdit(item)}>Edit</button>
+          <button type="button" onClick={() => setEdit({ item })}>Edit</button>
           <button type="button" disabled={!item.enabled || running} onClick={() => void run(item)}>Run now</button>
         </div>
         <details>
@@ -158,7 +193,8 @@ export function DesktopAutomations({ project, openWorkflows }: { project: Projec
         </details>
       </article>;
     })}
-    {edit && data && <AutomationEditor base={base} workflows={data.workflows} item={edit === "new" ? undefined : edit}
+    {data && data.workflows.length > 0 && <AutomationStarters choose={starter => setEdit({ starter })} />}
+    {edit && data && <AutomationEditor base={base} workflows={data.workflows} {...edit}
       onClose={() => setEdit(null)} saved={() => { setEdit(null); void refresh(); }} />}
   </DesktopSection>;
 }

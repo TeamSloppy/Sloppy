@@ -71,6 +71,7 @@ const sites = [];
 const findings = [];
 const reviews = [];
 const scheduled = [];
+const automations = [];
 let healthy = true;
 let arcadiaConfigured = false;
 const workerSessions = [];
@@ -126,6 +127,15 @@ const server = createServer(async (request, response) => {
   else if (path === "/v1/memories") result = { total: 0, items: [] };
   else if (path === "/v1/actors/board") result = { nodes: [], teams: [], links: [] };
   else if (path === "/v1/projects/product-launch") result = projects[0];
+  else if (path === "/v1/projects/product-launch/workflows") {
+    result = [{ id: "check", name: "Check changes", projectId: "product-launch" }];
+  }
+  else if (path === "/v1/projects/product-launch/automations") {
+    if (request.method === "POST") {
+      result = { ...body, id: "daily", projectId: "product-launch" };
+      automations.push(result);
+    } else result = automations;
+  }
   else if (path.endsWith("/queue")) {
     response.writeHead(404, headers).end(JSON.stringify({ error: "project_not_found" }));
     return;
@@ -522,9 +532,11 @@ async function checkConversation(page) {
   await open(2);
   const stop = page.getByRole("button", { name: "Stop", exact: true });
   await stop.waitFor();
+  await page.getByRole("status").filter({ hasText: "Thinking…" }).waitFor();
   await shot(page, "07-stop");
   await stop.click();
   await page.getByRole("button", { name: "Dictate message" }).waitFor();
+  await page.locator(".desktop-stream-activity").waitFor({ state: "hidden" });
   assert(interrupted);
   console.log("07–09 · Dictation, interrupt, markdown, code, approvals queue and plan question passed");
   await sidebar.locator(".desktop-agent-row").filter({ hasText: "Reviewer" }).click();
@@ -1028,6 +1040,8 @@ async function checkKanban(page) {
   assert.equal(new Set(caps.map(([tone]) => tone)).size, 5);
   assert.equal(new Set(caps.map(([, background]) => background)).size, 5);
   const filter = board.getByRole("searchbox", { name: "Filter tasks" });
+  await page.keyboard.press("/");
+  assert(await filter.evaluate(input => input === document.activeElement));
   await filter.fill("Verify");
   const first = board.getByRole("button", { name: /Verify launch notes/ });
   await first.waitFor();
@@ -1044,7 +1058,33 @@ async function checkKanban(page) {
   await panel.waitFor({ state: "hidden" });
   assert.equal(await first.evaluate((element) => document.activeElement === element), true);
 
+  const listMode = board.getByRole("button", { name: "List view" });
+  await listMode.click();
+  assert.equal(await listMode.getAttribute("aria-pressed"), "true");
+  assert.equal(await filter.inputValue(), "Verify");
+  const todo = board.getByRole("button", { name: "To Do 1", exact: true });
+  await todo.click();
+  assert.equal(await todo.getAttribute("aria-expanded"), "false");
+  assert.equal(await first.isVisible(), false);
+  await todo.press("Space");
+  await first.waitFor();
   await filter.clear();
+  const listBounds = await board.locator(".project-kanban-board").boundingBox();
+  const rowBounds = await first.boundingBox();
+  assert(rowBounds.width > listBounds.width * .9, "List rows should span the board");
+  assert(rowBounds.height < 80, "Short titles should fit a compact row");
+  await shot(page, "task-list");
+  await first.click();
+  await panel.waitFor();
+  await board.getByRole("button", { name: "Board view" }).click();
+  assert.equal(await panel.getByRole("textbox", { name: "Task title" }).inputValue(), "Verify launch notes");
+  await panel.getByRole("button", { name: "Close task details" }).click();
+  const done = board.getByRole("button", { name: "Done 1", exact: true });
+  await done.click();
+  assert.equal(await board.getByText("Approve the design", { exact: true }).isVisible(), false);
+  assert((await done.boundingBox()).width < 60, "Collapsed lanes should release their width");
+  await shot(page, "kanban-folded");
+  await done.click();
   await shot(page, "kanban-board");
   await board.getByRole("button", { name: /Prepare the installer/ }).click();
   await panel.getByRole("textbox", { name: "Task title" }).waitFor();
@@ -1075,16 +1115,52 @@ async function checkKanban(page) {
   await (await desktop.browserWindow(page)).evaluate((window) => window.setSize(1360, 880));
   await page.getByRole("button", { name: "Toggle workspace context" }).click();
   const projectInspector = page.locator(".desktop-workspace-layout .desktop-work-inspector");
+  const sections = page.getByRole("navigation", { name: "Project sections" });
+  await sections.getByRole("button", { name: "Automation", exact: true }).click();
+  const starters = page.getByRole("region", { name: "Trigger templates" });
+  await starters.waitFor();
+  await shot(page, "automation-starters");
+  for (const [category, name, label, value] of [
+    ["Schedule", "Weekday mornings", "Cron schedule", "0 9 * * 1-5"],
+    ["Schedule", "Weekly check", "Cron schedule", "0 9 * * 1"],
+    ["GitHub", "Pull request updates", "Actions", "opened, synchronize"],
+    ["GitHub", "Changes requested", "Review states", "changes_requested"],
+    ["Webhook", "External event", "Secret ID", ""]
+  ]) {
+    await starters.getByRole("button", { name: category, exact: true }).click();
+    assert.equal(await starters.locator(".automation-starter-list button").count(), category === "Webhook" ? 1 : 2);
+    await starters.getByRole("button", { name: new RegExp(name) }).click();
+    const editor = page.getByRole("dialog", { name: "New Automation" });
+    assert.equal(await editor.getByLabel(label, { exact: true }).inputValue(), value);
+    await page.keyboard.press("Escape");
+    await editor.waitFor({ state: "hidden" });
+  }
+  await starters.getByRole("button", { name: "All", exact: true }).click();
+  assert.equal(await starters.locator(".automation-starter-list button").count(), 5);
+  assert(!paths.includes("POST /v1/projects/product-launch/automations"));
+  await starters.getByRole("button", { name: /Weekday mornings/ }).click();
+  const editor = page.getByRole("dialog", { name: "New Automation" });
+  await editor.getByLabel("Repository", { exact: true }).fill("example/project");
+  await editor.getByRole("button", { name: "Create", exact: true }).click();
+  await page.getByRole("heading", { name: "Weekday mornings" }).waitFor();
+  assert.equal(automations.length, 1);
+  assert.equal(automations[0].workflowId, "check");
+  assert.deepEqual(automations[0].trigger, { type: "cron", config: { schedule: "0 9 * * 1-5" } });
+  await sections.getByRole("button", { name: "Kanban", exact: true }).click();
   await projectInspector.getByLabel("Workspace tools", { exact: true }).click();
   await projectInspector.locator(".desktop-work-tools-menu").getByRole("button", { name: "Kanban", exact: true }).click();
   const dock = page.getByRole("complementary", { name: "Kanban panel" });
+  await dock.getByRole("button", { name: "List view" }).click();
+  const dockBoard = dock.locator(".project-kanban-board");
+  assert(await dockBoard.evaluate(element => element.scrollWidth <= element.clientWidth));
+  await shot(page, "task-list-dock");
   await dock.getByRole("button", { name: /Verify launch notes/ }).click();
   const dockPanel = dock.getByRole("complementary", { name: "Selected task details" });
   await dockPanel.getByRole("textbox", { name: "Task title" }).waitFor();
   assert.equal(await dockPanel.getByRole("textbox", { name: "Task title" }).inputValue(), "Verify launch notes");
   await dockPanel.getByRole("button", { name: "Close task details" }).click();
   await dock.locator(".project-kanban-board").waitFor();
-  console.log("Kanban · five glass headers, filters, keyboard focus, side panel, compact layout, fullscreen and Work dock passed");
+  console.log("Board and list, folding, search, task details, compact layout, Work dock and automation starters passed");
 }
 
 async function checkDockAndLaunch(page, endpoint) {
@@ -1269,8 +1345,20 @@ try {
   const kanbanOnly = process.argv.includes("--kanban");
   const dockOnly = process.argv.includes("--dock");
   const polishOnly = process.argv.includes("--polish");
-  const targeted = parityOnly || workspaceOnly || inspectorOnly || kanbanOnly || dockOnly || polishOnly;
-  if (polishOnly) {
+  const activityOnly = process.argv.includes("--activity");
+  const targeted = parityOnly || workspaceOnly || inspectorOnly || kanbanOnly || dockOnly || polishOnly || activityOnly;
+  if (activityOnly) {
+    const sidebar = page.getByRole("navigation", { name: "Main navigation" });
+    await sidebar.getByRole("button", { name: sessions[2].title, exact: true }).click();
+    const activity = page.getByRole("status").filter({ hasText: "Thinking…" });
+    await activity.waitFor();
+    await shot(page, "thinking");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    assert.equal(await activity.locator(".desktop-stream-matrix").evaluate(element => element.getAnimations().length), 0);
+    await page.getByRole("button", { name: "Stop", exact: true }).click();
+    await activity.waitFor({ state: "hidden" });
+    assert(interrupted);
+  } else if (polishOnly) {
     await checkDesktopPolish(page);
   } else if (dockOnly) {
     await checkDockAndLaunch(page, endpoint);

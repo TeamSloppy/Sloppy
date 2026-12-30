@@ -234,8 +234,43 @@
 :root[data-electron-client][data-theme] .project-workflows-shell .project-workflow-socket:hover::before { box-shadow: 0 0 0 5px #aaa3; }
 :root[data-electron-client] .project-workflows-shell .project-workflow-step-pill { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .desktop-task-description + .td-desc-preview.markdown-body { margin-top: -14px; }
-.desktop-automations-empty { display: grid; flex: 1; align-content: center; justify-items: center; }
-.desktop-automations-empty .desktop-section-empty { padding-bottom: 14px; }
+.automation-starters {
+  width: min(100%, 740px);
+  margin: clamp(12px, 5vh, 60px) auto 24px;
+}
+.desktop-section .automation-starters h2 { font-size: 21px; letter-spacing: -.02em; margin-bottom: 6px; }
+.desktop-section .automation-starters .desktop-filter {
+  max-width: 100%;
+  margin: 20px 0 12px;
+  padding: 0;
+  border: 0;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.automation-starter-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 305px), 1fr));
+  gap: 10px;
+}
+:root[data-electron-client][data-theme] .desktop-section .automation-starter-list button {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 12px;
+  text-align: left;
+}
+.automation-starter-list strong { display: block; font: 600 14px/1.4 var(--font-ui); }
+.automation-starter-list small { display: block; font-size: 13px; margin-top: 3px; }
+.automation-starter-list .material-symbols-rounded { color: var(--muted); font-size: 19px; }
+.automation-starter-list .material-symbols-rounded:first-child { color: var(--desktop-success, var(--text)); font-size: 22px; }
+:root[data-electron-client][data-theme] .automation-starters button { cursor: pointer; min-height: 34px; }
+:root[data-electron-client][data-theme] .automation-starters button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.automation-starters button:active { opacity: .8; }
+@media (pointer: coarse) {
+  :root[data-electron-client][data-theme] .automation-starters button { min-height: 44px; }
+}
 :root[data-electron-client] .projects-shell[data-page="automation"] { display: flex; padding: 0; }
 :root[data-electron-client] .projects-shell[data-page="automation"] .project-workspace { display: flex; flex-direction: column; }
 :root[data-electron-client] .desktop-section dialog.desktop-automation-editor { width: min(520px, 94vw); max-height: 92vh; }

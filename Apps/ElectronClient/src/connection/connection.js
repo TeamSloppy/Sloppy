@@ -1,5 +1,6 @@
 import { createConsolePane } from "./console-pane.js";
 import { createBackendPane } from "./backend-pane.js";
+import { attachDesktopField } from "/desktopField.js";
 
 const bridge = window.sloppyConnection;
 const form = document.querySelector("#setup form");
@@ -10,6 +11,9 @@ const welcome = document.getElementById("welcome");
 const setup = document.getElementById("setup");
 const consoleSection = document.getElementById("console");
 const setupButton = document.getElementById("open-setup");
+const directButton = document.getElementById("open-server");
+let returnToWelcome = false;
+attachDesktopField(document.getElementById("welcome-field"), 0, 4200);
 const query = new URLSearchParams(location.search);
 const consolePane = createConsolePane(bridge, query.get("instance"));
 const connection = await bridge.getServer();
@@ -46,15 +50,28 @@ function show(stage, focus = true) {
 setupButton.addEventListener("click", () => show("console"));
 document.getElementById("open-browser").addEventListener("click", () => bridge.openBrowser());
 document.getElementById("console-back").addEventListener("click", () => show("welcome"));
-document.getElementById("console-self-hosted").addEventListener("click", () => show("setup"));
-document.getElementById("back").addEventListener("click", () => {
-  error.textContent = "";
-  show("console");
+directButton.addEventListener("click", () => {
+  returnToWelcome = true;
+  show("setup");
 });
+document.getElementById("console-self-hosted").addEventListener("click", () => {
+  returnToWelcome = false;
+  show("setup");
+});
+function leaveSetup() {
+  error.textContent = "";
+  if (returnToWelcome) {
+    show("welcome", false);
+    directButton.focus();
+  } else {
+    show("console");
+  }
+}
+document.getElementById("back").addEventListener("click", leaveSetup);
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape" || button.disabled || document.querySelector("dialog[open]")) return;
   if (document.body.dataset.stage === "backend") show("setup");
-  else if (!setup.hidden) show("console");
+  else if (!setup.hidden) leaveSetup();
   else if (!consoleSection.hidden) {
     if (!document.getElementById("console-device-code").hidden) document.getElementById("console-cancel").click();
     else show("welcome");

@@ -51,8 +51,24 @@ function FilterPicker({ label, value, options, onChange, multiple = false, place
   </div>;
 }
 
-export function DesktopKanbanFilters({ filters, tasks, actors, teams, onCreate, expanded, onToggle }) {
+export function DesktopKanbanFilters({ filters, tasks, actors, teams, onCreate, expanded, onToggle, listView, onLayoutChange }) {
   const { filter } = filters.state;
+  const search = useRef(null);
+  useEffect(() => {
+    function focusSearch(event) {
+      if (event.key !== "/" || event.defaultPrevented || event.isComposing || event.ctrlKey || event.altKey || event.metaKey ||
+          event.target.isContentEditable || event.target.closest("input,textarea,select,[role=textbox],dialog,[role=menu]") ||
+          document.querySelector("dialog[open],[aria-modal=true],.tcm-modal") || !search.current?.checkVisibility()) return;
+      const focusedBoard = event.target.closest(".desktop-kanban-layout");
+      if (focusedBoard && !focusedBoard.contains(search.current)) return;
+      if (!focusedBoard && search.current.closest(".work-context")) return;
+      event.preventDefault();
+      search.current.focus();
+      search.current.select();
+    }
+    document.addEventListener("keydown", focusSearch);
+    return () => document.removeEventListener("keydown", focusSearch);
+  }, []);
   const fields = [["status", "All statuses"], ["priority", "All priorities"], ["assignee", "All assignees"]];
   function choose(field, value) {
     const id = "desktop-" + field;
@@ -63,9 +79,18 @@ export function DesktopKanbanFilters({ filters, tasks, actors, teams, onCreate, 
   return <section className="desktop-kanban-filters" data-tour-id="desktop-task-filters" aria-label="Filter tasks">
     <label className="desktop-task-search">
       <span className="material-symbols-rounded" aria-hidden="true">search</span>
-      <input type="search" aria-label="Filter tasks" placeholder="Filter tasks" value={filter.query}
+      <input ref={search} type="search" aria-label="Filter tasks" aria-keyshortcuts="/" placeholder="Filter tasks" value={filter.query}
         onChange={event => filters.setFilter({ ...filter, query: event.target.value })} />
+      {!filter.query && <kbd aria-hidden="true">/</kbd>}
     </label>
+    <div className="desktop-layout-picker" role="group" aria-label="Task layout">
+      <button type="button" aria-label="Board view" title="Board view" aria-pressed={!listView} onClick={() => onLayoutChange(false)}>
+        <span className="material-symbols-rounded" aria-hidden="true">view_kanban</span>
+      </button>
+      <button type="button" aria-label="List view" title="List view" aria-pressed={listView} onClick={() => onLayoutChange(true)}>
+        <span className="material-symbols-rounded" aria-hidden="true">format_list_bulleted</span>
+      </button>
+    </div>
     {fields.map(([field, label]) => {
       const rule = filter.rules.find(item => item.id === "desktop-" + field);
       return <FilterPicker key={field} label={label} value={rule?.values[0] || ""}
