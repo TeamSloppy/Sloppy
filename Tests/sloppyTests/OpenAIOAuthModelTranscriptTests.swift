@@ -70,6 +70,22 @@ func transcriptToResponsesInputConvertsResponseEntries() {
 }
 
 @Test
+func deferredToolCallsReplayPlainArgumentsInOAuthHistory() throws {
+    let model = OpenAIOAuthModel(bearerToken: "test", model: "gpt-6.1-sol")
+    let arguments = #"{"query":"a","limit":2}"#
+    let call = Transcript.ToolCall(id: "c1", toolName: "tools_invoke",
+        arguments: GeneratedContent(properties: ["id": "memory.search", "arguments": arguments]))
+    let transcript = Transcript(entries: [
+        .toolCalls(.init([call])),
+        .toolOutput(.init(id: "c1", toolName: call.toolName, segments: [.text(.init(content: "done"))])),
+    ])
+    let input = model.transcriptToResponsesInput(transcript)
+    let json = try #require(input.first?["arguments"] as? String)
+    let fields = try JSONDecoder().decode([String: String].self, from: Data(json.utf8))
+    #expect(fields == ["id": "memory.search", "arguments": arguments])
+}
+
+@Test
 func transcriptToResponsesInputConvertsToolCallEntriesWhenOutputIsPresent() {
     let model = OpenAIOAuthModel(bearerToken: "test", model: "gpt-5")
     let toolCall = Transcript.ToolCall(

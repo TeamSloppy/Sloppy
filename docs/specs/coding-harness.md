@@ -141,11 +141,10 @@ Measured with `sloppy bench` (see `bench/README.md`) on the `smoke` suite in Aut
 decides from typed fields (token estimates, tool identifiers, schemas, recorded tool rounds), never from
 assistant prose.
 
-- **Tool schema budget.** Native tool schemas are sent with every request. `ToolSchemaBudget` keeps them
-  within 30% of the active model's input window: essential coding tools are always kept, preferred tools
-  next, the rest only while budget remains. Models with large windows are unaffected, and an explicit
-  channel allow-list is never trimmed. Before this, models without a declared window fell back to 32K and
-  failed every turn with `contextWindowRecoveryFailed` because instructions plus schemas alone filled it.
+- **Tool schema budget.** With context management enabled, Sloppy switches to
+  [on-demand schemas](tool-discovery.md#on-demand-built-in-schemas) when the authorized catalog
+  exceeds 15% of the active input window and the index saves space. Essential tools stay native.
+  Other providers without Sloppy's catalog retain the 30% priority budget.
 - **Argument normalization.** `ToolArgumentNormalizer` repairs structurally wrong arguments from the tool's
   own JSON schema: numeric strings for numbers, boolean strings, a boolean or null in an optional numeric or
   array slot, a scalar where an array is expected, enum case, and `snake_case`/`camelCase` key variants.
@@ -176,16 +175,22 @@ These levers are therefore explicit and policy-driven:
 
 - **Policy-aware schemas.** Tools the agent's saved policy forbids are not sent to the model
   (`RuntimeSystem.setChannelExcludedTools`, fed per turn from the tool policy). They would be rejected at
-  execution anyway. An explicit channel allow-list still wins, and a changed set rebuilds the cached session.
+  execution anyway. Coordinators intersect their read and management scope with the agent's policy.
+  Explicit worker and internal scopes retain their final native tool sets.
 - **`sloppy agent tools preset <agent> coding|full`.** `coding` writes explicit denials for rarely needed groups
   (browser, safari, computer, sites, workspace, artifacts, images, long chat, actors, heartbeat, cron, code review,
   visor, channel, agent documents, project/MCP administration). It leaves coding tools, `project.current`/task
   tools, `mcp.call_tool`, web, memory, skills and sessions. `full` removes only the denials the preset manages.
-- **Lean bootstrap.** `agentRuntimeContext.bootstrapMode: "lean"` was already available; it is the next largest
-  saving (bootstrap ~9.6K -> ~6.3K tokens for a fresh agent).
+- **Session bootstrap.** Both modes share one path template for standard skills and keep explicit
+  entrypoints for exceptions. A long-chat coordinator receives its delegation rules once in the
+  bootstrap and skips the inaccessible branch and classic worker protocols. Ordinary sessions retain
+  those rules. The optional `lean` mode also omits several instruction sections and defers large documents.
+- **Empty chat meter.** The server estimates the initial context from the filtered schemas, enabled
+  skills, agent documents, imported instructions, memory snapshot and project context. This estimate
+  is separate from provider-reported usage. The current message and its turn-specific context arrive later.
 
-Measured with `sloppy bench` (gpt-6.1-sol, 5/5 in every configuration; single attempt, so totals are noisy:
-rounds per task vary between 6 and 13):
+In the earlier `sloppy bench` run before on-demand schemas, gpt-6.1-sol completed 5/5 tasks in every
+configuration. Each configuration ran once, with 6–13 rounds per task, so totals vary.
 
 | configuration | tool schemas / request | bootstrap | mean tokens per task |
 |---|---|---|---|

@@ -10,7 +10,7 @@ struct ToolRegistry: Sendable {
 
     var allTools: [any CoreTool] {
         var seen = Set<String>()
-        return tools.values.filter { seen.insert($0.toolID).inserted }
+        return tools.values.filter { seen.insert($0.toolID).inserted }.sorted { $0.toolID < $1.toolID }
     }
 
     func tool(for id: String) -> (any CoreTool)? { tools[id] }

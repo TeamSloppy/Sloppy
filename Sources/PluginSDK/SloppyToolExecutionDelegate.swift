@@ -74,12 +74,14 @@ public struct SloppyToolExecutionDelegate: ToolExecutionDelegate {
     private let prepareContinuation: (@Sendable (Transcript) async throws -> Transcript)?
     private let shouldYieldAtBoundary: (@Sendable () async -> Bool)?
     private let concurrencySafeTools: Set<String>
+    private let deferredTools: [String: DeferredModelTool]
     private let preparedDecisionStore = PreparedDecisionStore()
 
     public init(
         toolNameMap: [String: String] = [:],
         emptyArgumentsAllowedTools: Set<String> = [],
         concurrencySafeTools: Set<String> = ToolConcurrencyPolicy.readOnlyToolIDs,
+        sessionTools: [any Tool] = [],
         generatedToolCallsHandler: (@Sendable ([Transcript.ToolCall]) async -> Void)? = nil,
         toolCallDecisionOverride: (@Sendable (Transcript.ToolCall) async -> ToolExecutionDecision?)? = nil,
         argumentDiagnosticsHandler: (@Sendable (ArgumentDiagnostic) async -> Void)? = nil,
@@ -92,6 +94,10 @@ public struct SloppyToolExecutionDelegate: ToolExecutionDelegate {
         self.toolNameMap = toolNameMap
         self.emptyArgumentsAllowedTools = emptyArgumentsAllowedTools
         self.concurrencySafeTools = concurrencySafeTools
+        self.deferredTools = Dictionary(sessionTools.compactMap { tool -> (String, DeferredModelTool)? in
+            guard let deferred = (tool as? SanitizedLanguageModelTool)?.deferredTool else { return nil }
+            return (tool.name, deferred)
+        }, uniquingKeysWith: { first, _ in first })
         self.generatedToolCallsHandler = generatedToolCallsHandler
         self.toolCallDecisionOverride = toolCallDecisionOverride
         self.argumentDiagnosticsHandler = argumentDiagnosticsHandler
@@ -111,6 +117,12 @@ public struct SloppyToolExecutionDelegate: ToolExecutionDelegate {
         // Read-only runs execute together; any other call is a barrier that runs alone in model order.
         let segments = ToolConcurrencyPolicy.segments(count: toolCalls.count) { index in
             let name = toolCalls[index].toolName
+            if let deferred = deferredTools[name] {
+                if deferred.operation == .describe { return true }
+                guard case .structure(let fields, _) = toolCalls[index].arguments.kind,
+                      case .string(let id) = fields["id"]?.kind, deferred.catalog[id] != nil else { return false }
+                return concurrencySafeTools.contains(id)
+            }
             return concurrencySafeTools.contains(toolNameMap[name] ?? name)
         }
         var prepared: [(String, ToolExecutionDecision)] = []
@@ -196,7 +208,12 @@ public struct SloppyToolExecutionDelegate: ToolExecutionDelegate {
             arguments: conversion.arguments,
             argumentDiagnostics: conversion.diagnostics
         )
-        let result = await toolCallHandler(request)
+        let result: ToolInvocationResult
+        if let deferred = deferredTools[toolCall.toolName] {
+            result = await deferred.resolve(request, handler: toolCallHandler)
+        } else {
+            result = await toolCallHandler(request)
+        }
         if !result.ok, result.error?.code == "tool_loop_detected" {
             await preparedDecisionStore.stop()
             return .stop

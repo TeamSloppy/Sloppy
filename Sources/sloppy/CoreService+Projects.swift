@@ -121,7 +121,8 @@ extension CoreService {
                 contextUsage = await runtime.sessionContextUsage(channelId: channelId, model: contextModel)
             } else {
                 contextUsage = await sessionOrchestrator.estimatePersistedContext(
-                    agentID: session.agentID, sessionID: session.sessionID, model: contextModel
+                    agentID: session.agentID, sessionID: session.sessionID, model: contextModel,
+                    readOnlyMCPTools: { await self.readOnlyLongChatMCPTools() }
                 )
             }
         }

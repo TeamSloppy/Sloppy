@@ -54,7 +54,7 @@ public struct AgentPromptComposer {
             documentLine("SOUL.md", documents.soulMarkdown),
             documentLine("MEMORY.md", documents.memoryMarkdown)
         ].compactMap { $0 }
-        let skillsEntries = buildSkillsEntries(skills: context.installedSkills)
+        let skillsEntries = buildSkillsEntries(skills: context.installedSkills, agentDirectoryPath: context.agentDirectoryPath)
 
         return try Prompt {
             bootstrapMarker
@@ -94,8 +94,11 @@ public struct AgentPromptComposer {
 
         let capabilities = try templateLoader.loadPartial(named: "session_capabilities")
         let runtimeRules = try templateLoader.loadPartial(named: "runtime_rules")
-        let branchingRules = try templateLoader.loadPartial(named: "branching_rules")
-        let workerRules = try templateLoader.loadPartial(named: "worker_rules")
+        // Coordinators use long_chat.delegate exclusively. Other sessions still
+        // need the branch and classic worker protocols, including long-chat workers.
+        let coordinator = context.sessionKind == .longChat
+        let branchingRules = coordinator ? "" : try templateLoader.loadPartial(named: "branching_rules")
+        let workerRules = coordinator ? "" : try templateLoader.loadPartial(named: "worker_rules")
         let toolsInstruction = try templateLoader.loadPartial(named: "tools_instruction")
         let skillsRules = try templateLoader.loadPartial(named: "skills_rules")
         let memoryRules = try templateLoader.loadPartial(named: "memory_rules")
@@ -104,7 +107,7 @@ public struct AgentPromptComposer {
         let completionReflection = try templateLoader.loadPartial(named: "completion_reflection")
         let cliAwareness = try templateLoader.loadPartial(named: "cli_awareness")
         let documentationAwareness = try templateLoader.loadPartial(named: "documentation_awareness")
-        let skillsEntries = buildSkillsEntries(skills: context.installedSkills)
+        let skillsEntries = buildSkillsEntries(skills: context.installedSkills, agentDirectoryPath: context.agentDirectoryPath)
 
         return Prompt {
             bootstrapMarker
@@ -150,10 +153,12 @@ public struct AgentPromptComposer {
             capabilities
             ""
             runtimeRules
-            ""
-            branchingRules
-            ""
-            workerRules
+            if !coordinator {
+                ""
+                branchingRules
+                ""
+                workerRules
+            }
             ""
             toolsInstruction
             ""
@@ -205,8 +210,12 @@ public struct AgentPromptComposer {
         """
     }
 
-    public func buildSkillsEntries(skills: [InstalledSkill]) -> String {
-        skills
+    public func buildSkillsEntries(skills: [InstalledSkill], agentDirectoryPath: String? = nil) -> String {
+        let root = agentDirectoryPath.flatMap { path in
+            path.isEmpty ? nil : URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("skills")
+        }
+        var usesDefaultPath = false
+        let entries = skills
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
             .map { skill in
                 var parts: [String] = ["`\(skill.id)`", skill.name]
@@ -229,13 +238,22 @@ public struct AgentPromptComposer {
                 if let autoRoute = skill.autoRoute?.trimmingCharacters(in: .whitespacesAndNewlines), !autoRoute.isEmpty {
                     parts.append("auto-route: \(autoRoute)")
                 }
-                parts.append("path: `\(skill.localPath)`")
-                if let entrypoint = skillEntrypointPath(for: skill) {
-                    parts.append("entrypoint: `\(entrypoint)`")
+                let entrypoint = skillEntrypointPath(for: skill)
+                if let root, let entrypoint,
+                   entrypoint == root.appendingPathComponent(skill.id).appendingPathComponent("SKILL.md").path,
+                   entrypoint == URL(fileURLWithPath: skill.localPath).appendingPathComponent("SKILL.md").path {
+                    usesDefaultPath = true
+                } else {
+                    parts.append("path: `\(skill.localPath)`")
+                    if let entrypoint {
+                        parts.append("entrypoint: `\(entrypoint)`")
+                    }
                 }
                 return "- " + parts.joined(separator: " | ")
             }
             .joined(separator: "\n")
+        guard usesDefaultPath, let root else { return entries }
+        return "For entries without a path, read `\(root.path)/<id>/SKILL.md` with `files.read`. Use the exact ID in the first column.\n" + entries
     }
 
     private func skillEntrypointPath(for skill: InstalledSkill) -> String? {

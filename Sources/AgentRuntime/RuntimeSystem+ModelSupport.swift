@@ -123,20 +123,29 @@ extension RuntimeSystem {
         channelId: String,
         modelProvider: any ModelProvider,
         includeTools: Bool,
-        activeModel: String? = nil
+        activeModel: String? = nil,
+        fallbackAllowList: Set<String>? = nil,
+        fallbackExclusions: Set<String>? = nil
     ) -> [any Tool] {
         guard includeTools else { return [] }
         let full = modelProvider.tools
-        if let allow = channelToolAllowList[channelId], !allow.isEmpty {
-            // An explicit allow-list is authoritative and is never trimmed.
-            return full.filter { allow.contains($0.name) }
+        if let scope = channelToolAllowList[channelId], !scope.applyAgentPolicy {
+            // Explicit worker and internal scopes already have their final tool set.
+            return full.filter { scope.ids.contains($0.name) }
         }
-        let excluded = channelExcludedTools[channelId] ?? []
-        let visible = excluded.isEmpty ? full : full.filter { !excluded.contains($0.name) }
+        let allow = channelToolAllowList[channelId]?.ids ?? fallbackAllowList
+        let excluded = fallbackExclusions ?? channelExcludedTools[channelId] ?? []
+        let visible = full.filter { tool in
+            (allow?.contains(tool.name) ?? true) && !excluded.contains(tool.name)
+        }
         guard let activeModel, contextConfiguration.enabled else { return visible }
         let limits = resolvedContextLimits(for: activeModel, provider: modelProvider)
             ?? ModelContextLimits(contextWindowTokens: contextConfiguration.contextWindowTokens)
         let window = min(limits.contextWindowTokens, limits.maxInputTokens ?? limits.contextWindowTokens)
+        if full.contains(where: { $0.name == "system.list_tools" }) {
+            return ToolSchemaBudget().toolsWithDeferredSchemas(visible, windowTokens: window)
+        }
+        if allow != nil { return visible }
         let selection = ToolSchemaBudget().select(from: visible, windowTokens: window)
         if !selection.droppedNames.isEmpty {
             logger.info(
@@ -273,6 +282,7 @@ extension RuntimeSystem {
         return SloppyToolExecutionDelegate(
             toolNameMap: resolvedNameMap,
             emptyArgumentsAllowedTools: emptyArgumentsAllowed,
+            sessionTools: session.tools,
             generatedToolCallsHandler: { calls in
                 let toolNames = calls.map { resolvedNameMap[$0.toolName] ?? $0.toolName }
                 await loopTracker?.recordToolBatch(toolNames: toolNames, config: nativeLoopConfig)
@@ -451,10 +461,12 @@ extension RuntimeSystem {
         tools: [any Tool]
     ) -> Transcript {
         var toolNameMap: [String: String] = [:]
+        var deferredNames: [String: String] = [:]
         for tool in tools {
             if let sanitized = tool as? SanitizedLanguageModelTool {
                 toolNameMap[sanitized.originalName] = sanitized.name
                 toolNameMap[sanitized.name] = sanitized.name
+                for id in sanitized.deferredInvocationIDs { deferredNames[id] = sanitized.name }
             } else {
                 toolNameMap[tool.name] = tool.name
             }
@@ -467,6 +479,15 @@ extension RuntimeSystem {
             switch entry {
             case .toolCalls(let calls):
                 let remappedCalls = calls.map { call in
+                    // Persisted events contain the canonical call. Rebuild the provider's
+                    // invocation envelope when that tool is deferred on the next turn.
+                    if let invocation = deferredNames[call.toolName] {
+                        return Transcript.ToolCall(
+                            id: call.id, toolName: invocation,
+                            arguments: GeneratedContent(properties: ["id": call.toolName, "arguments": call.arguments.jsonString]),
+                            reasoningContent: call.reasoningContent
+                        )
+                    }
                     let toolName = toolNameMap[call.toolName] ?? call.toolName
                     guard toolName != call.toolName else {
                         return call
@@ -481,7 +502,7 @@ extension RuntimeSystem {
                 return .toolCalls(Transcript.ToolCalls(remappedCalls))
 
             case .toolOutput(let output):
-                let toolName = toolNameMap[output.toolName] ?? output.toolName
+                let toolName = deferredNames[output.toolName] ?? toolNameMap[output.toolName] ?? output.toolName
                 guard toolName != output.toolName else {
                     return entry
                 }
@@ -504,10 +525,11 @@ extension RuntimeSystem {
         _ transcript: Transcript,
         channelId: String,
         modelProvider: any ModelProvider,
-        tools: [any Tool]
+        tools: [any Tool],
+        fallbackBootstrap: String? = nil
     ) -> Transcript {
         if let first = transcript.first, case .instructions = first { return transcript }
-        let instructions = sessionInstructions(channelId: channelId, modelProvider: modelProvider)
+        let instructions = sessionInstructions(channelId: channelId, modelProvider: modelProvider, fallbackBootstrap: fallbackBootstrap)
         let toolDefinitions = tools.filter(\.includesSchemaInInstructions).map { Transcript.ToolDefinition(tool: $0) }
         guard instructions != nil || !toolDefinitions.isEmpty else { return transcript }
         let segments = instructions.map { [Transcript.Segment.text(.init(content: $0))] } ?? []
@@ -631,10 +653,10 @@ extension RuntimeSystem {
         return Int((elapsed * 1000).rounded())
     }
 
-    func sessionInstructions(channelId: String, modelProvider: any ModelProvider) -> String? {
+    func sessionInstructions(channelId: String, modelProvider: any ModelProvider, fallbackBootstrap: String? = nil) -> String? {
         let parts = [
             modelProvider.systemInstructions,
-            bootstrapByChannel[channelId],
+            bootstrapByChannel[channelId] ?? fallbackBootstrap,
         ]
         .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
         .filter { !$0.isEmpty }

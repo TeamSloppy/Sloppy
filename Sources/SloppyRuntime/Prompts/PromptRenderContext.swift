@@ -10,6 +10,7 @@ public struct PromptRenderContext: Sendable {
     var installedSkills: [InstalledSkill]
     var agentDirectoryPath: String?
     var sharedMemoryEnabled: Bool
+    var sessionKind: AgentSessionKind
 
     public static func agentSessionBootstrap(
         agentID: String,
@@ -18,7 +19,8 @@ public struct PromptRenderContext: Sendable {
         documents: AgentDocumentBundle,
         installedSkills: [InstalledSkill],
         agentDirectoryPath: String?,
-        sharedMemoryEnabled: Bool = true
+        sharedMemoryEnabled: Bool = true,
+        sessionKind: AgentSessionKind = .chat
     ) -> PromptRenderContext {
         PromptRenderContext(
             processKind: .agentSessionBootstrap,
@@ -28,7 +30,8 @@ public struct PromptRenderContext: Sendable {
             documents: documents,
             installedSkills: installedSkills,
             agentDirectoryPath: agentDirectoryPath,
-            sharedMemoryEnabled: sharedMemoryEnabled
+            sharedMemoryEnabled: sharedMemoryEnabled,
+            sessionKind: sessionKind
         )
     }
 }

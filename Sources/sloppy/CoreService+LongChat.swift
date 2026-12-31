@@ -223,15 +223,13 @@ extension CoreService {
                         }
                         await runtime.setChannelToolAllowList(
                             channelId: sessionChannelID(agentID: turn.agentId, sessionID: sessionID),
-                            toolIDs: LongChatCoordinatorPolicy.readTools.union(
-                                LongChatCoordinatorPolicy.managementTools.union(SessionCommunicationPolicy.tools)
-                            ).union(LongChatCoordinatorPolicy.canvasCreationTools).union(["memory.save", "agent.documents.set_memory_markdown"]).union(
-                                await readOnlyLongChatMCPTools()))
+                            toolIDs: LongChatCoordinatorPolicy.toolIDs(readOnlyMCPTools: await readOnlyLongChatMCPTools()),
+                            applyAgentPolicy: true)
                         let executingGoal = try await getAgentSessionGoal(agentID: turn.agentId, sessionID: sessionID)
                         let response = try await sessionOrchestrator.postMessage(
                             agentID: turn.agentId, sessionID: sessionID, request: request,
                             userMessageAlreadyPersisted: true,
-                            additionalContext: SessionCommunicationPolicy.instructions + "\n" + LongChatCoordinatorPolicy.instructions
+                            additionalContext: SessionCommunicationPolicy.instructions
                                 + "\n[Current assignments — authoritative persisted state]\n" + snapshot + "\n" + actionLedger
                                 + (turn.peerOrigin == nil ? (await sessionGoalContext(agentID: turn.agentId, sessionID: sessionID)) : ""),
                             responseMessageID: responseID, peerOrigin: turn.peerOrigin,

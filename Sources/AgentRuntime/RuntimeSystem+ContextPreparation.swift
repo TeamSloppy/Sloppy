@@ -198,7 +198,8 @@ public extension RuntimeSystem {
 
     func sessionContextUsage(
         channelId: String, fallbackTranscript: Transcript? = nil, model: String? = nil,
-        fallbackBootstrap: String? = nil
+        fallbackBootstrap: String? = nil, fallbackAllowList: Set<String>? = nil,
+        fallbackExclusions: Set<String>? = nil
     ) -> SessionContextUsage? {
         guard let modelProvider,
               let activeModel = model ?? lastActiveModelByChannel[channelId] ?? defaultModel else { return nil }
@@ -218,15 +219,14 @@ public extension RuntimeSystem {
         } else {
             guard let seed = fallbackTranscript ?? recoveryTranscriptByChannel[channelId]
                 ?? bootstrapByChannel[channelId].map({ _ in Transcript(entries: []) }) else { return nil }
-            let tools = sanitizedModelTools(channelId: channelId, modelProvider: modelProvider, includeTools: true, activeModel: activeModel)
-            let prepared = transcriptWithInstructionsIfNeeded(seed, channelId: channelId, modelProvider: modelProvider, tools: tools)
-            if let fallbackBootstrap, bootstrapByChannel[channelId] == nil {
-                transcript = Transcript(entries: Array(prepared) + [
-                    .instructions(.init(segments: [.text(.init(content: fallbackBootstrap))], toolDefinitions: []))
-                ])
-            } else {
-                transcript = prepared
-            }
+            let tools = ModelToolNameSanitizer.sanitizeTools(filteredModelTools(
+                channelId: channelId, modelProvider: modelProvider, includeTools: true, activeModel: activeModel,
+                fallbackAllowList: fallbackAllowList, fallbackExclusions: fallbackExclusions
+            )).tools
+            transcript = transcriptWithInstructionsIfNeeded(
+                transcriptWithProviderSafeToolNames(seed, tools: tools),
+                channelId: channelId, modelProvider: modelProvider, tools: tools, fallbackBootstrap: fallbackBootstrap
+            )
             pendingTokens = 0
         }
         let limits = contextLimits(for: activeModel, provider: modelProvider)

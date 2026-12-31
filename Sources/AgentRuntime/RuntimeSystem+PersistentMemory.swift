@@ -8,13 +8,17 @@ extension RuntimeSystem {
     }
 
     func persistentMemoryScopes(channelId: String) -> [MemoryScope] {
+        persistentMemoryScopes(channelId: channelId, projectID: memoryProjectByChannel[channelId])
+    }
+
+    private func persistentMemoryScopes(channelId: String, projectID: String?) -> [MemoryScope] {
         guard channelId.hasPrefix("agent:"),
               let separator = channelId.range(of: ":session:"),
               !channelId.contains(":memory-checkpoint:") else { return [] }
         let agentID = String(channelId[channelId.index(channelId.startIndex, offsetBy: 6)..<separator.lowerBound])
         guard !agentID.isEmpty else { return [] }
         var scopes: [MemoryScope] = [.agent(agentID)]
-        if let projectID = memoryProjectByChannel[channelId] {
+        if let projectID, !projectID.isEmpty {
             scopes.append(.project(projectID))
         }
         return scopes
@@ -23,9 +27,22 @@ extension RuntimeSystem {
     /// A bounded session-start snapshot, separate from the agent's curated markdown.
     /// Only explicitly shared agent/project scopes cross session boundaries.
     public func persistentMemoryContext(channelId: String, maxCharacters: Int = 6_000) async -> String {
+        await persistentMemoryContext(channelId: channelId, scopes: persistentMemoryScopes(channelId: channelId),
+                                      maxCharacters: maxCharacters, recordDiagnostics: true)
+    }
+
+    /// The context meter must not change the active project or record a recall.
+    public func previewPersistentMemoryContext(channelId: String, projectID: String?) async -> String {
+        await persistentMemoryContext(channelId: channelId,
+            scopes: persistentMemoryScopes(channelId: channelId, projectID: projectID?.trimmingCharacters(in: .whitespacesAndNewlines)),
+            maxCharacters: 6_000, recordDiagnostics: false)
+    }
+
+    private func persistentMemoryContext(
+        channelId: String, scopes: [MemoryScope], maxCharacters: Int, recordDiagnostics: Bool
+    ) async -> String {
         guard maxCharacters > 0 else { return "" }
         var sections: [String] = []
-        let scopes = persistentMemoryScopes(channelId: channelId)
         let scopeBudget = maxCharacters / max(1, scopes.count)
         for scope in scopes {
             let started = ContinuousClock.now
@@ -52,13 +69,14 @@ extension RuntimeSystem {
                 selected.append(MemoryHit(ref: MemoryRef(id: entry.id, score: entry.importance,
                     kind: entry.kind, memoryClass: entry.memoryClass), note: entry.note, summary: entry.summary))
             }
+            if section.count > headerCount { sections.append(section) }
+            guard recordDiagnostics else { continue }
             await memoryDiagnostics.record(
                 request: MemoryRecallRequest(query: "", limit: 24, scope: scope, classes: [.semantic, .procedural]),
                 result: MemoryRecallResult(hits: selected, durationMs: memoryElapsedMilliseconds(since: started), stages: [
                     MemoryRetrievalStage(name: "entries", durationMs: listingDuration, candidateCount: entries.count)
                 ]), channelId: channelId, source: .bootstrap
             )
-            if section.count > headerCount { sections.append(section) }
         }
         return String(sections.joined(separator: "\n").prefix(maxCharacters))
     }

@@ -1345,10 +1345,8 @@ extension Transcript {
                 // Add assistant message with tool calls
                 let openAIToolCalls: [JSONValue] = toolCalls.map { call in
                     let argumentsJSON: String
-                    if let data = try? JSONEncoder().encode(call.arguments),
-                        let jsonString = String(data: data, encoding: .utf8)
-                    {
-                        argumentsJSON = jsonString
+                    if case .structure = call.arguments.kind {
+                        argumentsJSON = call.arguments.jsonString
                     } else {
                         argumentsJSON = "{}"
                     }

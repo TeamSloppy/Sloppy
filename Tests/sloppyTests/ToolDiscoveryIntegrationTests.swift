@@ -30,7 +30,12 @@ struct ToolDiscoveryIntegrationTests {
                 print(json.dumps({"jsonrpc":"2.0","id":request["id"],"result":result}), flush=True)
         """#.write(to: script, atomically: true, encoding: .utf8)
         var config = CoreConfig.test
-        config.mcp = .init(servers: [.init(id: "tracker", transport: .stdio, command: "/usr/bin/python3", arguments: [script.path], timeoutMs: 60_000)])
+        #if os(Windows)
+        let python = "python.exe"
+        #else
+        let python = "/usr/bin/python3"
+        #endif
+        config.mcp = .init(servers: [.init(id: "tracker", transport: .stdio, command: python, arguments: [script.path], timeoutMs: 60_000)])
         return (root, config)
     }
 

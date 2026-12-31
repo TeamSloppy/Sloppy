@@ -1,5 +1,6 @@
 import AnyLanguageModel
 import Foundation
+import PluginSDK
 
 /// Keeps native tool schemas within a share of the active model's context window.
 ///
@@ -31,6 +32,39 @@ public struct ToolSchemaBudget: Sendable {
         "sessions.list", "sessions.history", "planning.progress_update", "workers.spawn", "workers.route",
         "mcp.call_tool", "mcp.list_tools",
     ]
+
+    /// Keep control flow, handoffs and MCP discovery native even on small models.
+    private static let directToolIDs = essentialToolIDs.union([
+        "long_chat.delegate", "long_chat.build_studio", "long_chat.status", "long_chat.message",
+        "long_chat.cancel", "long_chat.retry", "workspaces.create", "planning.progress_update",
+        "mcp.call_tool", "mcp.list_tools",
+    ])
+
+    /// For Sloppy's catalog, reserve half the normal schema budget for results
+    /// and on-demand schemas. Small catalogs and ample windows need no indirection.
+    func toolsWithDeferredSchemas(_ tools: [any Tool], windowTokens: Int) -> [any Tool] {
+        let budget = Int(Double(max(1, windowTokens)) * windowFraction / 2)
+        let estimator = TokenPressureEstimator()
+        var cost = 0
+        for tool in tools {
+            cost += Self.schemaTokens(of: tool, estimator: estimator)
+            if cost > budget { break }
+        }
+        guard cost > budget else { return tools }
+        let deferred = tools.filter { $0.includesSchemaInInstructions && !Self.directToolIDs.contains($0.name) }
+        guard let index = DeferredModelTool.make(for: deferred) else { return tools }
+        let reserved = Set(index.map { ModelToolNameSanitizer.sanitizeName($0.name) })
+        guard !tools.contains(where: { reserved.contains(ModelToolNameSanitizer.sanitizeName($0.name)) }) else { return tools }
+        let indexCost = index.reduce(0) { $0 + Self.schemaTokens(of: $1, estimator: estimator) }
+        var deferredCost = 0
+        for tool in deferred {
+            deferredCost += Self.schemaTokens(of: tool, estimator: estimator)
+            if deferredCost > indexCost { break }
+        }
+        guard deferredCost > indexCost else { return tools }
+        let direct = tools.filter { !$0.includesSchemaInInstructions || Self.directToolIDs.contains($0.name) }
+        return direct + index
+    }
 
     public var windowFraction: Double
 

@@ -827,9 +827,12 @@ extension Transcript {
                 )
             case .toolCalls(let toolCalls):
                 let rawCalls: [JSONValue] = toolCalls.map { call in
-                    let argsStr =
-                        (try? JSONEncoder().encode(call.arguments)).flatMap { String(data: $0, encoding: .utf8) }
-                        ?? "{}"
+                    let argsStr: String
+                    if case .structure = call.arguments.kind {
+                        argsStr = call.arguments.jsonString
+                    } else {
+                        argsStr = "{}"
+                    }
                     return .object([
                         "id": .string(call.id),
                         "type": .string("function_call"),

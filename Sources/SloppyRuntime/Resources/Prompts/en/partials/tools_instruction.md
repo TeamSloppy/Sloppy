@@ -1,5 +1,6 @@
 [Tools usage rules]
 - Use the native function calls currently visible in this request directly, without listing the catalog first.
+- When `tools_describe` is available, its description lists additional tool IDs. Request a missing schema by ID, then call `tools_invoke` with that ID and the JSON arguments string. Reuse known schemas.
 - By default, discover MCP schemas with `mcp.list_tools(server: serverID)`, then invoke the selected tool through `mcp.call_tool`. Reuse schemas already present in this conversation.
 - `system.search_tools` is optional: use it when the user requests targeted catalog search. It returns selected MCP schemas for `mcp.call_tool`; built-in matches are summaries, not newly registered tools.
 - When using a tool, follow its parameter schema exactly. Required parameters must be provided.

@@ -110,3 +110,45 @@ func explicitAllowListWinsOverPolicyExclusions() async {
 
     #expect(visible.map(\.name) == ["browser.open"])
 }
+
+@Test
+func deferredSchemasRespectBothCoordinatorScopeAndAgentPolicy() async throws {
+    let tools: [any Tool] = [
+        SizedTool("system.list_tools"), SizedTool("files.read"), SizedTool("long_chat.delegate"),
+        SizedTool("memory.search", words: 600), SizedTool("memory.save"), SizedTool("runtime.exec"),
+    ]
+    let provider = CompositeModelProvider(providers: [], tools: tools)
+    let runtime = RuntimeSystem(modelProvider: provider)
+    await runtime.setCatalogContextLimits(["test": ModelContextLimits(contextWindowTokens: 4_096)])
+    let allowed = Set(tools.map(\.name)).subtracting(["runtime.exec"])
+    await runtime.setChannelToolAllowList(channelId: "c", toolIDs: allowed, applyAgentPolicy: true)
+    await runtime.setChannelExcludedTools(channelId: "c", toolIDs: ["memory.save"])
+    let visible = await runtime.sanitizedModelTools(channelId: "c", modelProvider: provider, includeTools: true, activeModel: "test")
+    #expect(Set(visible.map(\.name)) == ["system_list_tools", "files_read", "long_chat_delegate", "tools_describe", "tools_invoke"])
+    let index = try #require(visible.first { $0.name == "tools_describe" })
+    #expect(index.description.contains("memory.search"))
+    #expect(!index.description.contains("memory.save"))
+    #expect(!index.description.contains("runtime.exec"))
+
+    let history = Transcript(entries: [
+        .toolCalls(.init([.init(id: "c1", toolName: "memory.search", arguments: GeneratedContent(properties: ["query": "hello"]))])),
+        .toolOutput(.init(id: "c1", toolName: "memory.search", segments: [.text(.init(content: "done"))])),
+    ])
+    let restored = await runtime.transcriptWithProviderSafeToolNames(history, tools: visible)
+    guard case .toolCalls(let calls) = restored[0], let call = calls.first,
+          case .structure(let fields, _) = call.arguments.kind,
+          case .string(let id) = fields["id"]?.kind,
+          case .string(let json) = fields["arguments"]?.kind,
+          case .toolOutput(let output) = restored[1] else {
+        Issue.record("Expected a deferred call and output")
+        return
+    }
+    #expect(id == "memory.search")
+    #expect(try JSONDecoder().decode([String: String].self, from: Data(json.utf8)) == ["query": "hello"])
+    #expect(call.toolName == "tools_invoke")
+    #expect(output.toolName == call.toolName)
+    #expect(output.id == call.id)
+    await runtime.setChannelToolAllowList(channelId: "worker", toolIDs: allowed)
+    let worker = await runtime.filteredModelTools(channelId: "worker", modelProvider: provider, includeTools: true, activeModel: "test")
+    #expect(Set(worker.map(\.name)) == allowed)
+}

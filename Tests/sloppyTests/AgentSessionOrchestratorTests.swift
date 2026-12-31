@@ -2766,7 +2766,9 @@ func agentSessionBootstrapBackfillsBuiltInTaskSpecSkillWhenAgentHasNoSkills() as
     #expect(bootstrapMessage.contains("`sloppy/task-spec-writer`"))
     #expect(bootstrapMessage.contains("task-spec-writer"))
     #expect(bootstrapMessage.contains("user-invocable: false"))
-    #expect(bootstrapMessage.contains("path: `\(agentsRootURL.appendingPathComponent("skills-empty-agent", isDirectory: true).appendingPathComponent("skills", isDirectory: true).appendingPathComponent("sloppy/task-spec-writer", isDirectory: true).path)`"))
+    let skillsRoot = agentsRootURL.appendingPathComponent("skills-empty-agent/skills").path
+    #expect(bootstrapMessage.contains("\(skillsRoot)/<id>/SKILL.md"))
+    #expect(!bootstrapMessage.contains("\(skillsRoot)/sloppy/task-spec-writer"))
 
     let verificationSkillsStore = AgentSkillsFileStore(agentsRootURL: agentsRootURL)
     let installed = try verificationSkillsStore.listSkills(agentID: "skills-empty-agent")
@@ -2777,6 +2779,87 @@ func agentSessionBootstrapBackfillsBuiltInTaskSpecSkillWhenAgentHasNoSkills() as
         .appendingPathComponent("sloppy/task-spec-writer", isDirectory: true)
         .appendingPathComponent("SKILL.md")
         .path))
+}
+
+@Test
+func emptyLongChatEstimateMatchesPreparedSessionWithPolicyAndImportedInstructions() async throws {
+    let model = "test:small"
+    let models = [ProviderModelOption(id: model, title: model, capabilities: ["tools"])]
+    let (catalog, sessions, root) = try makeAgentSessionFixture(agentID: "preview", selectedModel: model, availableModels: models)
+    let skills = AgentSkillsFileStore(agentsRootURL: root)
+    try skills.provisionBuiltInSkills(agentID: "preview")
+    let folder = root.appendingPathComponent("preview/imported-instructions")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    try "Imported rules".write(to: folder.appendingPathComponent("rules.md"), atomically: true, encoding: .utf8)
+    let provider = CompositeModelProvider(providers: [], tools: ToolRegistry.makeDefault().allTools.map { $0 as any Tool })
+    let runtime = RuntimeSystem(modelProvider: provider)
+    await runtime.setCatalogContextLimits([model: ModelContextLimits(contextWindowTokens: 32_000)])
+    let orchestrator = AgentSessionOrchestrator(runtime: runtime, sessionStore: sessions, agentCatalogStore: catalog,
+        agentSkillsStore: skills, availableModels: models)
+    await orchestrator.setToolExclusionProvider { _ in ["files.read", "memory.recall"] }
+    let session = try sessions.createSession(agentID: "preview", request: .init(title: "Empty", kind: .longChat))
+    let channel = "agent:preview:session:\(session.id)"
+    let preview = await orchestrator.estimatePersistedContext(agentID: "preview", sessionID: session.id, model: model)
+    #expect(await runtime.channelBootstrapContent(channelId: channel) == nil)
+    await runtime.setChannelToolAllowList(channelId: channel, toolIDs: LongChatCoordinatorPolicy.toolIDs(readOnlyMCPTools: []),
+                                          applyAgentPolicy: true)
+    await runtime.setChannelExcludedTools(channelId: channel, toolIDs: ["files.read", "memory.recall"])
+    try await orchestrator.prepareSessionContext(agentID: "preview", sessionID: session.id)
+    let bootstrap = try #require(await runtime.channelBootstrapContent(channelId: channel))
+    #expect(bootstrap.contains("Imported rules"))
+    #expect(bootstrap.contains(LongChatCoordinatorPolicy.instructions))
+    #expect(!bootstrap.contains("[Worker rules]"))
+    #expect(!bootstrap.contains("[Branching rules]"))
+    #expect(bootstrap.contains("[Memory usage rules]"))
+    let prepared = try #require(await runtime.sessionContextUsage(channelId: channel, model: model))
+    #expect(preview?.inputTokens == prepared.inputTokens)
+}
+
+@Test
+func deferredToolCallsUseOriginalPolicyHandlerAndRejectUnknownOrMalformedRequests() async throws {
+    actor Recorder {
+        var requests: [ToolInvocationRequest] = []
+        func record(_ request: ToolInvocationRequest) -> ToolInvocationResult {
+            requests.append(request)
+            return .init(tool: request.tool, ok: false, error: .init(code: "approval_required", message: "Approval required", retryable: false))
+        }
+    }
+    let recorder = Recorder()
+    let provider = CompositeModelProvider(providers: [], tools: ToolRegistry.makeDefault().allTools.map { $0 as any Tool })
+    let runtime = RuntimeSystem(modelProvider: provider)
+    await runtime.setCatalogContextLimits(["test": ModelContextLimits(contextWindowTokens: 32_000)])
+    await runtime.setChannelExcludedTools(channelId: "c", toolIDs: ["memory.save"])
+    let tools = await runtime.sanitizedModelTools(channelId: "c", modelProvider: provider, includeTools: true, activeModel: "test")
+    let session = LanguageModelSession(model: FixedTextLanguageModel(text: ""), tools: tools)
+    let delegate = await runtime.makeToolExecutionDelegate(for: session, toolCallHandler: { await recorder.record($0) })
+    func run(_ name: String, _ id: String, _ arguments: String? = nil) async throws -> ToolInvocationResult {
+        let content = arguments.map { GeneratedContent(properties: ["id": id, "arguments": $0]) }
+            ?? GeneratedContent(properties: ["id": id])
+        let call = Transcript.ToolCall(id: "test-call", toolName: name, arguments: content)
+        let decision = await delegate.toolCallDecision(for: call, in: session)
+        guard case .provideOutput(let output) = decision, case .text(let text) = output.first else {
+            throw CocoaError(.coderReadCorrupt)
+        }
+        return try JSONDecoder().decode(ToolInvocationResult.self, from: Data(text.content.utf8))
+    }
+    let schema = try await run("tools_describe", "memory.search")
+    #expect(schema.data?.asObject?["name"] == .string("memory.search"))
+    #expect(schema.data?.asObject?["parameters"] != nil)
+    let denied = try await run("tools_describe", "memory.save")
+    #expect(!denied.ok)
+    for (id, arguments) in [("memory.save", "{}"), ("tools.invoke", "{}"), ("memory.search", "[]"), ("memory.search", "{")] {
+        let invalid = try await run("tools_invoke", id, arguments)
+        #expect(!invalid.ok)
+    }
+    #expect(await recorder.requests.isEmpty)
+    let result = try await run("tools_invoke", "memory.search", #"{"query":"a","limit":2}"#)
+    #expect(result.error?.code == "approval_required")
+    let calls = await recorder.requests
+    #expect(calls.count == 1)
+    #expect(calls.first?.tool == "memory.search")
+    #expect(calls.first?.arguments == ["query": .string("a"), "limit": .number(2)])
+    #expect(calls.first?.argumentDiagnostics?.toolCallId == "test-call")
+    #expect(calls.first?.argumentDiagnostics?.originalToolName == "memory.search")
 }
 
 @Test

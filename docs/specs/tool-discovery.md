@@ -1,7 +1,7 @@
 # Tool catalog discovery
 
 - Date: `2026-10-18`
-- Status: Stage 1 implemented; verification recorded with the delivery
+- Status: Catalog search and on-demand built-in schemas implemented
 - Related: [Skills and MCP Tooling](skills-mcp-tooling.md), [Coding Harness Reliability](coding-harness.md)
 
 ## Goal and delivery boundaries
@@ -11,11 +11,9 @@ catalog is metadata, the registry owns execution, and runtime exposure is a
 separate concern. Decisions use tool IDs, policies and typed results, never
 assistant prose or localized intent heuristics.
 
-1. **Current stage:** policy-aware catalog search, compact built-in summaries,
-   selected MCP schemas, calls through `mcp.call_tool`, and discovery metrics.
-2. **Later:** dynamically expose built-in native schemas in the runtime. Replace
-   irretrievable budget pruning with discovery; preserve transcript and ledger.
-3. **Later:** provider-native deferred definitions and tool references.
+1. Policy-aware catalog search returns built-in summaries and selected MCP schemas.
+2. The runtime exposes deferred built-in schemas and routes calls through the usual execution policy.
+3. Provider-native deferred definitions and tool references remain future work.
 
 Stage 1 does not change eager/lazy selection, the 30% `ToolSchemaBudget` window
 fraction, provider transports, client UI, database schema or provider cache settings.
@@ -25,6 +23,23 @@ when the user requests targeted catalog search; there is no automatic switch bas
 on catalog size. It is registered once as an ordinary, budget-prunable tool, while
 `mcp.list_tools` and `mcp.call_tool` retain preferred priority. Existing
 `system.list_tools` and `mcp.list_tools` remain compatible.
+
+## On-demand built-in schemas
+
+The runtime applies the channel scope and agent policy before computing schema cost.
+When the built-in catalog exceeds half the default schema budget (15% of the
+model input window), essential tools, coordinator handoffs and MCP discovery stay
+native. The remaining permitted IDs appear in a sorted index if it saves space.
+The two functions stay fixed for the response, including all continuation rounds.
+
+- `tools_describe` takes an exact dotted `id` and returns its description and parameter schema.
+- `tools_invoke` takes the same `id` and `arguments` containing a JSON object encoded as a string.
+  Use `"{}"` for a parameterless call. Malformed input and IDs outside the index fail before dispatch.
+- The delegate passes the original tool ID and decoded arguments to the regular handler.
+  Permissions, approval requests, loop checks and session events therefore use the original tool.
+  Recovery reconstructs the provider call from those canonical events.
+- Explicit worker and internal tool lists remain native. No index appears when context
+  management is off, the catalog fits, or the two function names would collide.
 
 ## Catalog and ownership
 

@@ -91,6 +91,12 @@ public struct SanitizedLanguageModelTool: Tool {
     public typealias Output = String
 
     private let wrapped: any Tool
+    var deferredTool: DeferredModelTool? { wrapped as? DeferredModelTool }
+
+    package var deferredInvocationIDs: Set<String> {
+        guard let deferredTool, deferredTool.operation == .invoke else { return [] }
+        return Set(deferredTool.catalog.keys)
+    }
     public let originalName: String
     public let name: String
 

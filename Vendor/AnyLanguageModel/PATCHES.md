@@ -24,3 +24,8 @@ keeping the existing 600 release line available to standalone consumers.
 The image-capable session methods accept a transcript continuation input for
 Sloppy run recovery. It adds instructions to the existing transcript without
 appending a new user prompt.
+
+OpenAI and Open Responses replay structured tool arguments with
+`GeneratedContent.jsonString`. Encoding the Swift container via Codable instead
+would send its internal `kind` and `properties` fields to the provider and break
+the argument schema on resumed turns.

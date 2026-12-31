@@ -624,14 +624,8 @@ extension OpenAIOAuthModel {
                     guard toolOutputIDs.contains(call.id) else {
                         continue
                     }
-                    let argumentsJSON: String
-                    if let data = try? JSONEncoder().encode(call.arguments),
-                       let jsonString = String(data: data, encoding: .utf8),
-                       ResponsesFunctionCallAccumulator.isJSONObject(jsonString) {
-                        argumentsJSON = jsonString
-                    } else {
-                        argumentsJSON = "{}"
-                    }
+                    let json = call.arguments.jsonString
+                    let argumentsJSON = ResponsesFunctionCallAccumulator.isJSONObject(json) ? json : "{}"
                     let sanitized = ModelToolNameSanitizer.sanitizeName(call.toolName)
                     items.append([
                         "type": "function_call",
@@ -738,14 +732,8 @@ private extension OpenAIOAuthModel {
             case .toolCalls(let toolCalls):
                 for call in toolCalls {
                     guard !providerCallIDs.contains(call.id) else { continue }
-                    let argumentsJSON: String
-                    if let data = try? JSONEncoder().encode(call.arguments),
-                       let jsonString = String(data: data, encoding: .utf8),
-                       ResponsesFunctionCallAccumulator.isJSONObject(jsonString) {
-                        argumentsJSON = jsonString
-                    } else {
-                        argumentsJSON = "{}"
-                    }
+                    let json = call.arguments.jsonString
+                    let argumentsJSON = ResponsesFunctionCallAccumulator.isJSONObject(json) ? json : "{}"
                     let sanitized = ModelToolNameSanitizer.sanitizeName(call.toolName)
                     inputItems.append([
                         "type": "function_call",

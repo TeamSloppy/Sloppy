@@ -281,6 +281,7 @@ actor AgentSessionOrchestrator {
     private var delegatedSubagentSessionIDs: Set<String> = []
     private var syncedSessionStoreFingerprintsByChannel: [String: SessionStoreFingerprint] = [:]
     private var channelsRequiringBootstrapRefresh: Set<String> = []
+    private var coordinatorBootstrapChannels: Set<String> = []
     private var bootstrapMemoryContextsByChannel: [String: String] = [:]
     private var bootstrapUserIDsByChannel: [String: String] = [:]
     private var bootstrapDocumentsByChannel: [String: AgentDocumentBundle] = [:]
@@ -357,6 +358,7 @@ actor AgentSessionOrchestrator {
         agentSkillsStore?.updateAgentsRootURL(url)
         syncedSessionStoreFingerprintsByChannel.removeAll()
         channelsRequiringBootstrapRefresh.removeAll()
+        coordinatorBootstrapChannels.removeAll()
         bootstrapMemoryContextsByChannel.removeAll()
         bootstrapUserIDsByChannel.removeAll()
         bootstrapDocumentsByChannel.removeAll()
@@ -3343,7 +3345,10 @@ actor AgentSessionOrchestrator {
             sourceDetail: recoverySourceDetail
         )
 
-        if existingBootstrapContent != nil, !shouldRefreshBootstrap, !hasScopedUserContext {
+        // A regular project chat can be promoted to a persistent coordinator in place.
+        let coordinator = sessionDetail?.summary.kind == .longChat
+        if existingBootstrapContent != nil, !shouldRefreshBootstrap, !hasScopedUserContext,
+           coordinatorBootstrapChannels.contains(channelID) == coordinator {
             return
         }
 
@@ -3355,8 +3360,55 @@ actor AgentSessionOrchestrator {
         }
         let installedSkills = loadInstalledSkills(agentID: agentID)
         let agentDirectoryPath = (try? agentCatalogStore.directoryURL(agentID: agentID).path)
-        let runtimeContext = persistedModelContext.config.agentRuntimeContext
         let sharedMemoryEnabled = (try? agentCatalogStore.getAgentRuntimeConfig(agentID: agentID).sharedMemoryEnabled) ?? true
+        let bootstrapContent = await sessionBootstrap(
+            agentID: agentID, sessionID: sessionID, summary: sessionDetail?.summary, documents: documents,
+            installedSkills: installedSkills, agentDirectoryPath: agentDirectoryPath,
+            sharedMemoryEnabled: sharedMemoryEnabled, memoryContext: memoryContext
+        )
+
+        logger.debug(
+            "Session bootstrap prompt prepared",
+            metadata: [
+                "agent_id": .string(agentID),
+                "session_id": .string(sessionID),
+                "agents_md_chars": .stringConvertible(documents.agentsMarkdown.count),
+                "user_md_chars": .stringConvertible(documents.userMarkdown.count),
+                "identity_md_chars": .stringConvertible(documents.identityMarkdown.count),
+                "soul_md_chars": .stringConvertible(documents.soulMarkdown.count),
+                "friend_reminder_md_chars": .stringConvertible(documents.friendReminderMarkdown.count),
+                "memory_md_chars": .stringConvertible(documents.memoryMarkdown.count),
+                "agent_directory": .string(agentDirectoryPath ?? ""),
+                "skills_count": .stringConvertible(installedSkills.count)
+            ]
+        )
+        logger.trace(
+            "Session bootstrap prompt content",
+            metadata: [
+                "agent_id": .string(agentID),
+                "session_id": .string(sessionID),
+                "bootstrap_prompt": .string(truncateForLog(bootstrapContent, limit: 24000))
+            ]
+        )
+
+        await runtime.appendSystemMessage(channelId: channelID, content: bootstrapContent)
+        await runtime.setChannelBootstrap(channelId: channelID, content: bootstrapContent)
+        channelsRequiringBootstrapRefresh.remove(channelID)
+        if coordinator {
+            coordinatorBootstrapChannels.insert(channelID)
+        } else {
+            coordinatorBootstrapChannels.remove(channelID)
+        }
+        bootstrapMemoryContextsByChannel[channelID] = memoryContext
+        bootstrapUserIDsByChannel[channelID] = scopedUserID
+        bootstrapDocumentsByChannel[channelID] = documents
+    }
+
+    private func sessionBootstrap(
+        agentID: String, sessionID: String, summary: AgentSessionSummary?, documents: AgentDocumentBundle,
+        installedSkills: [InstalledSkill], agentDirectoryPath: String?, sharedMemoryEnabled: Bool, memoryContext: String
+    ) async -> String {
+        let runtimeContext = persistedModelContext.config.agentRuntimeContext
         let bootstrapPrompt: Prompt
         do {
             let promptContext = PromptRenderContext.agentSessionBootstrap(
@@ -3366,7 +3418,8 @@ actor AgentSessionOrchestrator {
                 documents: documents,
                 installedSkills: installedSkills,
                 agentDirectoryPath: agentDirectoryPath,
-                sharedMemoryEnabled: sharedMemoryEnabled
+                sharedMemoryEnabled: sharedMemoryEnabled,
+                sessionKind: summary?.kind ?? .chat
             )
             if runtimeContext.bootstrapMode == .lean {
                 bootstrapPrompt = try promptComposer.composeLeanAgentSessionBootstrap(
@@ -3397,7 +3450,7 @@ actor AgentSessionOrchestrator {
         }
 
         var bootstrapContent = bootstrapPrompt.description
-        if sessionDetail?.summary.kind == .longChat {
+        if summary?.kind == .longChat {
             bootstrapContent += "\n\n" + LongChatCoordinatorPolicy.instructions
         }
         if let directory = agentDirectoryPath {
@@ -3407,11 +3460,10 @@ actor AgentSessionOrchestrator {
             bootstrapContent += "\n\n" + memoryContext
         }
 
-        if let detail = try? sessionStore.loadSession(agentID: agentID, sessionID: sessionID),
-           let pid = detail.summary.projectId?.trimmingCharacters(in: .whitespacesAndNewlines),
+        if let pid = summary?.projectId?.trimmingCharacters(in: .whitespacesAndNewlines),
            !pid.isEmpty,
            let provider = projectBootstrapProvider {
-            let taskID = detail.summary.taskId?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let taskID = summary?.taskId?.trimmingCharacters(in: .whitespacesAndNewlines)
             if let extra = await provider(pid, taskID?.isEmpty == false ? taskID : nil, agentID) {
                 let trimmed = extra.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !trimmed.isEmpty {
@@ -3419,38 +3471,7 @@ actor AgentSessionOrchestrator {
                 }
             }
         }
-
-
-        logger.debug(
-            "Session bootstrap prompt prepared",
-            metadata: [
-                "agent_id": .string(agentID),
-                "session_id": .string(sessionID),
-                "agents_md_chars": .stringConvertible(documents.agentsMarkdown.count),
-                "user_md_chars": .stringConvertible(documents.userMarkdown.count),
-                "identity_md_chars": .stringConvertible(documents.identityMarkdown.count),
-                "soul_md_chars": .stringConvertible(documents.soulMarkdown.count),
-                "friend_reminder_md_chars": .stringConvertible(documents.friendReminderMarkdown.count),
-                "memory_md_chars": .stringConvertible(documents.memoryMarkdown.count),
-                "agent_directory": .string(agentDirectoryPath ?? ""),
-                "skills_count": .stringConvertible(installedSkills.count)
-            ]
-        )
-        logger.trace(
-            "Session bootstrap prompt content",
-            metadata: [
-                "agent_id": .string(agentID),
-                "session_id": .string(sessionID),
-                "bootstrap_prompt": .string(truncateForLog(bootstrapContent, limit: 24000))
-            ]
-        )
-
-        await runtime.appendSystemMessage(channelId: channelID, content: bootstrapContent)
-        await runtime.setChannelBootstrap(channelId: channelID, content: bootstrapContent)
-        channelsRequiringBootstrapRefresh.remove(channelID)
-        bootstrapMemoryContextsByChannel[channelID] = memoryContext
-        bootstrapUserIDsByChannel[channelID] = scopedUserID
-        bootstrapDocumentsByChannel[channelID] = documents
+        return bootstrapContent
     }
 
     private func fallbackSessionBootstrapContextMessage(
@@ -3624,7 +3645,9 @@ actor AgentSessionOrchestrator {
         }
     }
 
-    func estimatePersistedContext(agentID: String, sessionID: String, model: String?) async -> SessionContextUsage? {
+    func estimatePersistedContext(
+        agentID: String, sessionID: String, model: String?, readOnlyMCPTools: @Sendable () async -> Set<String> = { [] }
+    ) async -> SessionContextUsage? {
         guard let detail = try? sessionStore.loadSession(agentID: agentID, sessionID: sessionID),
               let config = try? agentCatalogStore.getAgentConfig(
                 agentID: agentID, availableModels: availableModels, persistedModelAllowed: persistedModelAllowed()
@@ -3640,21 +3663,22 @@ actor AgentSessionOrchestrator {
         if await runtime.channelBootstrapContent(channelId: channelID) != nil {
             estimatedBootstrap = nil
         } else {
-            let context = PromptRenderContext.agentSessionBootstrap(
-                agentID: agentID, sessionID: sessionID, bootstrapMarker: Self.sessionContextBootstrapMarker,
-                documents: config.documents, installedSkills: (try? agentSkillsStore?.listSkills(agentID: agentID)) ?? [],
+            let disabled = Set(config.skills.disabledSkills)
+            let installed = (try? agentSkillsStore?.listSkills(agentID: agentID)) ?? []
+            let memory = await runtime.previewPersistentMemoryContext(channelId: channelID, projectID: detail.summary.projectId)
+            estimatedBootstrap = await sessionBootstrap(
+                agentID: agentID, sessionID: sessionID, summary: detail.summary, documents: config.documents,
+                installedSkills: installed.filter { !disabled.contains($0.id) },
                 agentDirectoryPath: (try? agentCatalogStore.directoryURL(agentID: agentID))?.path,
-                sharedMemoryEnabled: config.runtime.sharedMemoryEnabled
+                sharedMemoryEnabled: config.runtime.sharedMemoryEnabled, memoryContext: memory
             )
-            let settings = persistedModelContext.config.agentRuntimeContext
-            let prompt = settings.bootstrapMode == .lean
-                ? (try? promptComposer.composeLeanAgentSessionBootstrap(context: context, inlineTokenLimit: settings.leanInlineTokenLimit))
-                : (try? promptComposer.compose(context: context))
-            estimatedBootstrap = prompt?.description
         }
+        let allowList = detail.summary.kind == .longChat
+            ? LongChatCoordinatorPolicy.toolIDs(readOnlyMCPTools: await readOnlyMCPTools()) : nil
+        let excluded = await toolExclusionProvider?(agentID)
         return await runtime.sessionContextUsage(
             channelId: channelID, fallbackTranscript: transcript, model: model ?? lastModel ?? config.selectedModel,
-            fallbackBootstrap: estimatedBootstrap
+            fallbackBootstrap: estimatedBootstrap, fallbackAllowList: allowList, fallbackExclusions: excluded
         )
     }
 
@@ -3687,11 +3711,13 @@ actor AgentSessionOrchestrator {
 
     func notifySkillsChanged(agentID: String) async {
         let skills = loadInstalledSkills(agentID: agentID)
+        let entries = promptComposer.buildSkillsEntries(
+            skills: skills, agentDirectoryPath: (try? agentCatalogStore.directoryURL(agentID: agentID))?.path
+        )
         let skillsSection: String
         if skills.isEmpty {
             skillsSection = "[Skills updated]\n(no skills installed)"
         } else {
-            let entries = promptComposer.buildSkillsEntries(skills: skills)
             skillsSection = "[Skills updated]\n\(entries)"
         }
 
@@ -3711,22 +3737,10 @@ actor AgentSessionOrchestrator {
 
         for session in sessions {
             let channelID = sessionChannelID(agentID: agentID, sessionID: session.id)
-            guard let snapshot = await runtime.channelState(channelId: channelID),
-                  snapshot.messages.contains(where: {
-                      $0.userId == "system" && $0.content.contains(Self.sessionContextBootstrapMarker)
-                  })
-            else {
-                continue
-            }
-
+            guard let currentBootstrap = await runtime.channelBootstrapContent(channelId: channelID) else { continue }
+            let updatedBootstrap = replaceSkillsSection(in: currentBootstrap, entries: entries)
+            await runtime.setChannelBootstrap(channelId: channelID, content: updatedBootstrap)
             await runtime.appendSystemMessage(channelId: channelID, content: skillsSection)
-
-            if let currentBootstrap = snapshot.messages.first(where: {
-                $0.userId == "system" && $0.content.contains(Self.sessionContextBootstrapMarker)
-            })?.content {
-                let updatedBootstrap = replaceSkillsSection(in: currentBootstrap, with: skills)
-                await runtime.setChannelBootstrap(channelId: channelID, content: updatedBootstrap)
-            }
 
             logger.info(
                 "Skills change notification sent to session",
@@ -3761,44 +3775,16 @@ actor AgentSessionOrchestrator {
         }
     }
 
-    private func replaceSkillsSection(in bootstrap: String, with skills: [InstalledSkill]) -> String {
-        let skillsMarker = "[Skills]"
-        let nextSectionMarkers = ["[Runtime capabilities]", "[Runtime task-reference rules]", "[Branching rules]", "[Worker rules]", "[Tools usage rules]", "[Skills rules]", "[Memory rules]"]
-
-        if skills.isEmpty {
-            if let markerRange = bootstrap.range(of: skillsMarker) {
-                var endRange = markerRange.upperBound
-                for marker in nextSectionMarkers {
-                    if let nextRange = bootstrap.range(of: marker, range: markerRange.upperBound..<bootstrap.endIndex) {
-                        if nextRange.lowerBound < endRange || endRange == markerRange.upperBound {
-                            endRange = nextRange.lowerBound
-                        }
-                    }
-                }
-                var result = bootstrap
-                result.removeSubrange(markerRange.lowerBound..<endRange)
-                return result
-            }
-            return bootstrap
-        }
-
-        let newSkillsBlock = "\(skillsMarker)\n\(promptComposer.buildSkillsEntries(skills: skills))\n"
-
-        if let markerRange = bootstrap.range(of: skillsMarker) {
-            var endRange = markerRange.upperBound
-            for marker in nextSectionMarkers {
-                if let nextRange = bootstrap.range(of: marker, range: markerRange.upperBound..<bootstrap.endIndex) {
-                    if nextRange.lowerBound < endRange || endRange == markerRange.upperBound {
-                        endRange = nextRange.lowerBound
-                    }
-                }
-            }
-            var result = bootstrap
-            result.replaceSubrange(markerRange.lowerBound..<endRange, with: newSkillsBlock + "\n")
-            return result
-        }
-
-        return bootstrap + "\n" + newSkillsBlock
+    private func replaceSkillsSection(in bootstrap: String, entries: String) -> String {
+        let lean = persistedModelContext.config.agentRuntimeContext.bootstrapMode == .lean
+        let marker = lean ? "[Skills manifest]" : "[Skills]"
+        let block = entries.isEmpty ? "" : "\(marker)\n" + (lean ? entries : promptComposer.buildSkillsPrompt(entries: entries)) + "\n\n"
+        guard let start = bootstrap.range(of: marker) else { return bootstrap + "\n" + block }
+        let end = bootstrap.range(of: "[Runtime capabilities]", range: start.upperBound..<bootstrap.endIndex)
+        guard let end else { return bootstrap + "\n" + block }
+        var result = bootstrap
+        result.replaceSubrange(start.lowerBound..<end.lowerBound, with: block)
+        return result
     }
 
     private func buildConversationHistoryContext(

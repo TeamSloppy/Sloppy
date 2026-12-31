@@ -16,6 +16,12 @@ enum LongChatCoordinatorPolicy {
     ]
     static let canvasCreationTools: Set<String> = ["workspaces.create"]
 
+    static func toolIDs(readOnlyMCPTools: Set<String>) -> Set<String> {
+        readTools.union(managementTools).union(SessionCommunicationPolicy.tools)
+            .union(canvasCreationTools).union(["memory.save", "agent.documents.set_memory_markdown"])
+            .union(readOnlyMCPTools)
+    }
+
     static func isExecutionHandoff(_ tool: String) -> Bool {
         tool == "long_chat.delegate" || tool == "long_chat.build_studio"
     }

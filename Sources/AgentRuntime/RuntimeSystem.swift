@@ -240,7 +240,7 @@ public actor RuntimeSystem {
     var contextPreparationByChannel: [String: TranscriptContextReport] = [:]
 
     /// When set, only these tool names (matching `Tool.name`) are passed to `LanguageModelSession` for the channel.
-    var channelToolAllowList: [String: Set<String>] = [:]
+    var channelToolAllowList: [String: (ids: Set<String>, applyAgentPolicy: Bool)] = [:]
 
     /// Tool names withheld from the model for a channel because the owner's policy forbids them.
     var channelExcludedTools: [String: Set<String>] = [:]
@@ -334,12 +334,16 @@ public actor RuntimeSystem {
     }
 
     /// Restricts tools exposed to the model for this channel. Pass `nil` or an empty set to clear filtering.
-    public func setChannelToolAllowList(channelId: String, toolIDs: Set<String>?) {
+    public func setChannelToolAllowList(channelId: String, toolIDs: Set<String>?, applyAgentPolicy: Bool = false) {
         guard let toolIDs, !toolIDs.isEmpty else {
-            channelToolAllowList.removeValue(forKey: channelId)
+            clearChannelToolAllowList(channelId: channelId)
             return
         }
-        channelToolAllowList[channelId] = toolIDs
+        let previous = channelToolAllowList[channelId]
+        if previous?.ids != toolIDs || previous?.applyAgentPolicy != applyAgentPolicy {
+            sessionsByChannel.removeValue(forKey: channelId)
+        }
+        channelToolAllowList[channelId] = (toolIDs, applyAgentPolicy)
     }
 
     /// Withholds tools the owner's policy forbids: they could never run, so their schemas only cost context and
@@ -357,7 +361,9 @@ public actor RuntimeSystem {
     }
 
     public func clearChannelToolAllowList(channelId: String) {
-        channelToolAllowList.removeValue(forKey: channelId)
+        if channelToolAllowList.removeValue(forKey: channelId) != nil {
+            sessionsByChannel.removeValue(forKey: channelId)
+        }
     }
 
     /// Removes a cached `LanguageModelSession` so the next turn builds a fresh session (e.g. after tool allowlist changes).
