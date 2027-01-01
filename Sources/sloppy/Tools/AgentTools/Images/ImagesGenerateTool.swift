@@ -29,6 +29,7 @@ struct ImagesGenerateTool: CoreTool {
     var parameters: GenerationSchema {
         .objectSchema([
             .init(name: "prompt", description: "Detailed prompt describing the desired image or edit.", schema: DynamicGenerationSchema(type: String.self)),
+            .init(name: "model", description: "Optional image model for the configured provider.", schema: DynamicGenerationSchema(type: String.self), isOptional: true),
             .init(name: "aspectRatio", description: "Optional output aspect ratio: landscape, square, or portrait. Omit during editing to preserve source proportions.", schema: DynamicGenerationSchema(type: String.self), isOptional: true),
             .init(name: "sourceImage", description: "Optional primary HTTPS URL, data:image URL, or readable local image path to edit.", schema: DynamicGenerationSchema(type: String.self), isOptional: true),
             .init(name: "referenceImages", description: "Optional additional reference image URLs or readable local paths. The configured model determines the maximum count.", schema: DynamicGenerationSchema(arrayOf: DynamicGenerationSchema(type: String.self)), isOptional: true),
@@ -82,7 +83,7 @@ struct ImagesGenerateTool: CoreTool {
         guard let selectedProvider = ImageGenerationRouting.resolve(config.provider, turnModel: turnModel, models: runtimeConfig.models) else {
             return toolFailure(tool: name, code: "not_configured", message: "Choose an explicit image provider in Settings for this agent.", retryable: false)
         }
-        let configuredModel = config.provider == .followAgent ? selectedProvider.defaultModel : config.model
+        let configuredModel = arguments["model"]?.asString ?? (config.provider == .followAgent ? selectedProvider.defaultModel : config.model)
         guard let model = ImageGenerationCatalog.model(id: configuredModel, provider: selectedProvider) else {
             return toolFailure(tool: name, code: "unsupported_model", message: "Configured image model is not supported.", retryable: false)
         }

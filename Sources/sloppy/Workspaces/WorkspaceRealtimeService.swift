@@ -88,7 +88,8 @@ actor WorkspaceRealtimeService {
         workspaceId: String,
         request: WorkspaceTransactionRequest,
         actor: WorkspaceActor,
-        canEdit: Bool
+        canEdit: Bool,
+        projectRoot: URL? = nil
     ) async throws -> WorkspaceCommittedTransaction {
         guard canEdit else {
             throw WorkspaceRealtimeError.forbidden
@@ -157,6 +158,7 @@ actor WorkspaceRealtimeService {
             createdAt: workspace.updatedAt
         )
 
+        try Self.writeProjectCanvas(workspace, document: document, root: projectRoot)
         await store.saveWorkspaceDocument(document)
         await store.saveWorkspaceTransaction(committed)
         await store.saveWorkspace(workspace)
@@ -169,6 +171,32 @@ actor WorkspaceRealtimeService {
             workspaceId: workspaceId
         )
         return committed
+    }
+
+    struct ProjectCanvasFile: Encodable {
+        let format = "sloppy.canvas"
+        let version = 1
+        let title: String
+        let document: WorkspaceDocument
+    }
+
+    static func writeProjectCanvas(_ workspace: WorkspaceRecord, document: WorkspaceDocument, root: URL?) throws {
+        guard let root else { return }
+        guard workspace.id.hasPrefix("ws-"), UUID(uuidString: String(workspace.id.dropFirst(3))) != nil else {
+            throw WorkspaceRealtimeError.invalidTransaction
+        }
+        let resolvedRoot = root.resolvingSymlinksInPath().standardizedFileURL
+        let directory = resolvedRoot.appendingPathComponent("Canvases", isDirectory: true)
+        let file = directory.appendingPathComponent(workspace.id + ".canvas")
+        // Do not follow a project-controlled link outside the chosen project.
+        guard directory.resolvingSymlinksInPath().standardizedFileURL.path == resolvedRoot.appendingPathComponent("Canvases").path,
+              file.resolvingSymlinksInPath().standardizedFileURL.path == resolvedRoot.appendingPathComponent("Canvases").appendingPathComponent(file.lastPathComponent).path else {
+            throw WorkspaceRealtimeError.invalidTransaction
+        }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .prettyPrinted]
+        try encoder.encode(ProjectCanvasFile(title: workspace.title, document: document)).write(to: file, options: .atomic)
     }
 
     private func canonicalOperation(

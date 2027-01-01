@@ -1404,7 +1404,8 @@ public actor CoreRouter {
                                         workspaceId: workspaceId,
                                         request: transactionRequest,
                                         actor: ticketContext.actor,
-                                        canEdit: ticketContext.role.canEdit
+                                        canEdit: ticketContext.role.canEdit,
+                                        projectRoot: try await service.projectRootForCanvas(workspaceId)
                                     )
                                 } catch WorkspaceRealtimeService.WorkspaceRealtimeError.conflict(let revision, let ids) {
                                     _ = await send(WorkspaceRealtimeMessage(

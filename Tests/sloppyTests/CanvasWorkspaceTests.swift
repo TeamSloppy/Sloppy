@@ -282,3 +282,23 @@ func sqliteWorkspacePersistenceKeepsChildrenWhenMetadataRevisionUpdates() async 
     #expect(storedTransactions.first?.id == transaction.id)
     #expect(storedTransactions.first?.revision == transaction.revision)
 }
+
+@Test
+func projectCanvasFilesRoundTripIndependently() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let boards = ["Lighthouse", "Notes"].map {
+        WorkspaceRecord(id: "ws-" + UUID().uuidString.lowercased(), title: $0, ownerId: "owner")
+    }
+    for board in boards {
+        try WorkspaceRealtimeService.writeProjectCanvas(board, document: .init(workspaceId: board.id), root: root)
+    }
+    let revised = WorkspaceDocument(workspaceId: boards[0].id, revision: 1, elements: [makeElement(id: "idea", text: "Lighthouse")])
+    try WorkspaceRealtimeService.writeProjectCanvas(boards[0], document: revised, root: root)
+    struct Saved: Decodable { let document: WorkspaceDocument }
+    for (board, expected) in [(boards[0], revised), (boards[1], WorkspaceDocument(workspaceId: boards[1].id))] {
+        let data = try Data(contentsOf: root.appendingPathComponent("Canvases/" + board.id + ".canvas"))
+        let saved = try JSONDecoder().decode(Saved.self, from: data)
+        #expect(saved.document == expected)
+    }
+}

@@ -885,6 +885,14 @@
 }
 :root[data-electron-client][data-theme] body.workspace-native-route,
 :root[data-electron-client][data-theme] body.workspace-native-route .page { background: var(--bg); }
+/* The tab panel owns the remaining desktop content height. */
+.desktop-page-content .workspace-tabs { flex: 0 0 40px; }
+.desktop-page-content .workspace-tab-panel:not([hidden]) {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+}
 :root[data-electron-client][data-theme] .desktop-page-content .workspace-editor {
   min-height: 0;
   flex: 1;

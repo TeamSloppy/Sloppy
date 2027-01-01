@@ -132,7 +132,7 @@ async function main() {
 
     const workspaceNodes = page.locator(".react-flow__node-workspace");
     const initialNodeCount = await workspaceNodes.count();
-    await page.click('[data-testid="workspace-add-sticky"]');
+    await page.click('[data-testid="workspace-add-text"]');
     await page.waitForFunction(
       (count) => document.querySelectorAll(".react-flow__node-workspace").length === count + 1,
       initialNodeCount

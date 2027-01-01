@@ -85,6 +85,7 @@ extension CoreService {
            let template = await workspaceTemplates(principalId: ownerId).first(where: { $0.id == templateId }) {
             document = remappedTemplateDocument(template.document, workspaceId: id)
         }
+        try WorkspaceRealtimeService.writeProjectCanvas(record, document: document, root: try await canvasProjectRoot(projectId))
         await store.saveWorkspace(record)
         await store.saveWorkspaceDocument(document)
         await store.saveWorkspaceMember(WorkspaceMember(
@@ -213,6 +214,16 @@ extension CoreService {
         return await store.listWorkspaceTransactions(workspaceId: id, afterRevision: afterRevision)
     }
 
+    func canvasProjectRoot(_ projectId: String?) async throws -> URL? {
+        guard let projectId else { return nil }
+        return try await resolveProjectWorkspaceRoots(projectID: projectId).first
+    }
+
+    func projectRootForCanvas(_ id: String) async throws -> URL? {
+        let workspace = await store.workspace(id: id)
+        return try await canvasProjectRoot(workspace?.projectId)
+    }
+
     func commitCanvasWorkspaceTransaction(
         workspaceId: String,
         request: WorkspaceTransactionRequest,
@@ -230,7 +241,8 @@ extension CoreService {
                 workspaceId: workspaceId,
                 request: request,
                 actor: actor,
-                canEdit: isAdmin || role?.canEdit == true
+                canEdit: isAdmin || role?.canEdit == true,
+                projectRoot: try await projectRootForCanvas(workspaceId)
             )
         } catch WorkspaceRealtimeService.WorkspaceRealtimeError.workspaceNotFound {
             throw WorkspaceError.notFound
