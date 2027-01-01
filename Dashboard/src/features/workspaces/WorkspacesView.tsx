@@ -30,12 +30,15 @@ export function WorkspacesView({ coreApi, workspaceId, onWorkspaceRouteChange, p
   const [workspaces, setWorkspaces] = useState<WorkspaceRecord[]>([]);
   const [templates, setTemplates] = useState<WorkspaceTemplate[]>([]);
   const [query, setQuery] = useState("");
-  const [createOpen, setCreateOpen] = useState(false);
+  const [createOpen, setCreateOpen] = useState(() => new URLSearchParams(window.location.search).get("new") === "canvas");
   const [title, setTitle] = useState("");
   const [templateId, setTemplateId] = useState("");
   const [loading, setLoading] = useState(true);
+  const [openIds, setOpenIds] = useState<string[]>([]);
   const createButtonRef = useRef<HTMLButtonElement | null>(null);
   const createDialogRef = useRef<HTMLElement | null>(null);
+
+  const tabRefs = useRef(new Map<string, HTMLButtonElement>());
 
   const refresh = useCallback(async () => {
     const revision = ++generation.current;
@@ -97,6 +100,59 @@ export function WorkspacesView({ coreApi, workspaceId, onWorkspaceRouteChange, p
   };
 
   const selectedWorkspace = workspaces.find((workspace) => workspace.id === workspaceId) || null;
+  const visibleIds = selectedWorkspace && !openIds.includes(selectedWorkspace.id)
+    ? [...openIds, selectedWorkspace.id]
+    : openIds;
+  const openWorkspaces = visibleIds
+    .map((id) => workspaces.find((workspace) => workspace.id === id))
+    .filter((workspace): workspace is WorkspaceRecord => Boolean(workspace));
+
+  useEffect(() => {
+    if (!isEmbeddedWorkspace && selectedWorkspace) {
+      const { id } = selectedWorkspace;
+      setOpenIds((ids) => ids.includes(id) ? ids : [...ids, id]);
+    }
+  }, [isEmbeddedWorkspace, selectedWorkspace]);
+
+  const openWorkspace = (id: string) => {
+    if (!isEmbeddedWorkspace) {
+      setOpenIds((ids) => ids.includes(id) ? ids : [...ids, id]);
+    }
+    onWorkspaceRouteChange(id);
+  };
+
+  const closeWorkspace = (id: string, restoreFocus = false) => {
+    const index = openWorkspaces.findIndex((workspace) => workspace.id === id);
+    const neighbor = openWorkspaces[index + 1] ?? openWorkspaces[index - 1];
+    setOpenIds((ids) => ids.filter((openId) => openId !== id));
+    if (workspaceId === id) onWorkspaceRouteChange(neighbor?.id ?? null);
+    if (restoreFocus) {
+      window.requestAnimationFrame(() => {
+        if (neighbor) tabRefs.current.get(neighbor.id)?.focus();
+        else createButtonRef.current?.focus();
+      });
+    }
+  };
+
+  const onTabKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>, index: number) => {
+    const length = openWorkspaces.length;
+    if (event.key === "Delete") {
+      event.preventDefault();
+      closeWorkspace(openWorkspaces[index].id, true);
+      return;
+    }
+    let target: number;
+    if (event.key === "ArrowRight") target = (index + 1) % length;
+    else if (event.key === "ArrowLeft") target = (index - 1 + length) % length;
+    else if (event.key === "Home") target = 0;
+    else if (event.key === "End") target = length - 1;
+    else return;
+    event.preventDefault();
+    const id = openWorkspaces[target].id;
+    openWorkspace(id);
+    tabRefs.current.get(id)?.focus();
+  };
+
   const filtered = useMemo(() => {
     const normalized = query.trim().toLowerCase();
     return workspaces.filter((workspace) =>
@@ -112,7 +168,7 @@ export function WorkspacesView({ coreApi, workspaceId, onWorkspaceRouteChange, p
     const created = await coreApi.createWorkspace({
       title: normalizedTitle,
       templateId: templateId || undefined,
-      projectId: projectId || undefined
+      projectId: projectId || selectedWorkspace?.projectId || undefined
     }).catch(() => null) as unknown as WorkspaceRecord | null;
     setSaving(false);
     if (!created?.id) { setCreateError("Could not create this canvas. Try again."); return; }
@@ -121,22 +177,94 @@ export function WorkspacesView({ coreApi, workspaceId, onWorkspaceRouteChange, p
     setTitle("");
     setTemplateId("");
     setCreateOpen(false);
-    onWorkspaceRouteChange(created.id);
+    openWorkspace(created.id);
   };
 
-  if (workspaceId && selectedWorkspace) {
+  if (isEmbeddedWorkspace && selectedWorkspace) {
     return (
       <WorkspaceCanvas
         coreApi={coreApi}
         workspace={selectedWorkspace}
         templates={templates}
         onBack={() => { onWorkspaceRouteChange(null); void refresh(); }}
-        showsBackButton={!isEmbeddedWorkspace}
+        showsBackButton={false}
       />
     );
   }
 
   return (
+    <>
+      {openWorkspaces.length > 0 && (
+        <div className="workspace-tabs">
+          <div className="workspace-tab-list" role="tablist" aria-label="Open canvases">
+            {openWorkspaces.map((workspace, index) => {
+              const isSelected = workspace.id === workspaceId;
+              return (
+                <div className={isSelected ? "workspace-tab is-selected" : "workspace-tab"} role="presentation" key={workspace.id}>
+                  <button
+                    className="workspace-tab-title"
+                    id={`workspace-tab-${workspace.id}`}
+                    type="button"
+                    role="tab"
+                    aria-selected={isSelected}
+                    aria-controls={`workspace-panel-${workspace.id}`}
+                    tabIndex={isSelected || (!selectedWorkspace && index === 0) ? 0 : -1}
+                    title={workspace.title}
+                    ref={(button) => {
+                      if (button) tabRefs.current.set(workspace.id, button);
+                      else tabRefs.current.delete(workspace.id);
+                    }}
+                    onClick={() => openWorkspace(workspace.id)}
+                    onKeyDown={(event) => onTabKeyDown(event, index)}
+                  >
+                    {workspace.title}
+                  </button>
+                  <button
+                    className="workspace-tab-close"
+                    type="button"
+                    tabIndex={-1}
+                    aria-label={`Close ${workspace.title}`}
+                    onClick={() => closeWorkspace(workspace.id, true)}
+                  >
+                    <span className="material-symbols-rounded" aria-hidden="true">close</span>
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+          {selectedWorkspace && (
+            <button
+              className="workspace-tab-new"
+              type="button"
+              ref={createButtonRef}
+              onClick={() => setCreateOpen(true)}
+              aria-label="New canvas"
+              title="New canvas"
+            >
+              <span className="material-symbols-rounded" aria-hidden="true">add</span>
+            </button>
+          )}
+        </div>
+      )}
+      {!isEmbeddedWorkspace && openWorkspaces.map((workspace) => (
+        <section
+          className="workspace-tab-panel"
+          role="tabpanel"
+          key={workspace.id}
+          id={`workspace-panel-${workspace.id}`}
+          aria-labelledby={`workspace-tab-${workspace.id}`}
+          hidden={workspace.id !== workspaceId}
+        >
+          <WorkspaceCanvas
+            coreApi={coreApi}
+            workspace={workspace}
+            templates={templates}
+            onBack={() => { onWorkspaceRouteChange(null); void refresh(); }}
+            isActive={workspace.id === workspaceId && !createOpen}
+          />
+        </section>
+      ))}
+      {!selectedWorkspace && (
     <main className="workspaces-page" data-testid="workspaces-gallery">
       <header className="workspaces-page-header">
         <div className="workspaces-title-group">
@@ -212,7 +340,7 @@ export function WorkspacesView({ coreApi, workspaceId, onWorkspaceRouteChange, p
               className="workspace-card"
               type="button"
               key={workspace.id}
-              onClick={() => onWorkspaceRouteChange(workspace.id)}
+              onClick={() => openWorkspace(workspace.id)}
               data-testid={`workspace-card-${workspace.id}`}
             >
               <div className="workspace-card-cover">
@@ -231,6 +359,7 @@ export function WorkspacesView({ coreApi, workspaceId, onWorkspaceRouteChange, p
         </section>
       )}
 
+      </main>)}
       {createOpen && (
         <div className="workspace-modal-backdrop" role="presentation" onMouseDown={closeCreateDialog}>
           <section
@@ -291,6 +420,6 @@ export function WorkspacesView({ coreApi, workspaceId, onWorkspaceRouteChange, p
           </section>
         </div>
       )}
-    </main>
+    </>
   );
 }

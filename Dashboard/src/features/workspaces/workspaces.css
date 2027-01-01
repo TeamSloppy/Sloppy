@@ -1759,3 +1759,101 @@ body.workspace-native-route .update-banner {
     transition-duration: 0.01ms !important;
   }
 }
+.workspace-tabs {
+  display: flex;
+  align-items: stretch;
+  height: 40px;
+  padding-inline: 8px;
+  border-bottom: 1px solid var(--workspace-separator);
+  background: var(--workspace-bg);
+}
+
+.workspace-tab-list {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+  overflow: auto hidden;
+  scrollbar-width: thin;
+}
+
+.workspace-tab {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  max-width: min(230px, 60vw);
+  border-bottom: 2px solid transparent;
+}
+
+.workspace-tab.is-selected {
+  border-bottom-color: var(--workspace-accent);
+  background: var(--workspace-surface-hover);
+}
+
+.workspace-tab-title,
+.workspace-tab-close,
+.workspace-tab-new {
+  border: 0;
+  background: transparent;
+  color: var(--workspace-text-secondary);
+  cursor: pointer;
+}
+
+.workspace-tab-title {
+  min-width: 0;
+  height: 100%;
+  padding-inline: 10px 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspace-tab.is-selected .workspace-tab-title,
+.workspace-tabs button:hover {
+  color: var(--workspace-text);
+}
+
+.workspace-tab-close,
+.workspace-tab-new {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  align-self: center;
+}
+
+.workspace-tab-close .material-symbols-rounded,
+.workspace-tab-new .material-symbols-rounded {
+  font-size: 17px;
+}
+
+.workspace-tabs button:focus-visible {
+  outline: 2px solid var(--workspace-accent);
+  outline-offset: -2px;
+}
+
+.workspace-tab-panel[hidden] {
+  display: none;
+}
+
+.canvas-card { display: flex; flex-direction: column; overflow: visible; }
+.canvas-card-title { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 28px; padding: 3px 10px; font-size: 12px; font-weight: 600; text-transform: capitalize; overflow: hidden; white-space: nowrap; border-bottom: 1px solid var(--workspace-separator); }
+.canvas-card-body { position: relative; flex: 1; min-height: 0; }
+.canvas-card-body .workspace-image { object-fit: contain; border-radius: 0 0 10px 10px; }
+.canvas-card-body > small { display: block; padding: 14px; }
+.canvas-table-actions, .canvas-image-controls > div { display: flex; flex-wrap: wrap; gap: 5px; padding: 4px; }
+.canvas-table-actions button, .canvas-image-controls select { border: 1px solid var(--workspace-separator); border-radius: 5px; background: var(--workspace-surface-solid); color: var(--workspace-text); }
+.canvas-image-controls { display: grid; gap: 4px; min-width: 0; }
+.canvas-image-controls textarea { width: 100%; }
+.canvas-image-controls small { overflow-wrap: anywhere; }
+.canvas-materials label { display: grid; gap: 6px; padding: 10px; }
+
+.canvas-new-file { position: relative; margin-left: auto; }
+.canvas-new-file summary { cursor: pointer; white-space: nowrap; }
+.canvas-new-file button { position: absolute; right: 0; z-index: 3; min-width: 90px; }
+.canvas-card.workspace-node-frame { overflow: visible; }
+.canvas-card .canvas-card-title a { margin-left: auto; }
+
+.canvas-card-body .workspace-node-handle { z-index: 8; width: 12px; height: 12px; opacity: .7; }
+.canvas-card:hover .workspace-node-handle, .canvas-card.is-selected .workspace-node-handle { opacity: 1; }
+.workspace-selection-bar input[type=color] { width: 30px; height: 28px; padding: 2px; cursor: pointer; }

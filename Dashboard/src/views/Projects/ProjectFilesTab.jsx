@@ -236,6 +236,12 @@ export function ProjectFilesTab({ project }) {
   }, [narrowLayout, selectedPath, closeMobileFile]);
 
   const loadFile = useCallback(async (path) => {
+    const board = /(?:^|\/)Canvases\/(ws-[\da-f-]{36})\.canvas$/i.exec(path);
+    if (board) {
+      window.history.pushState({}, "", "/workspaces/" + encodeURIComponent(board[1]) + "?projectId=" + encodeURIComponent(project.id));
+      window.dispatchEvent(new PopStateEvent("popstate"));
+      return;
+    }
     if (abortRef.current) abortRef.current.cancelled = true;
     const token = { cancelled: false };
     abortRef.current = token;
@@ -294,6 +300,12 @@ export function ProjectFilesTab({ project }) {
         <div className="pft-tree-head">
           <span className="material-symbols-rounded pft-tree-head-icon">folder</span>
           <span className="pft-tree-head-label">{project.name}</span>
+          <details className="canvas-new-file"><summary>New file</summary>
+            <button type="button" onClick={() => {
+              window.history.pushState({}, "", "/workspaces?projectId=" + encodeURIComponent(project.id) + "&new=canvas");
+              window.dispatchEvent(new PopStateEvent("popstate"));
+            }}>Canvas</button>
+          </details>
         </div>
         <div className="pft-tree-body">
           {rootLoading ? (

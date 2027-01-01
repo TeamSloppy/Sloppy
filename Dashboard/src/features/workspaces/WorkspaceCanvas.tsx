@@ -1,4 +1,7 @@
 import { createCoreSocket, type CoreSocket } from "../../shared/api/coreSocket";
+import { CanvasMaterials } from "./CanvasMaterials";
+import { CanvasImage, CanvasImagePanel } from "./CanvasImagePanel";
+import { cardType, linkData, pastedCard, readImage, type CardType } from "./brainstorm";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Background,
@@ -13,6 +16,7 @@ import {
   type Edge,
   type Node,
   type NodeChange,
+  type ReactFlowInstance,
   type NodeProps,
   type OnSelectionChangeParams
 } from "@xyflow/react";
@@ -39,7 +43,7 @@ type CanvasNode = Node<{
 }, "workspace">;
 
 function textValue(element: WorkspaceElement) {
-  return String(element.data.text || element.data.title || "");
+  return String(element.data.text ?? element.data.title ?? "");
 }
 
 function elementIcon(kind: WorkspaceElementKind) {
@@ -59,13 +63,9 @@ function isEditableTarget(target: EventTarget | null) {
   return Boolean(target.closest("input, textarea, select, [contenteditable='true'], iframe"));
 }
 
-const workspaceTools: ReadonlyArray<readonly [WorkspaceElementKind, string, string]> = [
-  ["sticky", "sticky_note_2", "Sticky Note"],
-  ["text", "text_fields", "Text"],
-  ["shape", "shapes", "Shape"],
-  ["table", "table", "Table"],
-  ["frame", "crop_free", "Frame"],
-  ["image", "image", "Image"]
+const workspaceTools: ReadonlyArray<readonly [CardType, string, string]> = [
+  ["text", "text_fields", "Text"], ["document", "description", "Document"],
+  ["table", "table", "Table"], ["image", "image", "Image"]
 ];
 
 function sandboxedWidgetDocument(html: string) {
@@ -76,16 +76,23 @@ function sandboxedWidgetDocument(html: string) {
 function WorkspaceNode({ data, selected }: NodeProps<CanvasNode>) {
   const { element, onPatch, widgetHtml } = data;
   const [editingTarget, setEditingTarget] = useState<string | null>(null);
+  const type = cardType(element);
   const color = element.style.background
     ? String(element.style.background)
     : element.kind === "sticky" ? "#ffd970" : undefined;
+  let foreground: string | undefined;
+  if (color && /^#[0-9a-f]{6}$/i.test(color)) {
+    const [r, g, b] = [1, 3, 5].map(offset => parseInt(color.slice(offset, offset + 2), 16) / 255)
+      .map(value => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
+    foreground = r * 0.2126 + g * 0.7152 + b * 0.0722 > 0.179 ? "#171717" : "#ffffff";
+  }
   const rows = Array.isArray(element.data.rows) ? element.data.rows as unknown[][] : [];
   const columns = Array.isArray(element.data.columns) ? element.data.columns as unknown[] : [];
 
   return (
     <div
-      className={`workspace-node workspace-node-${element.kind} ${selected ? "is-selected" : ""}`}
-      style={{ background: color, transform: `rotate(${element.rotation || 0}deg)` }}
+      className={`workspace-node workspace-node-${type === "text" || type === "document" ? "text-card" : element.kind} canvas-card canvas-kind-${type} ${selected ? "is-selected" : ""}`}
+      style={{ background: color, color: foreground, transform: `rotate(${element.rotation || 0}deg)` }}
     >
       <NodeResizer
         minWidth={120}
@@ -96,11 +103,20 @@ function WorkspaceNode({ data, selected }: NodeProps<CanvasNode>) {
           bounds: { x: params.x, y: params.y, width: params.width, height: params.height }
         })}
       />
+      <header className="canvas-card-title">{String(element.data.title || type)}
+        {type === "document" && linkData(String(element.data.url || "")) && <a className="nodrag" href={String(element.data.url)} target="_blank" rel="noreferrer">Open link</a>}
+      </header>
+      <div className="canvas-card-body">
       {element.kind !== "frame" && <Handle className="workspace-node-handle" type="target" position={Position.Left} />}
       {element.kind === "table" ? (
         <div className="workspace-table">
           <div className="workspace-table-row is-header">
-            {columns.map((column, index) => <span key={index}>{String(column)}</span>)}
+            {columns.map((column, index) => <input className="nodrag" aria-label={"Column " + (index + 1) + " title"} key={index + ":" + String(column)} defaultValue={String(column)}
+              onBlur={event => {
+                if (event.target.value === column) return;
+                const next = [...columns]; next[index] = event.target.value;
+                onPatch({ ...element, data: { ...element.data, columns: next } });
+              }} />)}
           </div>
           {rows.map((row, rowIndex) => (
             <div className="workspace-table-row" key={rowIndex}>
@@ -112,16 +128,18 @@ function WorkspaceNode({ data, selected }: NodeProps<CanvasNode>) {
                     className="nodrag nowheel"
                     key={columnIndex}
                     autoFocus
-                    value={cellValue}
+                    defaultValue={cellValue}
                     aria-label={`Row ${rowIndex + 1}, column ${columnIndex + 1}`}
-                    onBlur={() => setEditingTarget(null)}
+
                     onKeyDown={(event) => {
                       if (event.key === "Escape") {
                         event.preventDefault();
                         event.currentTarget.blur();
                       }
                     }}
-                    onChange={(event) => {
+                    onBlur={(event) => {
+                      setEditingTarget(null);
+                      if (event.target.value === cellValue) return;
                       const nextRows = rows.map((item) => [...item]);
                       nextRows[rowIndex][columnIndex] = event.target.value;
                       onPatch({ ...element, data: { ...element.data, rows: nextRows } });
@@ -153,17 +171,13 @@ function WorkspaceNode({ data, selected }: NodeProps<CanvasNode>) {
               })}
             </div>
           ))}
+          <div className="canvas-table-actions nodrag">
+            <button onClick={() => onPatch({ ...element, data: { ...element.data, rows: [...rows, columns.map(() => "")] } })}>+ Row</button>
+            <button onClick={() => onPatch({ ...element, data: { ...element.data, columns: [...columns, "Column " + (columns.length + 1)], rows: rows.map(row => [...row, ""]) } })}>+ Column</button>
+          </div>
         </div>
       ) : element.kind === "image" ? (
-        element.data.url ? (
-          <img className="workspace-image" src={String(element.data.url)} alt={textValue(element) || "Workspace asset"} />
-        ) : (
-          <div className="workspace-image-placeholder">
-            <span className="material-symbols-rounded" aria-hidden="true">add_photo_alternate</span>
-            <strong>Image</strong>
-            <small>Ask an agent to add a visual</small>
-          </div>
-        )
+        <CanvasImage card={element} />
       ) : element.kind === "widget" && widgetHtml ? (
         <iframe
           className="workspace-widget-frame nodrag"
@@ -181,16 +195,18 @@ function WorkspaceNode({ data, selected }: NodeProps<CanvasNode>) {
         <textarea
           className="workspace-node-text nodrag nowheel"
           autoFocus
-          value={textValue(element)}
-          aria-label={`${element.kind} content`}
-          onBlur={() => setEditingTarget(null)}
+          defaultValue={textValue(element)}
+          aria-label={`${type} content`}
+          onBlur={event => {
+            setEditingTarget(null);
+            if (event.target.value !== textValue(element)) onPatch({ ...element, data: { ...element.data, text: event.target.value } });
+          }}
           onKeyDown={(event) => {
             if (event.key === "Escape") {
               event.preventDefault();
               event.currentTarget.blur();
             }
           }}
-          onChange={(event) => onPatch({ ...element, data: { ...element.data, text: event.target.value } })}
         />
       ) : (
         <div
@@ -198,7 +214,7 @@ function WorkspaceNode({ data, selected }: NodeProps<CanvasNode>) {
           role="textbox"
           tabIndex={0}
           title="Double-click to edit"
-          aria-label={`${element.kind} content. Double-click or press Enter to edit.`}
+          aria-label={`${type} content. Double-click or press Enter to edit.`}
           aria-readonly="true"
           onDoubleClick={(event) => {
             event.stopPropagation();
@@ -215,6 +231,7 @@ function WorkspaceNode({ data, selected }: NodeProps<CanvasNode>) {
         </div>
       )}
       {element.kind !== "frame" && <Handle className="workspace-node-handle" type="source" position={Position.Right} />}
+      </div>
     </div>
   );
 }
@@ -231,13 +248,16 @@ interface WorkspaceCanvasProps {
   templates: WorkspaceTemplate[];
   onBack: () => void;
   showsBackButton?: boolean;
+  isActive?: boolean;
 }
 
-export function WorkspaceCanvas({ coreApi, workspace, templates, onBack, showsBackButton = true }: WorkspaceCanvasProps) {
+export function WorkspaceCanvas({ coreApi, workspace, templates, onBack, showsBackButton = true, isActive = true }: WorkspaceCanvasProps) {
   const [document, setDocument] = useState<WorkspaceDocument | null>(null);
   const [history, setHistory] = useState<WorkspaceTransaction[]>([]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [moving, setMoving] = useState<Record<string, { x: number; y: number }>>({});
+  const [importOpen, setImportOpen] = useState(false);
+  const [imageBusy, setImageBusy] = useState(false);
   const [presence, setPresence] = useState<Record<string, string>>({});
   const [connectionState, setConnectionState] = useState<"connecting" | "live" | "offline">("connecting");
   const [activeInspector, setActiveInspector] = useState<"templates" | "layers">("layers");
@@ -249,6 +269,8 @@ export function WorkspaceCanvas({ coreApi, workspace, templates, onBack, showsBa
   const [agentBusy, setAgentBusy] = useState(false);
   const [showAgentPicker, setShowAgentPicker] = useState(false);
   const [widgetHtml, setWidgetHtml] = useState<Record<string, string>>({});
+  const flow = useRef<ReactFlowInstance | null>(null);
+  const surface = useRef<HTMLElement | null>(null);
   const socketRef = useRef<CoreSocket | null>(null);
   const documentRef = useRef<WorkspaceDocument | null>(null);
   const pendingRef = useRef<Record<string, unknown>[]>([]);
@@ -415,6 +437,8 @@ export function WorkspaceCanvas({ coreApi, workspace, templates, onBack, showsBa
   const nodes = useMemo<CanvasNode[]>(() => (document?.elements || []).map((element) => ({
     id: element.id,
     type: "workspace",
+    width: element.bounds.width,
+    height: element.bounds.height,
     position: moving[element.id] || { x: element.bounds.x, y: element.bounds.y },
     style: { width: element.bounds.width, height: element.bounds.height, zIndex: element.zIndex },
     parentId: element.parentId || undefined,
@@ -465,10 +489,63 @@ export function WorkspaceCanvas({ coreApi, workspace, templates, onBack, showsBa
     style: { stroke: String(connection.style.stroke || "#7c8cff") }
   })), [document?.connections]);
 
-  const addElement = (kind: WorkspaceElementKind) => {
-    const element = makeElement(kind, document?.elements.length || 0);
-    void commit([{ kind: "element.create", element }], `Added ${kind}`);
-  };
+  const addElement = useCallback((type: CardType, fields: Record<string, unknown> = {}) => {
+    const current = documentRef.current;
+    if (!current) return;
+    const element = makeElement(type === "document" ? "text" : type, current.elements.length);
+    element.data = { ...element.data, ...fields };
+    if (type === "document") {
+      element.data.cardType = "document";
+      element.bounds.width = 340;
+      element.bounds.height = 220;
+    }
+    // Place new material beside existing cards so their connection points stay accessible.
+    const occupied = current.elements.filter(item => item.kind !== "frame");
+    element.bounds.x = 120;
+    element.bounds.y = 100;
+    for (let attempt = 0; attempt < occupied.length * 3 + 1; attempt++) {
+      const overlaps = occupied.filter(({ bounds }) =>
+        element.bounds.x < bounds.x + bounds.width + 32 && element.bounds.x + element.bounds.width + 32 > bounds.x &&
+        element.bounds.y < bounds.y + bounds.height + 32 && element.bounds.y + element.bounds.height + 32 > bounds.y);
+      if (!overlaps.length) break;
+      element.bounds.x += 400;
+      if (element.bounds.x > 920) {
+        element.bounds.x = 120;
+        element.bounds.y = Math.max(...overlaps.map(item => item.bounds.y + item.bounds.height)) + 32;
+      }
+    }
+    void commit([{ kind: "element.create", element }], "Added " + type);
+    setSelectedIds([element.id]);
+    const api = flow.current;
+    const rect = surface.current?.getBoundingClientRect();
+    if (api && rect) {
+      const center = { x: element.bounds.x + element.bounds.width / 2, y: element.bounds.y + element.bounds.height / 2 };
+      const screen = api.flowToScreenPosition(center);
+      if (screen.x < rect.left + 60 || screen.x > rect.right - 60 || screen.y < rect.top + 60 || screen.y > rect.bottom - 80) {
+        void api.setCenter(center.x, center.y, { zoom: api.getZoom() });
+      }
+    }
+  }, [commit]);
+
+  useEffect(() => {
+    if (!isActive || importOpen) return;
+    function paste(event: ClipboardEvent) {
+      if (event.defaultPrevented || isEditableTarget(event.target) || !event.clipboardData) return;
+      const image = Array.from(event.clipboardData.items).find(item => item.type.startsWith("image/"))?.getAsFile();
+      const text = event.clipboardData.getData("text/uri-list") || event.clipboardData.getData("text/plain");
+      if (!image && !text) return;
+      event.preventDefault();
+      if (image) {
+        void Promise.resolve().then(() => readImage(image)).then(url => addElement("image", { url, title: image.name }))
+          .catch(error => setAgentStatus(String(error.message)));
+      } else {
+        const card = pastedCard(text);
+        addElement(card.type, card.data);
+      }
+    }
+    window.addEventListener("paste", paste);
+    return () => window.removeEventListener("paste", paste);
+  }, [addElement, isActive, importOpen]);
 
   const deleteSelection = () => {
     void commit(selectedIds.map((targetId) => ({ kind: "element.delete" as const, targetId })), `Deleted ${selectedIds.length} element(s)`);
@@ -607,8 +684,9 @@ export function WorkspaceCanvas({ coreApi, workspace, templates, onBack, showsBa
   };
 
   useEffect(() => {
+    if (!isActive) return;
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (isEditableTarget(event.target)) return;
+      if (event.defaultPrevented || isEditableTarget(event.target)) return;
       const command = event.metaKey || event.ctrlKey;
       if (command && event.key.toLowerCase() === "z" && !event.shiftKey) {
         event.preventDefault();
@@ -642,10 +720,33 @@ export function WorkspaceCanvas({ coreApi, workspace, templates, onBack, showsBa
     );
   }
 
+  const selected = selectedIds.length === 1 ? document.elements.find(item => item.id === selectedIds[0]) : undefined;
+  const patchData = (id: string, fields: Record<string, unknown>) => {
+    const item = documentRef.current?.elements.find(entry => entry.id === id);
+    if (item) patchElement({ ...item, data: { ...item.data, ...fields } });
+  };
+  const exportCanvas = () => {
+    const file = {
+      format: "sloppy.canvas",
+      version: 1,
+      title: workspace.title,
+      document
+    };
+    const url = URL.createObjectURL(new Blob([JSON.stringify(file, null, 2)], { type: "application/json" }));
+    const link = window.document.createElement("a");
+    const title = workspace.title.replace(/[<>:"/\\|?*]/g, "_").trim().replace(/\.+$/, "") || "Workspace";
+    link.href = url;
+    link.download = `${title}.canvas`;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
   return (
     <section className={`workspace-editor ${inspectorOpen ? "has-inspector" : ""}`} data-testid="workspace-editor">
-      <main className="workspace-canvas" aria-label={`${workspace.title} canvas`}>
+      <main ref={surface} className="workspace-canvas" aria-label={`${workspace.title} canvas`}>
         <ReactFlow
+          onInit={instance => { flow.current = instance; }}
+          id={workspace.id}
           nodes={nodes}
           edges={edges}
           nodeTypes={workspaceNodeTypes}
@@ -668,7 +769,12 @@ export function WorkspaceCanvas({ coreApi, workspace, templates, onBack, showsBa
           deleteKeyCode={null}
           multiSelectionKeyCode={["Meta", "Shift"]}
         >
-          <Background variant={BackgroundVariant.Dots} color="var(--workspace-canvas-dot)" gap={24} size={1} />
+          <Background
+            variant={BackgroundVariant.Dots}
+            color="color-mix(in srgb, var(--workspace-canvas-dot) 45%, transparent)"
+            gap={24}
+            size={1}
+          />
           <Controls position="bottom-left" showInteractive={false} />
           <MiniMap
             pannable
@@ -698,7 +804,7 @@ export function WorkspaceCanvas({ coreApi, workspace, templates, onBack, showsBa
         )}
         <div className="workspace-title-block">
           <strong>{workspace.title}</strong>
-          <span>{document.elements.length} {document.elements.length === 1 ? "element" : "elements"} · Revision {document.revision}</span>
+          <span>{document.elements.length} elements · Revision {document.revision}</span>
         </div>
         <div className="workspace-presence">
           {Object.entries(presence).slice(0, 4).map(([id, name]) => (
@@ -710,6 +816,9 @@ export function WorkspaceCanvas({ coreApi, workspace, templates, onBack, showsBa
         </div>
         <button className="workspace-button workspace-toolbar-action" type="button" disabled={!history[0]} onClick={() => void undoLatest()} title="Undo (⌘Z)">
           <span className="material-symbols-rounded" aria-hidden="true">undo</span><span>Undo</span>
+        </button>
+        <button className="workspace-icon-button" type="button" onClick={exportCanvas} aria-label="Export .canvas file" title="Export .canvas file">
+          <span className="material-symbols-rounded" aria-hidden="true">download</span>
         </button>
         <button
           className={`workspace-icon-button ${inspectorOpen ? "is-active" : ""}`}
@@ -730,9 +839,14 @@ export function WorkspaceCanvas({ coreApi, workspace, templates, onBack, showsBa
             <span>{title}</span>
           </button>
         ))}
+        <button onClick={() => setImportOpen(value => !value)} aria-label="Import material">
+          <span className="material-symbols-rounded">upload_file</span><span>Import</span>
+        </button>
       </aside>
+      {importOpen && <CanvasMaterials api={coreApi} project={workspace.projectId} close={() => setImportOpen(false)}
+        onAdd={material => addElement(material.type, material.data)} />}
 
-      {inspectorOpen && (
+      {!importOpen && inspectorOpen && (
         <aside className="workspace-inspector" aria-label="Workspace inspector" data-testid="workspace-inspector">
           <header className="workspace-inspector-header">
             <strong>Inspector</strong>
@@ -774,7 +888,7 @@ export function WorkspaceCanvas({ coreApi, workspace, templates, onBack, showsBa
                   data-testid="workspace-layer"
                 >
                   <span className="workspace-inspector-row-icon material-symbols-rounded" aria-hidden="true">{elementIcon(element.kind)}</span>
-                  <span><strong>{textValue(element) || element.kind}</strong><small>{element.kind}</small></span>
+                  <span><strong>{textValue(element) || element.kind}</strong><small>{cardType(element)}</small></span>
                   <span className="workspace-layer-index">{element.zIndex}</span>
                 </button>
               )) : <p className="workspace-inspector-empty">Add something to see it here.</p>}
@@ -785,6 +899,8 @@ export function WorkspaceCanvas({ coreApi, workspace, templates, onBack, showsBa
 
       {selectedIds.length > 0 && (
         <div className="workspace-selection-bar" role="toolbar" aria-label={`Actions for ${selectedIds.length} selected elements`} data-testid="workspace-selection-bar">
+          {selected && <input type="color" aria-label="Card color" defaultValue={String(selected.style.background || "#f4efd6")} key={selected.id}
+            onChange={event => patchElement({ ...selected, style: { ...selected.style, background: event.target.value } })} />}
           <span className="workspace-selection-count">{selectedIds.length} selected</span>
           <span className="workspace-toolbar-divider" aria-hidden="true" />
           <button type="button" onClick={duplicateSelection} aria-label="Duplicate selection" title="Duplicate (⌘D)">
@@ -829,6 +945,10 @@ export function WorkspaceCanvas({ coreApi, workspace, templates, onBack, showsBa
             </div>
           )}
           </div>
+        {selected?.kind === "image" ? <CanvasImagePanel key={selected.id} api={coreApi} card={selected}
+          sources={document.connections.filter(edge => edge.targetElementId === selected.id)
+            .flatMap(edge => document.elements.filter(item => item.id === edge.sourceElementId))}
+          agent={agentId} workspace={workspace} patch={patchData} busy={imageBusy} setBusy={setImageBusy} report={setAgentStatus} /> :
         <div className="workspace-agent-input">
           <textarea
             ref={agentPromptRef}
@@ -847,7 +967,7 @@ export function WorkspaceCanvas({ coreApi, workspace, templates, onBack, showsBa
           <button type="button" disabled={!agentId || !agentPrompt.trim() || agentBusy} onClick={() => void sendAgentPrompt()} aria-label="Send to agent">
             <span className="material-symbols-rounded" aria-hidden="true">arrow_upward</span>
           </button>
-        </div>
+        </div>}
         <div className="workspace-agent-meta">
           <span className="workspace-agent-status" role="status" aria-live="polite">
             {agentBusy && <span className="workspace-status-pulse" aria-hidden="true" />}{agentStatus}
